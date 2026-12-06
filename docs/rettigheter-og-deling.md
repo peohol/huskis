@@ -92,7 +92,12 @@ ingen særskilt eller uoppsigelig myndighet.
 * siste eier **kan** slette området for alle
 
 Invarianten håndheves i databasen (`memberships_last_owner_guard` på både
-UPDATE og DELETE), ikke bare i RPC-ene — også en rå `DELETE` blokkeres.
+UPDATE og DELETE), ikke bare i RPC-ene — også en rå `DELETE` blokkeres. Den er
+en telling, og to som går eller degraderes samtidig, ville ellers begge sett
+den andres rad og gått. Vaktene tar derfor en rådgivende EIERLÅS per område
+eller bokhylle (`owner_set_lock_all`) før de teller, og teller så på nytt: den
+som kommer sist, ser den førstes committede endring og avvises. Det samme
+gjelder for bokhyller.
 
 ### Roller på mappenivå
 
@@ -953,8 +958,11 @@ ny rolle og ingen ny regel: serveren gir vanlige bokroller, og den HØYESTE av
 bibliotekets rolle og den individuelle gjelder så lenge biblioteket er aktivt.
 Avslutning setter rollen tilbake til den individuelle (eller fjerner den), og
 rører ikke roller på kapitler og oppskrifter — aldri den siste eieren. Et
-eierskap et felles bibliotek gir, kan ikke nedgraderes enkeltvis; det tas bort
-ved å avslutte biblioteket.
+eierskap et felles bibliotek garanterer, kan ikke nedgraderes enkeltvis — heller
+ikke når personen også er individuell eier; det tas bort ved å avslutte
+biblioteket, mens «kast ut» fortsatt virker. En nedgradert kapittel- eller
+oppskriftsrolle ryddes bare bort som overflødig når tilgangen ovenfra er
+INDIVIDUELL, ikke når den bare kommer fra et bibliotek.
 Hvem som kan dele: hvem som helst, sitt EGET bibliotek. Mekanikken:
 [oppskrifter.md](oppskrifter.md) → «Hele biblioteket».
 

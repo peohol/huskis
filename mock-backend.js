@@ -1769,9 +1769,7 @@
         // Språknøytral kode ved siden av teksten — klienten oversetter selv.
         removeHintCode: !b.direct ? 'inherited' : (lastOwner ? 'lastOwner' : null),
         demotable: b.direct && b.role === 'owner' && canManage && !lastOwner &&
-          !(type === 'note_project' && db.memberships.some(function (m) {
-            return m.note_project_id === id && m.user_id === b.user_id && m.library_share_id;
-          })),
+          !(type === 'note_project' && libOwnerHeld(db, id, b.user_id)),
         // Rolleløft går via en invitasjon mottakeren må godta — flagget speiler
         // retten til å invitere til eierskap, ikke retten til å skrive rollen.
         promotable: b.direct && b.role === 'member' && canInviteOwner(db, type, id, uid) &&
@@ -2671,6 +2669,25 @@
       else if (s.mutual && s.member_id === book.owner_id) libGrantBook(db, book.id, s.owner_id, 'owner', s.id);
     });
   }
+  // Gir et aktivt bibliotek brukeren eierskap på kokeboken nå, merket rad
+  // eller ikke (recipe_library_owner_held)? Nedgraderes ikke enkeltvis.
+  function libOwnerHeld(db, bookId, userId) {
+    if (db.memberships.some(function (m) {
+      return m.note_project_id === bookId && m.user_id === userId && m.role === 'owner' && m.library_share_id;
+    })) return true;
+    var b = (db.note_projects || []).find(function (p) { return p.id === bookId; });
+    if (!b || b.kind !== 'recipe' || !isNoteProjectOwner(db, b.id, b.owner_id)) return false;
+    return libShares(db).some(function (s) {
+      return s.status === 'accepted' && s.mutual && libPair(s, b.owner_id, userId);
+    });
+  }
+  // En INDIVIDUELL bokrolle — ikke bare en bibliotekets (note_project_individual_member).
+  function noteProjectIndividualMember(db, bookId, userId) {
+    return db.memberships.some(function (m) {
+      return m.note_project_id === bookId && m.user_id === userId &&
+        (!m.library_share_id || m.library_base_role);
+    });
+  }
   function libPair(s, a, b) {
     return (s.owner_id === a && s.member_id === b) || (s.owner_id === b && s.member_id === a);
   }
@@ -3191,7 +3208,7 @@
         var rad = db.memberships.find(function (m) {
           return m.user_id === p.p_user && m[col] === p.p_id;
         });
-        if (p.p_type === 'note_project' && rad.role === 'owner' && rad.library_share_id)
+        if (p.p_type === 'note_project' && libOwnerHeld(db, p.p_id, p.p_user))
           throw new Error('eierskapet kommer fra et felles kokebokbibliotek');
         if (p.p_type === 'universe' || p.p_type === 'note_project') {
           if (ownerCountOf(db, p.p_type, p.p_id) <= 1) {
@@ -3200,10 +3217,16 @@
           rad.role = p.p_role;
           return null;
         }
-        // En degradert eier som ellers har tilgang ovenfra trenger ingen rad.
+        // En degradert eier som ellers har tilgang ovenfra trenger ingen rad —
+        // men på notatsiden bare når den tilgangen er INDIVIDUELL: tilgang fra
+        // et kokebokbibliotek er midlertidig, og rollen skal stå etter det.
+        var noteFolder = p.p_type === 'note' ? noteParentFolder(db, p.p_id) : null;
         var arvet = p.p_type === 'group' ? isUniverseMember(db, groupUniverse(db, p.p_id), p.p_user)
-          : p.p_type === 'note_folder' ? noteFolderInheritedMember(db, p.p_id, p.p_user)
-            : noteInheritedMember(db, p.p_id, p.p_user);
+          : p.p_type === 'note_folder'
+            ? noteProjectIndividualMember(db, noteFolderProject(db, p.p_id), p.p_user)
+            : (!!noteFolder && db.memberships.some(function (m) {
+              return m.note_folder_id === noteFolder && m.user_id === p.p_user;
+            })) || noteProjectIndividualMember(db, noteProjectOf(db, p.p_id), p.p_user);
         if (arvet) {
           db.memberships = db.memberships.filter(function (m) {
             return !(m.user_id === p.p_user && m[col] === p.p_id);

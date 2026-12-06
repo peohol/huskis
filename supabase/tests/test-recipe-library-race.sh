@@ -23,6 +23,13 @@
 #      utkastet og går så gjennom.
 # 9–10 INVITASJONEN ENDRES MENS DEN GODTAS. Mottakeren godtar aldri en annen
 #      form enn den hen så.
+# 11–15 SISTE EIER FORSVINNER ALDRI. A og B er eneste eiere av As kokebok, B
+#      gjennom et felles bibliotek. A går ut (eller trer ned til medlem) mens B
+#      avslutter biblioteket — begge teller eierne, og uten eierlåsen ser begge
+#      den andres rad og går. Med låsen: kommer A først, blir B stående som
+#      siste eier; kommer avslutningen først, avvises A. 13–14: det samme når
+#      avslutningen setter B tilbake til en individuell MEDLEMSrolle. 15: to
+#      vanlige eiere som går samtidig, uten noe bibliotek.
 #
 # Kjøres av run-tests.sh mot den samme databasen som resten av suiten.
 # Autoritativt for modellen: docs/oppskrifter.md.
@@ -40,10 +47,15 @@ C='cccc000e-0000-0000-0000-0000000000cc'
 BOOKS=('dddd000e-0000-0000-0000-000000000001' 'dddd000e-0000-0000-0000-000000000002'
        'dddd000e-0000-0000-0000-000000000003' 'dddd000e-0000-0000-0000-000000000004'
        'dddd000e-0000-0000-0000-000000000005' 'dddd000e-0000-0000-0000-000000000006'
-       'dddd000e-0000-0000-0000-000000000007')
+       'dddd000e-0000-0000-0000-000000000007' 'dddd000e-0000-0000-0000-000000000008'
+       'dddd000e-0000-0000-0000-000000000009' 'dddd000e-0000-0000-0000-00000000000a'
+       'dddd000e-0000-0000-0000-00000000000b' 'dddd000e-0000-0000-0000-00000000000c')
 K="${BOOKS[4]}"     # As kokebok, til 5–6
 KX1="${BOOKS[5]}"   # As kokebok med C som medeier, til 7
 KX2="${BOOKS[6]}"   # det samme, til 8
+L1="${BOOKS[7]}"; L2="${BOOKS[8]}"   # As kokebøker, til 11–12
+L3="${BOOKS[9]}"; L4="${BOOKS[10]}"  # det samme, B individuelt MEDLEM, til 13–14
+L5="${BOOKS[11]}"                    # A og C vanlige eiere, til 15
 
 feil() { echo "FAIL: $1" >&2; exit 1; }
 ok()   { echo "PASS: $1"; }
@@ -127,6 +139,18 @@ for kx in "$KX1" "$KX2"; do
   som "$C" "select public.accept_share_invite('$inv'::uuid) is not null" >/dev/null
 done
 som "$A" "$(lag_bok "$K")" >/dev/null
+for l in "$L1" "$L2" "$L3" "$L4" "$L5"; do som "$A" "$(lag_bok "$l")" >/dev/null; done
+for l in "$L3" "$L4"; do
+  inv=$(som "$A" "select public.create_share_invite('note_project', '$l'::uuid,
+                    'lib-race-b@example.com', 'member') ->> 'id'")
+  som "$B" "select public.accept_share_invite('$inv'::uuid) is not null" >/dev/null
+done
+inv=$(som "$A" "select public.create_share_invite('note_project', '$L5'::uuid,
+                  'lib-race-c@example.com', 'owner') ->> 'id'")
+som "$C" "select public.accept_share_invite('$inv'::uuid) is not null" >/dev/null
+forlat()  { echo "select public.leave_share('note_project', '$1'::uuid)"; }
+tre_ned() { echo "select public.set_member_role('note_project', '$1'::uuid, '$A'::uuid, 'member')"; }
+eiere()   { $PSQL -c "select count(*) from public.memberships where note_project_id = '$1' and role = 'owner'"; }
 
 # ---------- 1. Opprettelsen er treig, aksepten kommer inn imellom ----------
 S=$(inviter)
@@ -231,3 +255,49 @@ r=$(rolle "$K")
 ok "10. aksept treig, endring imellom: mottakeren får det hen så, og felles er en ny invitasjon  [rolle=$r]"
 som "$A" "$(avslutt "$N")" >/dev/null
 som "$A" "$(avslutt "$S")" >/dev/null
+
+# ---------- 11. A går treigt ut, avslutningen kommer imellom ----------
+S=$(inviter true); som "$B" "$(godta "$S" true)" >/dev/null
+treigt t11 "$A" "$(forlat "$L1")"
+som "$B" "$(avslutt "$S")" >/dev/null
+vent_ok t11 "11"
+r=$(rolle "$L1"); n=$(eiere "$L1")
+[ "$r" = "owner" ] && [ "$n" = 1 ] || feil "11: B skulle stått igjen som siste eier ($r, $n eiere)"
+ok "11. forlat treigt, avslutning imellom: B blir stående som siste eier  [B=$r, eiere=$n]"
+
+# ---------- 12. Avslutningen er treig, A går ut imellom ----------
+S=$(inviter true); som "$B" "$(godta "$S" true)" >/dev/null
+treigt t12 "$B" "$(avslutt "$S")"
+som_feiler "$A" "$(forlat "$L2")" "minst én eier" "12"
+vent_ok t12 "12"
+a=$(rolle "$L2" "$A"); n=$(eiere "$L2")
+[ "$a" = "owner" ] && [ "$n" = 1 ] || feil "12: A skulle vært avvist og stått igjen som eier ($a, $n eiere)"
+ok "12. avslutning treig, forlat imellom: A avvises og er fortsatt eier  [A=$a, eiere=$n]"
+
+# ---------- 13. A går treigt ut, avslutningen (tilbake til medlem) kommer imellom ----------
+S=$(inviter true); som "$B" "$(godta "$S" true)" >/dev/null
+r=$(rolle "$L3"); [ "$r" = "owner+lib" ] || feil "13: fiksturen ga ikke B eierskap ($r)"
+treigt t13 "$A" "$(forlat "$L3")"
+som "$B" "$(avslutt "$S")" >/dev/null
+vent_ok t13 "13"
+r=$(rolle "$L3"); n=$(eiere "$L3")
+[ "$r" = "owner" ] && [ "$n" = 1 ] || feil "13: B skulle beholdt eierskapet som siste eier ($r, $n eiere)"
+ok "13. forlat treigt, tilbakeføring til medlem imellom: B beholder eierskapet  [B=$r, eiere=$n]"
+
+# ---------- 14. Tilbakeføringen er treig, A trer ned imellom ----------
+S=$(inviter true); som "$B" "$(godta "$S" true)" >/dev/null
+treigt t14 "$B" "$(avslutt "$S")"
+som_feiler "$A" "$(tre_ned "$L4")" "minst én eier" "14"
+vent_ok t14 "14"
+a=$(rolle "$L4" "$A"); r=$(rolle "$L4"); n=$(eiere "$L4")
+[ "$a" = "owner" ] && [ "$r" = "member" ] && [ "$n" = 1 ] \
+  || feil "14: A skulle vært avvist, B tilbake til medlem ($a, $r, $n eiere)"
+ok "14. tilbakeføring treig, nedtrapping imellom: A avvises, B er medlem igjen  [A=$a, B=$r, eiere=$n]"
+
+# ---------- 15. To vanlige eiere går samtidig ----------
+treigt t15 "$A" "$(forlat "$L5")"
+som_feiler "$C" "$(forlat "$L5")" "minst én eier" "15"
+vent_ok t15 "15"
+n=$(eiere "$L5")
+[ "$n" = 1 ] || feil "15: kokeboken har $n eiere"
+ok "15. to eiere går samtidig, uten bibliotek: den siste avvises  [eiere=$n]"

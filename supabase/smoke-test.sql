@@ -791,7 +791,10 @@ begin
                            'public.recipe_library_grant_book(uuid, uuid, text, uuid)',
                            'public.recipe_library_apply(uuid)',
                            'public.recipe_library_take_back(uuid)',
-                           'public.recipe_library_list(uuid)'] loop
+                           'public.recipe_library_list(uuid)',
+                           'public.recipe_library_owner_held(uuid, uuid)',
+                           'public.note_project_individual_member(uuid, uuid)',
+                           'public.owner_set_lock_all(text, uuid[])'] loop
     if to_regprocedure(t) is null then
       feil := array_append(feil, 'funksjon ' || t || ' mangler');
     elsif has_function_privilege('anon', to_regprocedure(t), 'EXECUTE')

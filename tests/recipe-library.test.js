@@ -20,7 +20,9 @@
        mottakeren leser forklaringen på den gamle. Bekreftelsen avvises,
        listen hentes på nytt, og den nye må godtas med sin egen forklaring
 
-  Kjøres på BÅDE desktop- og mobil-viewport.
+  Kjøres på BÅDE desktop- og mobil-viewport. Til slutt, én gang: at
+  mock-backenden speiler de samme rolleovergangene som SQL-testen (18 og 15/17
+  i test-recipe-library.sql) — individuell rolle og bibliotekets.
 
   Kjør:
     python3 -m http.server 8000
@@ -331,9 +333,85 @@ async function run(navn, viewport, touch) {
   await browser.close();
 }
 
+/* Mock-backenden speiler rolleovergangene (supabase/tests/test-recipe-library.sql
+   15–18): RPC-ene kalles direkte, som den innloggede, mot den samme
+   mock-databasen appen bruker. */
+async function mockRules() {
+  const browser = await chromium.launch();
+  const p = await browser.newPage();
+  const { db, ids } = buildDB();
+  const KAA = U();
+  db.note_folders.push({ id: KAA, owner_id: ids.uA, project_id: ids.KA, name: 'Supper', kind: 'recipe',
+    trashed: false, archived: false, locked: false, unlocked: false, invite_policy: 'inherit',
+    collapsed: false, ts: 1, org: 'a', pos: 1, pos_ts: 1, pos_org: 'a' });
+  await seed(p, db);
+  const out = await p.evaluate(async ({ ids, KAA }) => {
+    const who = { [ids.uA]: 'a@x.no', [ids.uB]: 'b@x.no', [ids.uC]: 'c@x.no' };
+    const as = async (uid, fn, args) => {
+      sessionStorage.setItem('hk-mock-session', JSON.stringify({ id: uid, email: who[uid], user_metadata: {} }));
+      const { data, error } = await window.HK_MOCK.createClient().rpc(fn, args);
+      return { data, error: error ? error.message : null };
+    };
+    const row = (col, id, uid) => {
+      const m = window.HK_MOCK._loadDB().memberships.find((x) => x[col] === id && x.user_id === uid);
+      return m ? m.role + (m.library_share_id ? '+lib/' + (m.library_base_role || '-') : '') : null;
+    };
+    const r = {};
+    // B individuell eier av KA (umerket), så felles bibliotek: kan ikke nedgraderes.
+    const inv = await as(ids.uA, 'create_share_invite',
+      { p_type: 'note_project', p_id: ids.KA, p_email: 'b@x.no', p_role: 'owner' });
+    await as(ids.uB, 'accept_share_invite', { p_invite: inv.data.id });
+    const s1 = await as(ids.uA, 'recipe_library_invite', { p_email: 'b@x.no', p_mutual: true });
+    r.feilForm = (await as(ids.uB, 'recipe_library_accept', { p_share: s1.data.id, p_mutual: false })).error;
+    await as(ids.uB, 'recipe_library_accept', { p_share: s1.data.id, p_mutual: true });
+    r.umerket = row('note_project_id', ids.KA, ids.uB);
+    r.nedgrader = (await as(ids.uA, 'set_member_role',
+      { p_type: 'note_project', p_id: ids.KA, p_user: ids.uB, p_role: 'member' })).error;
+    const mem = await as(ids.uA, 'get_members', { p_type: 'note_project', p_id: ids.KA });
+    r.demotable = ((mem.data.members || []).find((x) => x.id === ids.uB) || {}).demotable;
+    await as(ids.uA, 'recipe_library_end', { p_share: s1.data.id });
+    r.etterSlutt = row('note_project_id', ids.KA, ids.uB);
+    // C: individuell kapitteleier, så vanlig bibliotek; A nedgraderer kapittelet,
+    // avslutter — C beholder kapittelet som medlem.
+    const fi = await as(ids.uA, 'create_share_invite',
+      { p_type: 'note_folder', p_id: KAA, p_email: 'c@x.no', p_role: 'owner' });
+    await as(ids.uC, 'accept_share_invite', { p_invite: fi.data.id });
+    const s2 = await as(ids.uA, 'recipe_library_invite', { p_email: 'c@x.no', p_mutual: false });
+    await as(ids.uC, 'recipe_library_accept', { p_share: s2.data.id, p_mutual: false });
+    await as(ids.uA, 'set_member_role', { p_type: 'note_folder', p_id: KAA, p_user: ids.uC, p_role: 'member' });
+    r.kapittelUnder = row('note_folder_id', KAA, ids.uC);
+    await as(ids.uA, 'recipe_library_end', { p_share: s2.data.id });
+    r.kapittelEtter = row('note_folder_id', KAA, ids.uC);
+    r.bokEtter = row('note_project_id', ids.KA, ids.uC);
+    // C: individuelt MEDLEM av KA, så felles bibliotek → eier (husker medlem);
+    // A går ut — avslutningen lar C stå som siste eier. (B, individuell eier
+    // fra over, går ut først, så C virkelig er den siste.)
+    await as(ids.uB, 'leave_share', { p_type: 'note_project', p_id: ids.KA });
+    const pi = await as(ids.uA, 'create_share_invite',
+      { p_type: 'note_project', p_id: ids.KA, p_email: 'c@x.no', p_role: 'member' });
+    await as(ids.uC, 'accept_share_invite', { p_invite: pi.data.id });
+    const s3 = await as(ids.uA, 'recipe_library_invite', { p_email: 'c@x.no', p_mutual: true });
+    await as(ids.uC, 'recipe_library_accept', { p_share: s3.data.id, p_mutual: true });
+    r.løftet = row('note_project_id', ids.KA, ids.uC);
+    await as(ids.uA, 'leave_share', { p_type: 'note_project', p_id: ids.KA });
+    await as(ids.uC, 'recipe_library_end', { p_share: s3.data.id });
+    r.sisteEier = row('note_project_id', ids.KA, ids.uC);
+    return r;
+  }, { ids, KAA });
+  log('mock: formen må stemme, og et eierskap et felles bibliotek garanterer, nedgraderes ikke — heller ikke umerket',
+    /endret/.test(out.feilForm || '') && out.umerket === 'owner' && /felles kokebokbibliotek/.test(out.nedgrader || '')
+    && out.demotable === false && out.etterSlutt === 'owner', JSON.stringify(out));
+  log('mock: en nedgradert kapittelrolle under bibliotekstilgang står igjen etter avslutningen',
+    out.kapittelUnder === 'member' && out.kapittelEtter === 'member' && out.bokEtter === null, JSON.stringify(out));
+  log('mock: individuelt medlem løftes av felles bibliotek, og blir stående som siste eier',
+    out.løftet === 'owner+lib/member' && out.sisteEier === 'owner', JSON.stringify(out));
+  await browser.close();
+}
+
 (async () => {
   await run('desktop', { width: 1280, height: 860 }, false);
   await run('mobil', { width: 390, height: 844 }, true);
+  await mockRules();
   const ok = results.filter(Boolean).length;
   console.log('==== ' + ok + '/' + results.length + ' PASS ====');
   process.exit(ok === results.length ? 0 : 1);

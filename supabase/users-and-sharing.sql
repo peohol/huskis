@@ -3093,6 +3093,24 @@ create constraint trigger notes_kind_check after insert or update on public.note
   for each row execute function public.note_kind_consistent();
 
 -- ---- Medlemskaps-/rolle-vakter ----
+-- EIERLÅSEN: siste-eier-invarianten er en telling, og to transaksjoner som
+-- teller samtidig, ser hverandres eierrad (ikke committet) og tror begge at
+-- det finnes en annen eier — da kan begge gå, og toppnivået står uten eier.
+-- Alt som TAR BORT et eierskap på et område eller en bokhylle, tar derfor én
+-- rådgivende lås per toppnivåobjekt FØR det teller, og teller så på nytt (ny
+-- setning = nytt øyeblikksbilde i READ COMMITTED): den som kommer sist, ser
+-- den førstes committede endring. Vaktene under tar den alltid; det som må
+-- BESTEMME noe ut fra tellingen før det endrer en rad (recipe_library_take_back),
+-- tar den selv først. Låsene tas sortert når det er flere.
+create or replace function public.owner_set_lock_all(p_kind text, p_ids uuid[])
+returns void language plpgsql set search_path = public as $$
+declare x uuid;
+begin
+  for x in select distinct i from unnest(p_ids) i where i is not null order by i loop
+    perform pg_advisory_xact_lock(hashtextextended(p_kind || '_owners:' || x::text, 0));
+  end loop;
+end;
+$$;
 -- Rollen er MUTABEL, men kun gjennom set_member_role()/accept_share_invite()
 -- (som setter privilegert kontekst etter å ha kontrollert myndigheten). En rå
 -- PostgREST-oppdatering kan bare endre sin EGEN personlige posisjon.
@@ -3119,7 +3137,12 @@ begin
     if not public.in_privileged_op() then
       raise exception 'roller endres kun via set_member_role()';
     end if;
-    -- SISTE-EIER-INVARIANTEN: et område må alltid ha minst én eier.
+    -- SISTE-EIER-INVARIANTEN: et område må alltid ha minst én eier. Eierlåsen
+    -- først, så tellingen (se owner_set_lock_all).
+    if old.role = 'owner' and new.role <> 'owner' then
+      perform public.owner_set_lock_all('universe', array[old.universe_id]);
+      perform public.owner_set_lock_all('note_project', array[old.note_project_id]);
+    end if;
     if old.universe_id is not null and old.role = 'owner' and new.role <> 'owner'
        and public.universe_owner_count(old.universe_id) <= 1 then
       raise exception using
@@ -3154,6 +3177,10 @@ create trigger memberships_guard before update on public.memberships
 create or replace function public.memberships_before_delete()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
+  if old.role = 'owner' then   -- eierlåsen før tellingen (owner_set_lock_all)
+    perform public.owner_set_lock_all('universe', array[old.universe_id]);
+    perform public.owner_set_lock_all('note_project', array[old.note_project_id]);
+  end if;
   if old.universe_id is not null and old.role = 'owner'
      and exists (select 1 from public.universes u where u.id = old.universe_id)
      and exists (select 1 from public.profiles p where p.id = old.user_id)
@@ -4026,10 +4053,7 @@ begin
   if cur = p_role then return; end if;
   -- Et eierskap et FELLES kokebokbibliotek gir, gjelder så lenge biblioteket
   -- er aktivt (seksjon 9h); det tas bort ved å avslutte biblioteket.
-  if p_type = 'note_project'
-     and exists (select 1 from public.memberships m
-                  where m.note_project_id = p_id and m.user_id = p_user
-                    and m.role = 'owner' and m.library_share_id is not null) then
+  if p_type = 'note_project' and public.recipe_library_owner_held(p_id, p_user) then
     raise exception 'eierskapet kommer fra et felles kokebokbibliotek';
   end if;
   perform set_config('huskis.privileged_op', '1', true);
@@ -4047,14 +4071,19 @@ begin
     end if;
   elsif p_type = 'note_folder' then
     -- Samme rydding på notatsiden: en degradert notatbokeier som allerede har
-    -- tilgang via bokhyllen trenger ingen rad.
-    if public.is_note_project_member(public.note_folder_project(p_id), p_user) then
+    -- tilgang via bokhyllen trenger ingen rad — men bare når den tilgangen er
+    -- individuell. Tilgang fra et kokebokbibliotek er midlertidig, og den
+    -- nedgraderte rollen skal stå igjen når biblioteket avsluttes.
+    if public.note_project_individual_member(public.note_folder_project(p_id), p_user) then
       delete from public.memberships where note_folder_id = p_id and user_id = p_user;
     else
       update public.memberships set role = p_role where note_folder_id = p_id and user_id = p_user;
     end if;
   else
-    if public.note_inherited_member(p_id, p_user) then
+    if (public.note_parent_folder(p_id) is not null
+        and exists (select 1 from public.memberships m
+                     where m.note_folder_id = public.note_parent_folder(p_id) and m.user_id = p_user))
+       or public.note_project_individual_member(public.note_project_of(p_id), p_user) then
       delete from public.memberships where note_id = p_id and user_id = p_user;
     else
       update public.memberships set role = p_role where note_id = p_id and user_id = p_user;
@@ -6205,9 +6234,7 @@ begin
              and public.can_manage_members(p_type, p_id, uid)
              and not (top and public.owner_count_of(p_type, p_id) <= 1)
              and not (p_type = 'note_project'
-                      and exists (select 1 from public.memberships lm
-                                   where lm.note_project_id = p_id and lm.user_id = b.user_id
-                                     and lm.library_share_id is not null)),
+                      and public.recipe_library_owner_held(p_id, b.user_id)),
            -- Kan LØFTES til eier? Rolleløft settes aldri direkte — det går via
            -- en invitasjon mottakeren må godta — så flagget speiler retten til
            -- å invitere til eierskap, ikke retten til å skrive rollen.
@@ -7736,7 +7763,9 @@ end $$;
 --    SAMTIDIGHET — én fast låserekkefølge, så ingen kan vente på hverandre i
 --    ring: (1) de rådgivende bibliotekslåsene (`recipe_library_lock_all`, én
 --    per berørt bruker, sortert), (2) radene i `recipe_library_shares`,
---    (3) radene i `memberships`. Alle RPC-ene leser delingen ULÅST bare for å
+--    (3) eierlåsene på kokebøkene (`owner_set_lock_all`, sortert — de samme
+--    som siste-eier-vakten tar), (4) radene i `memberships`. To avslutninger
+--    som rører samme kokebok, deler alltid oppretterens bibliotekslås. Alle RPC-ene leser delingen ULÅST bare for å
 --    vite hvilke låser de skal ta, og leser den så på nytt — låst — og
 --    sjekker status, mottaker og delingsform på nytt. Tildelingen låser
 --    oppretterens egen eierrad (FOR SHARE): blir oppretteren kastet ut av en
@@ -7838,6 +7867,12 @@ returns void language plpgsql security definer set search_path = public as $$
 declare m public.memberships;
 begin
   perform set_config('huskis.privileged_op', '1', true);
+  -- Eierlåsen på hver berørte kokebok FØR tellingen: et samtidig «Forlat»
+  -- eller en nedgradering av den andre eieren er da enten committet og synlig
+  -- her (og denne rollen er den siste — den blir stående), eller venter og
+  -- ser at denne er borte (og avvises av siste-eier-vakten).
+  perform public.owner_set_lock_all('note_project',
+    array(select distinct note_project_id from public.memberships where library_share_id = p_share));
   for m in select * from public.memberships where library_share_id = p_share
             order by id for update loop
     if m.role = 'owner' and public.note_project_owner_count(m.note_project_id) <= 1 then
@@ -7887,6 +7922,37 @@ drop trigger if exists note_projects_recipe_library on public.note_projects;
 create trigger note_projects_recipe_library
   after insert or update of owner_id on public.note_projects
   for each row execute function public.recipe_library_after_book();
+
+-- Gir et AKTIVT bibliotek denne brukeren eierskap på denne kokeboken — nå,
+-- uansett om raden er merket? (Raden merkes bare når biblioteket gir MER enn
+-- den individuelle rollen; en individuell eier i et felles bibliotek er
+-- umerket, men eierskapet er like fullt bibliotekets garanti.) Et slikt
+-- eierskap nedgraderes ikke enkeltvis (set_member_role, get_members).
+create or replace function public.recipe_library_owner_held(p_book uuid, p_user uuid)
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.memberships m
+                  where m.note_project_id = p_book and m.user_id = p_user
+                    and m.role = 'owner' and m.library_share_id is not null)
+      or exists (select 1 from public.note_projects p
+                   join public.recipe_library_shares s
+                     on s.status = 'accepted' and s.mutual
+                    and ((s.owner_id = p.owner_id and s.member_id = p_user)
+                         or (s.member_id = p.owner_id and s.owner_id = p_user))
+                  where p.id = p_book and p.kind = 'recipe'
+                    and public.is_note_project_owner(p.id, p.owner_id));
+$$;
+
+-- Har brukeren en INDIVIDUELL rolle på bokhyllen — én som ikke bare finnes
+-- fordi et kokebokbibliotek ga den (seksjon 9h)? Brukes der en rolle lenger
+-- ned ryddes bort som overflødig fordi tilgangen «kommer ovenfra»: tilgang
+-- fra et bibliotek er midlertidig, og en individuell rolle under den skal stå
+-- igjen når biblioteket avsluttes.
+create or replace function public.note_project_individual_member(p_book uuid, p_user uuid)
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.memberships m
+                  where m.note_project_id = p_book and m.user_id = p_user
+                    and (m.library_share_id is null or m.library_base_role is not null));
+$$;
 
 -- Er invitasjonen til denne brukeren? Samme regel som for vanlige
 -- invitasjoner: den kjente kontoen, eller e-postadressen når kontoen ikke
@@ -8098,6 +8164,17 @@ begin
     || array(select m.user_id from public.note_projects p
                join public.memberships m on m.note_project_id = p.id and m.role = 'owner'
               where p.owner_id = p_uid and p.kind = 'recipe'));
+  -- Eierlåsene på alt kontosletting kan ta eierskap fra: kokebøkene
+  -- bibliotekene rører, og alle bokhyller kontoen er eier av — sortert, på én
+  -- gang, så den siste-eier-tellingen i resten av slettingen står seg.
+  perform public.owner_set_lock_all('note_project',
+    array(select m.note_project_id from public.memberships m
+           where m.library_share_id in (select x.id from public.recipe_library_shares x
+                                         where x.status = 'accepted'
+                                           and (x.owner_id = p_uid or x.member_id = p_uid))
+          union
+          select m.note_project_id from public.memberships m
+           where m.user_id = p_uid and m.role = 'owner' and m.note_project_id is not null));
   perform set_config('huskis.privileged_op', '1', true);
   for s in select * from public.recipe_library_shares
             where status = 'accepted' and (owner_id = p_uid or member_id = p_uid)
@@ -8739,6 +8816,9 @@ revoke all on function public.recipe_library_apply(uuid) from public, anon, auth
 revoke all on function public.recipe_library_take_back(uuid) from public, anon, authenticated;
 revoke all on function public.recipe_library_is_invitee(public.recipe_library_shares, uuid) from public, anon, authenticated;
 revoke all on function public.recipe_library_list(uuid) from public, anon, authenticated;
+revoke all on function public.recipe_library_owner_held(uuid, uuid) from public, anon, authenticated;
+revoke all on function public.note_project_individual_member(uuid, uuid) from public, anon, authenticated;
+revoke all on function public.owner_set_lock_all(text, uuid[]) from public, anon, authenticated;
 revoke all on public.recipe_library_shares from public, anon, authenticated;
 -- Uttynningen av historikken er en OPPRYDNING kallerne bestiller etter å ha
 -- kontrollert myndigheten selv; den har ingen egen sjekk og er derfor ikke en

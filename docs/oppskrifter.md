@@ -260,10 +260,17 @@ biblioteket).
   fortsatt mer (eier over en godtatt medlemsinvitasjon), husker raden det nye
   individuelle nivået.
 - **Roller lenger ned** i kokeboken — på et kapittel eller en oppskrift — røres
-  aldri av biblioteket: de står mens biblioteket er aktivt, og etter.
-- **Et eierskap et felles bibliotek gir, kan ikke nedgraderes** enkeltvis i
-  medlemslisten (`set_member_role` avviser, og `get_members` tilbyr det ikke).
-  Det tas bort ved å avslutte biblioteket.
+  aldri av biblioteket: de står mens biblioteket er aktivt, og etter. Det
+  gjelder også en slik rolle som nedgraderes fra eier til medlem: vanligvis
+  ryddes en nedgradert rolle bort når personen har tilgang ovenfra, men
+  tilgang fra et bibliotek er midlertidig, så bare en INDIVIDUELL kokebokrolle
+  (`note_project_individual_member`) gjør den overflødig.
+- **Et eierskap et felles bibliotek garanterer, kan ikke nedgraderes**
+  enkeltvis i medlemslisten (`set_member_role` avviser, og `get_members`
+  tilbyr det ikke) — avgjort ut fra den faktiske bibliotekretten
+  (`recipe_library_owner_held`), ikke bare merket: også en individuell eier i
+  et felles bibliotek (umerket rad) er beskyttet. Det tas bort ved å avslutte
+  biblioteket; etterpå kan en individuell eierrolle nedgraderes som vanlig.
 - **Et uttrykkelig «kast ut»** av én kokebok er noe annet enn å avslutte
   biblioteket: det fjerner all tilgang til den kokeboken (med undertreet), og
   biblioteket står. Nye kokebøker deles fortsatt.
@@ -309,7 +316,12 @@ individuelt.
   serverens ja.
 - **Samtidighet — én fast låserekkefølge:** (1) de rådgivende
   bibliotekslåsene (`recipe_library_lock_all`, én per berørt bruker, sortert),
-  (2) radene i `recipe_library_shares`, (3) radene i `memberships`. RPC-ene
+  (2) radene i `recipe_library_shares`, (3) eierlåsene på kokebøkene
+  (`owner_set_lock_all`, sortert), (4) radene i `memberships`. Eierlåsen er
+  den samme som siste-eier-vakten tar ([rettigheter-og-deling.md](rettigheter-og-deling.md)):
+  avslutningen tar den før den teller eierne, så en avslutning og et samtidig
+  «Forlat» eller en nedgradering av den andre eieren aldri kan etterlate en
+  kokebok uten eier. RPC-ene
   leser delingen ulåst bare for å vite hvilke låser som skal tas, og leser den
   så på nytt — låst — og sjekker status, mottaker og form på nytt. Tildelingen
   låser oppretterens egen eierrad (FOR SHARE), så et samtidig «kast ut» av
@@ -445,4 +457,6 @@ tekst-treff etter navnetreffene, som notatenes. Se
   begge rekkefølger, og med begge utfallene sjekket (ingen feil svelges): en
   kokebok som lages mot en aksept eller en avslutning, en oppgradering til
   felles mot en avslutning av den gamle delingen, oppretteren kastet ut mot en
-  aksept, og en invitasjon som endres mot en aksept.
+  aksept, en invitasjon som endres mot en aksept, og avslutning mot «Forlat»
+  eller nedtrapping av den siste andre eieren (også to vanlige eiere som går
+  samtidig).
