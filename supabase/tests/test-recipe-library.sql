@@ -20,6 +20,8 @@
 --  11. ingen direkte vei til tabellen eller hjelperne
 --  12. kontosletting: partneren i et felles bibliotek beholder kokebøkene, og
 --      en kokebok som arves, følger arvingens eget bibliotek
+--  13. en kokebok oppretteren er KASTET UT av, gis aldri videre av
+--      oppretterens bibliotek
 --
 -- Samtidigheten (en kokebok som lages mens biblioteket godtas) bevises i
 -- tests/test-recipe-library-race.sh.
@@ -74,10 +76,13 @@ grant execute on function public.t_lib_role(uuid, uuid) to public;
 \set D 'd1000000-8888-0000-0000-0000000000d1'
 \set E 'e1000000-8888-0000-0000-0000000000e1'
 \set KD '8b000000-8888-0000-0000-000000000009'
+-- KX = Cs kokebok som C blir kastet ut av; F = Cs partner i et felles bibliotek.
+\set KX '8b000000-8888-0000-0000-00000000000a'
+\set F 'f1000000-8888-0000-0000-0000000000f1'
 
 insert into auth.users (id, email) values
   (:'A', 'bib-a@example.com'), (:'B', 'bib-b@example.com'), (:'C', 'bib-c@example.com'),
-  (:'D', 'bib-d@example.com'), (:'E', 'bib-e@example.com')
+  (:'D', 'bib-d@example.com'), (:'E', 'bib-e@example.com'), (:'F', 'bib-f@example.com')
 on conflict (id) do nothing;
 
 reset role; select set_config('request.jwt.claim.sub', :'A', false); set role authenticated;
@@ -300,6 +305,33 @@ select public.t_check('12c. Ds biblioteksrader er borte med kontoen',
   not exists (select 1 from public.recipe_library_shares where owner_id = :'D' or member_id = :'D'));
 select public.t_check('12d. kokeboken B arvet, følger Bs eget bibliotek til E',
   public.t_lib_role(:'KD', :'E') = 'member+lib');
+
+-- ---------- 13. Kastet ut av sin egen kokebok ----------
+-- C lager KX og gjør E til medeier; E kaster C ut. C står fortsatt som
+-- oppretter (`owner_id`), men skal ikke kunne gi KX videre.
+reset role; select set_config('request.jwt.claim.sub', :'C', false); set role authenticated;
+insert into public.note_projects (id, owner_id, name, kind, ts, org, pos, pos_ts, pos_org)
+  values (:'KX', :'C', 'Cs gryter', 'recipe', 1, 'c', 1, 1, 'c');
+select (public.create_share_invite('note_project', :'KX', 'bib-e@example.com', 'owner')) ->> 'id' as inv2 \gset
+reset role; select set_config('request.jwt.claim.sub', :'E', false); set role authenticated;
+select public.accept_share_invite(:'inv2');
+select public.revoke_share('note_project', :'KX', :'C');
+reset role; select set_config('request.jwt.claim.sub', :'C', false); set role authenticated;
+select public.recipe_library_invite('bib-f@example.com', true) ->> 'id' as s11 \gset
+reset role; select set_config('request.jwt.claim.sub', :'F', false); set role authenticated;
+select public.recipe_library_accept(:'s11');
+select public.t_check('13a. et felles bibliotek gir ikke videre en kokebok oppretteren er kastet ut av',
+  public.t_lib_role(:'KX', :'F') is null and not public.can_read('note_project', :'KX', :'F'));
+select public.t_check('13b. … og gir ikke oppretteren den tilbake gjennom partneren',
+  public.t_lib_role(:'KX', :'C') is null);
+-- Heller ikke når kokeboken «endres» etterpå: triggeren har den samme grensen.
+reset role;
+select set_config('huskis.privileged_op', '1', false);   -- oppretteren endres bare av serveren
+update public.note_projects set owner_id = :'E' where id = :'KX';
+update public.note_projects set owner_id = :'C' where id = :'KX';
+select set_config('huskis.privileged_op', '', false);
+select public.t_check('13c. triggeren har den samme grensen',
+  public.t_lib_role(:'KX', :'F') is null);
 
 reset role;
 \echo 'test-recipe-library: alle sjekker PASS'

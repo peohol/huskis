@@ -2603,7 +2603,10 @@
     return String(s.invitee_email).toLowerCase() === String(emailOf(db, uid) || '').toLowerCase();
   }
   function libBooksOf(db, owner) {
-    return (db.note_projects || []).filter(function (p) { return p.owner_id === owner && p.kind === 'recipe'; })
+    // Bare det oppretteren FORTSATT eier (recipe_library_apply).
+    return (db.note_projects || []).filter(function (p) {
+      return p.owner_id === owner && p.kind === 'recipe' && isNoteProjectOwner(db, p.id, owner);
+    })
       .map(function (p) { return p.id; });
   }
   function libGrantBook(db, bookId, userId, role, shareId) {
@@ -2639,6 +2642,7 @@
   }
   function libAfterBook(db, book) {
     if (!book || book.kind !== 'recipe' || !book.owner_id) return;
+    if (!isNoteProjectOwner(db, book.id, book.owner_id)) return;
     libShares(db).forEach(function (s) {
       if (s.status !== 'accepted') return;
       if (s.owner_id === book.owner_id) libGrantBook(db, book.id, s.member_id, s.mutual ? 'owner' : 'member', s.id);

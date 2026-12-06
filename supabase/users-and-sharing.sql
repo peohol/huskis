@@ -7742,7 +7742,10 @@ end;
 $$;
 
 -- Gir alle rollene et GODTATT bibliotek står for: mottakeren på eierens
--- kokebøker, og — er det felles — eieren på mottakerens.
+-- kokebøker, og — er det felles — eieren på mottakerens. Bare kokebøker
+-- oppretteren FORTSATT er eier av: `owner_id` står igjen når oppretteren går
+-- ut av kokeboken eller kastes ut av en medeier, og biblioteket skal aldri
+-- kunne gi en tredjeperson det oppretteren selv har mistet.
 create or replace function public.recipe_library_apply(p_share uuid)
 returns void language plpgsql security definer set search_path = public as $$
 declare
@@ -7752,13 +7755,15 @@ begin
   select * into s from public.recipe_library_shares where id = p_share;
   if s.id is null or s.status <> 'accepted' then return; end if;
   for b in select p.id from public.note_projects p
-            where p.owner_id = s.owner_id and p.kind = 'recipe' loop
+            where p.owner_id = s.owner_id and p.kind = 'recipe'
+              and public.is_note_project_owner(p.id, s.owner_id) loop
     perform public.recipe_library_grant_book(
       b, s.member_id, case when s.mutual then 'owner' else 'member' end, s.id);
   end loop;
   if s.mutual then
     for b in select p.id from public.note_projects p
-              where p.owner_id = s.member_id and p.kind = 'recipe' loop
+              where p.owner_id = s.member_id and p.kind = 'recipe'
+                and public.is_note_project_owner(p.id, s.member_id) loop
       perform public.recipe_library_grant_book(b, s.owner_id, 'owner', s.id);
     end loop;
   end if;
@@ -7790,6 +7795,10 @@ declare s public.recipe_library_shares;
 begin
   if new.kind is distinct from 'recipe' then return new; end if;
   if tg_op = 'UPDATE' and new.owner_id is not distinct from old.owner_id then return new; end if;
+  -- Samme grense som recipe_library_apply: bare det oppretteren eier nå.
+  -- (Ved opprettelse har eier-triggeren alt kjørt — den heter `…_owner_seed`
+  -- og går først — og en arving ved kontosletting er en gjenværende eier.)
+  if not public.is_note_project_owner(new.id, new.owner_id) then return new; end if;
   perform public.recipe_library_lock(new.owner_id, null);
   for s in select * from public.recipe_library_shares
             where status = 'accepted'

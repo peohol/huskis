@@ -228,7 +228,10 @@ e-postfelt og et valg mellom to former.
 som arves ved kontosletting). Det er ikke det samme som kokebøkene jeg er eier
 av: får jeg et felles bibliotek med B, og deler mitt med C, får C mine
 kokebøker — ikke Bs. Delingen går ikke i ring, og en avslutning vet nøyaktig
-hva den skal ta tilbake. Bokhyllene på notatsiden følger aldri med.
+hva den skal ta tilbake. Bokhyllene på notatsiden følger aldri med. Og bare
+kokebøker jeg FORTSATT er eier av: har jeg gått ut av en kokebok jeg laget,
+eller er blitt kastet ut av en medeier, står jeg fortsatt som oppretter — men
+biblioteket mitt gir den aldri videre til noen.
 
 **Delingen er en oppskrift på roller, ikke en rolle.** En rad i
 `recipe_library_shares` gir ingen tilgang selv; serveren lager en vanlig
