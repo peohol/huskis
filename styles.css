@@ -4253,6 +4253,9 @@ body.no-auth .corner-controls { display: none; }
 }
 .share-actions:empty { display: none; }
 .share-invite-form { display: flex; gap: 8px; }
+/* Innledningen over invitasjonen til hele kokebokbiblioteket: hva delingen
+   omfatter, før feltet. */
+.share-lead { margin: 0; font-size: var(--fs-sm); font-weight: 500; color: var(--ink); line-height: 1.4; }
 .share-invite-form .field { flex: 1; min-width: 0; }
 /* Invitasjonspolicy-avmerking (under e-postfeltet): la andre invitere folk.
    Interaktiv kun for autoriserte; ellers lesbar status via .share-policy-note.
@@ -4312,6 +4315,8 @@ body.no-auth .corner-controls { display: none; }
 }
 .member-row > button { flex: none; }
 .member-row > button:nth-of-type(1) { margin-left: auto; }
+/* To knapper som hører sammen (Godta + Avslå) står i én boks i enden. */
+.member-row > .member-actions { flex: none; display: flex; gap: 6px; margin-left: auto; }
 /* Siste rad i en bolk har ingen strek å polstre ned mot, og polstringen ville
    i stedet lagt seg oppå seksjonens egen luft (10 + 18 = 28 px mot 18 over
    linja). Den faller derfor bort, så seksjonsgapet er hele avstanden. */
@@ -4804,6 +4809,9 @@ body.no-auth .corner-controls { display: none; }
 /* To ikonknapper i modalhodet (tannhjul + lukk): `.modal-head` er
    space-between, så de må ligge i én boks for å holde sammen i enden. */
 .modal-head-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 2px; }
+/* «Del alle» i kokebokmenyens hode: ikon + kort tekst, og så lukk. */
+.recipes-library-btn { display: inline-flex; align-items: center; gap: 6px; margin-right: 6px; white-space: nowrap; }
+.recipes-library-btn .icon { flex: 0 0 auto; }
 /* Hodet har TRE barn når innstillingene står framme (tilbake, overskrift,
    lukk). `space-between` ville da dyttet overskriften til midten — `auto`-
    margin holder tilbakeknappen og overskriften samlet i venstre ende. */

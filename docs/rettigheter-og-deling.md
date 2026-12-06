@@ -92,7 +92,21 @@ ingen særskilt eller uoppsigelig myndighet.
 * siste eier **kan** slette området for alle
 
 Invarianten håndheves i databasen (`memberships_last_owner_guard` på både
-UPDATE og DELETE), ikke bare i RPC-ene — også en rå `DELETE` blokkeres.
+UPDATE og DELETE), ikke bare i RPC-ene — også en rå `DELETE` blokkeres. Den er
+en telling, og to som går eller degraderes samtidig, ville ellers begge sett
+den andres rad og gått. Derfor finnes det én rådgivende EIERLÅS per område
+eller bokhylle (`owner_set_lock_all`), og én regel for den: den tas FØR noen
+medlemsrad på objektet låses, og alt som avgjør noe ut fra roller —
+myndigheten, rollen, eiertellingen, et kokebokbiblioteks garanti — leses
+etter den. Forlat, kast ut, endre rolle og godta en invitasjon tar den ved
+inngangen (`owner_gate`); kokebokbiblioteket og kontoslettingen tar den på
+alle objektene de kan røre, sortert, på én gang. Å godta en invitasjon til et
+område eller en bokhylle tar i tillegg mottakerens egen brukerlås først, den
+samme som en kontosletting tar før den velger eierlåsene sine. Den som kommer sist, ser den
+førstes committede endring og avvises. Vaktene tar den også, som
+sikkerhetsnett for en rå `DELETE`/`UPDATE`. Den samlede rekkefølgen:
+bibliotekslåsene, radene i `recipe_library_shares`, eierlåsene, og til sist
+radene i `share_invites` og `memberships`.
 
 ### Roller på mappenivå
 
@@ -945,6 +959,21 @@ Kokebok › kapittel › oppskrift ER bokhylle › notatbok › notat
 uendret — roller, arv nedover, låser, capabilities, sletting og «Delt med
 meg». Databasen holder de to trærne fra hverandre: en oppskrift kan ikke
 flyttes inn i en bokhylle eller omvendt.
+
+Oppskriftene kan dessuten deles **som et helt bibliotek**: alle kokebøkene
+en bruker har laget, også fremtidige, med én person — som MEDLEM, eller som et
+**felles bibliotek** der begge blir EIERE av hverandres kokebøker. Det er ingen
+ny rolle og ingen ny regel: serveren gir vanlige bokroller, og den HØYESTE av
+bibliotekets rolle og den individuelle gjelder så lenge biblioteket er aktivt.
+Avslutning setter rollen tilbake til den individuelle (eller fjerner den), og
+rører ikke roller på kapitler og oppskrifter — aldri den siste eieren. Et
+eierskap et felles bibliotek garanterer, kan ikke nedgraderes enkeltvis — heller
+ikke når personen også er individuell eier; det tas bort ved å avslutte
+biblioteket, mens «kast ut» fortsatt virker. En nedgradert kapittel- eller
+oppskriftsrolle ryddes bare bort som overflødig når tilgangen ovenfra er
+INDIVIDUELL, ikke når den bare kommer fra et bibliotek.
+Hvem som kan dele: hvem som helst, sitt EGET bibliotek. Mekanikken:
+[oppskrifter.md](oppskrifter.md) → «Hele biblioteket».
 
 Det oppskriftene har i tillegg, er en **offentlig lenke**, og den gir
 **utelukkende lesetilgang**:

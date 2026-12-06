@@ -212,6 +212,147 @@ samme rollene (eier/medlem), låsene og arven nedover som notatene. Modalen
 bruker kokebokordene («Medlemmer av kokeboken», «Har tilgang via kapittelet»).
 Se [rettigheter-og-deling.md](rettigheter-og-deling.md) del 14.
 
+## Hele biblioteket
+
+I stedet for å dele én og én kokebok kan man dele **alle kokebøkene man har
+laget — også dem man lager senere** — med én person. Knappen «Del alle» står i
+kokebokmenyens hode og åpner delingsmodalen med et eget innhold: innledning,
+e-postfelt og et valg mellom to former.
+
+| Form | `mutual` | Hva mottakeren får |
+|---|---|---|
+| **Kan redigere** | `false` | MEDLEM av alle eierens kokebøker: lese, redigere og slette oppskrifter og kapitler så lenge kokeboken er åpen. Eieren kan låse en kokebok for å gjøre den lesbar bare. |
+| **Felles bibliotek** | `true` | Begge blir EIERE av alle hverandres kokebøker, i begge retninger — også nye. Hver kan da gjøre alt med alt, som med sine egne. |
+
+**«Biblioteket mitt» er kokebøkene jeg har LAGET** (`note_projects.owner_id`,
+som arves ved kontosletting). Det er ikke det samme som kokebøkene jeg er eier
+av: får jeg et felles bibliotek med B, og deler mitt med C, får C mine
+kokebøker — ikke Bs. Delingen går ikke i ring, og en avslutning vet nøyaktig
+hva den skal ta tilbake. Bokhyllene på notatsiden følger aldri med. Og bare
+kokebøker jeg FORTSATT er eier av: har jeg gått ut av en kokebok jeg laget,
+eller er blitt kastet ut av en medeier, står jeg fortsatt som oppretter — men
+biblioteket mitt gir den aldri videre til noen.
+
+**Delingen er en oppskrift på roller, ikke en rolle.** En rad i
+`recipe_library_shares` gir ingen tilgang selv; serveren gir en vanlig
+bokrolle i `memberships` for hver kokebok, og alt etterpå er den vanlige
+modellen: capabilities, låser, sletting, medlemslisten i delingsmodalen,
+«Forlat» på én enkelt kokebok og «Delt med meg».
+
+**Bibliotekets rolle og den individuelle.** En kokebokrad bærer to ting: den
+INDIVIDUELLE rollen (den personen har fått på vanlig måte — laget kokeboken,
+godtatt en invitasjon) og det biblioteket gir. Så lenge biblioteket er aktivt,
+gjelder den HØYESTE av dem. Raden merkes med `library_share_id` bare når
+biblioteket gir mer enn den individuelle rollen, og `library_base_role` er da
+den individuelle rollen (tom = ingen; raden finnes bare på grunn av
+biblioteket).
+
+| Før biblioteket | Biblioteket gir | Mens det er aktivt | Etter «Avslutt» |
+|---|---|---|---|
+| ingen rolle | medlem / eier | medlem / eier (merket) | ingen rolle |
+| medlem | medlem | medlem (umerket) | medlem |
+| medlem | eier (felles) | eier (merket, individuelt medlem) | medlem |
+| eier | hva som helst | eier (umerket) | eier |
+
+- **Godtar** personen en vanlig invitasjon til den samme kokeboken mens
+  biblioteket er aktivt, blir den individuelle rollen det invitasjonen gir —
+  dekker den det biblioteket gir, er raden ikke lenger merket; gir biblioteket
+  fortsatt mer (eier over en godtatt medlemsinvitasjon), husker raden det nye
+  individuelle nivået.
+- **Roller lenger ned** i kokeboken — på et kapittel eller en oppskrift — røres
+  aldri av biblioteket: de står mens biblioteket er aktivt, og etter. Det
+  gjelder også en slik rolle som nedgraderes fra eier til medlem: vanligvis
+  ryddes en nedgradert rolle bort når personen har tilgang ovenfra, men
+  tilgang fra et bibliotek er midlertidig, så bare en INDIVIDUELL kokebokrolle
+  (`note_project_individual_member`) gjør den overflødig.
+- **Et eierskap et felles bibliotek garanterer, kan ikke nedgraderes**
+  enkeltvis i medlemslisten (`set_member_role` avviser, og `get_members`
+  tilbyr det ikke) — avgjort ut fra den faktiske bibliotekretten
+  (`recipe_library_owner_held`), ikke bare merket: også en individuell eier i
+  et felles bibliotek (umerket rad) er beskyttet. Det tas bort ved å avslutte
+  biblioteket; etterpå kan en individuell eierrolle nedgraderes som vanlig.
+- **Et uttrykkelig «kast ut»** av én kokebok er noe annet enn å avslutte
+  biblioteket: det fjerner all tilgang til den kokeboken (med undertreet), og
+  biblioteket står. Nye kokebøker deles fortsatt.
+
+**Avslutning** — «Avslutt» av hvem som helst av de to, eller «Trekk tilbake» på
+en ventende invitasjon — setter hver merket rad tilbake til den individuelle
+rollen, eller fjerner den når det ikke fantes noen, i begge retninger når
+biblioteket er felles. Ingenting annet røres: ingen kokebok eller oppskrift
+slettes (heller ikke en oppskrift den andre har skrevet i min kokebok), og
+roller og invitasjoner personen har fått enkeltvis, står. **Unntak:** den
+SISTE eieren av en kokebok fjernes aldri — har oppretteren gått ut av
+kokeboken mens biblioteket var felles, blir den andres eierskap stående som
+en individuell rolle.
+
+**Kontosletting** avslutter alle bibliotekene kontoen er med i FØR noe slettes
+eller arves (`recipe_library_end_account`, steg 0 i `delete_account`). Det den
+slettede delte med andre, tas tilbake som ved «Avslutt» — så ingen beholder
+tilgang gjennom et bibliotek som ikke finnes lenger, heller ikke til en kokebok
+partneren arver. Et FELLES bibliotek gjorde den andre til eier av den slettedes
+kokebøker: den andre beholder dem, som enhver medeier gjør, og eierskapet blir
+individuelt. Partnerne og arvingene leses før låsene tas og leses på nytt etterpå;
+en part som er blitt aktuell imens (en aksept som committet mens slettingen
+ventet), låses bare hvis låsen er ledig med en gang, ellers avbrytes slettingen
+med en feil som kan prøves igjen — aldri en ventende lås utenfor rekkefølgen.
+
+- **Nye kokebøker** deles i det de lages (`note_projects_recipe_library`), og
+  det samme når en kokebok får en ny oppretter ved kontosletting.
+- **Vanlig deling → felles** mellom de samme to løses inn i ett bibliotek ved
+  aksept. Et felles bibliotek kan ikke «nedgraderes» med en ny vanlig
+  invitasjon; den avvises.
+- **Merkene kan ikke viskes ut** av mottakeren: `memberships_before_update`
+  avviser en endring av `library_share_id` eller `library_base_role` utenom de
+  privilegerte veiene. Ellers kunne hen beholdt tilgangen etter avslutningen.
+- **Invitasjonen** venter på svar, som de vanlige: i mottakerens innboks
+  (kontomenyen) og øverst i bibliotekmodalen, med Godta/Avslå begge steder.
+  Avsenderen ser bare adressen til den har godtatt — en invitasjon røper aldri
+  om en adresse har en Huskis-konto. Det sendes ingen e-post om den.
+- **Samtykke til nøyaktig det mottakeren så.** «Godta» åpner først en
+  forklaring av formen — for felles: begge blir eiere av alle hverandres
+  kokebøker, også dem som lages senere, og kan slette oppskrifter og hele
+  kokebøker. Det finnes én ventende invitasjon per adresse; sendes den på nytt
+  med en ANNEN form, trekkes den gamle tilbake og den nye får ny id. Aksepten
+  sender med formen mottakeren bekreftet (`p_mutual`), og serveren avviser
+  hvis den ikke lenger stemmer. Klienten viser da «Invitasjonen er endret …» og
+  henter listen på nytt; beskjeden om at det lyktes, kommer først etter
+  serverens ja.
+- **Samtidighet — én fast låserekkefølge:** (1) de rådgivende
+  bibliotekslåsene (`recipe_library_lock_all`, én per berørt bruker, sortert),
+  (2) radene i `recipe_library_shares`, (3) eierlåsene på kokebøkene
+  (`owner_set_lock_all`, sortert), (4) radene i `share_invites` og
+  `memberships`. Eierlåsen er den ene som alle rolleveier deler
+  ([rettigheter-og-deling.md](rettigheter-og-deling.md)): «Forlat», «kast
+  ut», nedgradering og aksept av en invitasjon tar den ved inngangen
+  (`owner_gate`), og bibliotekets tildeling, avslutning og kontosletting tar
+  den på alle kokebøkene de kan røre — også dem der tildelingen ikke endrer
+  noen rad fordi mottakeren alt er eier. En aksept som løser inn en
+  tidligere deling, tar eierlåsene også på kokebøkene med rader den gamle
+  delingen merket, før den merker dem om. Alt som avgjør noe ut fra roller
+  (myndighet, eiertelling, `recipe_library_owner_held`, hvilke kokebøker
+  biblioteket gjelder) leses ETTER låsen. Derfor kan en nedgradering aldri
+  snike seg forbi et felles bibliotek som godtas i samme øyeblikk, en
+  avslutning og et «Forlat» på den samme raden aldri låse hverandre fast, og
+  en kokebok aldri stå uten eier. RPC-ene leser delingen ulåst bare for å vite
+  hvilke låser som skal tas, og leser den så på nytt — låst — og sjekker
+  status, mottaker og form på nytt. Kontoslettingen tar eierlåsene på alle
+  områder og bokhyller kontoen eier eller har opprettet før én medlemsrad
+  røres, så en eierskapsaksept som kommer imens, venter — og finner
+  invitasjonen borte — i stedet for å bli en ny arving etter at slettingen har
+  valgt hva som overlever. Det samme fra mottakersiden: en aksept av en
+  invitasjon til et område eller en bokhylle tar først mottakerens egen
+  brukerlås (bibliotekslåsen), som kontoslettingen tar før den velger
+  eierlåsene sine — så kontoen kan ikke få en ny eierrad etter at slettingen
+  har bestemt hva den skal låse. Bevist med ekte tilkoblinger, også midt i en
+  operasjon, i `supabase/tests/test-recipe-library-race.sh`.
+
+**Databasen** (`supabase/users-and-sharing.sql`, seksjon 9h): tabellen har RLS
+uten policy og uten grant. Klienten når den bare gjennom
+`recipe_library_invite(e-post, felles)`, `recipe_library_accept(id, felles)`,
+`recipe_library_decline/_end(id)`
+og `get_my_doc().library_shares` — ventende og godtatte, begge retninger, med
+`dir` (`out`/`in`), `status`, `mutual`, `email` og `name`.
+
 ## Offentlig lenke
 
 **Offentlige lenker gir utelukkende lesetilgang.** En eier (den som kan styre
@@ -302,7 +443,8 @@ tekst-treff etter navnetreffene, som notatenes. Se
 | `recipe-core.js` | dokumentet, mengder, skalering, underinndelinger, `renderReader` — ingen DOM-tilstand; brukes av appen, den offentlige siden og node-testene |
 | `app.js`, seksjonen OPPSKRIFTER | fanen, kokebokmenyen, oppskriftsflaten, redigeringen, dra-og-slipp |
 | `oppskrift.html`, `recipe-public.js` | den offentlige lesevisningen |
-| `supabase/users-and-sharing.sql` | `kind`, `recipe`, `recipe_links` og RPC-ene |
+| `app.js`, del-modalen (`openLibraryShare`) | delingen av hele biblioteket, og bibliotekinvitasjonene i innboksen |
+| `supabase/users-and-sharing.sql` | `kind`, `recipe`, `recipe_links`, `recipe_library_shares` og RPC-ene |
 
 ## Tester
 
@@ -319,3 +461,27 @@ tekst-treff etter navnetreffene, som notatenes. Se
   med en degradering eller flytting (i begge rekkefølger), og en oppløsning
   mot en samtidig låsing blir enten helt gjort eller ikke gjort i det hele
   tatt.
+- `tests/recipe-library.test.js` — «Del alle», felles og vanlig deling, innboksen,
+  forklaringen før «Godta», en invitasjon som endres mens mottakeren svarer, en
+  ny kokebok hos den andre, og avslutning begge veier (nettleser, desktop +
+  mobil).
+- `supabase/tests/test-recipe-library.sql` — hele biblioteket: hvem som ser
+  invitasjonen, rollene den gir (og ikke gir), nye kokebøker, merket som ikke
+  kan viskes ut, avslutning, siste eier, innløsning til felles, kontosletting,
+  samtykke til nøyaktig formen som ble vist, og samspillet mellom bibliotekets
+  rolle og den individuelle (tabellen over).
+- `supabase/tests/test-recipe-library-race.sh` — med to ekte tilkoblinger, i
+  begge rekkefølger, og med begge utfallene sjekket (ingen feil svelges): en
+  kokebok som lages mot en aksept eller en avslutning, en oppgradering til
+  felles mot en avslutning av den gamle delingen, oppretteren kastet ut mot en
+  aksept, en invitasjon som endres mot en aksept, avslutning mot «Forlat»,
+  «kast ut» eller nedtrapping av den siste andre eieren (også to vanlige eiere
+  som går samtidig), aksept mot kontosletting, en felles aksept mot
+  nedgradering av en som alt er individuell medeier, «Forlat» mot avslutning
+  på den samme raden, en eierskapsaksept mot kontosletting (fra begge sider),
+  og en oppgradering til felles mot «kast ut» og «Forlat» på en rad den gamle
+  delingen merket. I tillegg holdes
+  eierlåsen av en tredje tilkobling midt i hver inngang (kast ut, nedgrader,
+  godta invitasjon, forlat, avslutt, godta bibliotek, oppgrader til felles,
+  slett konto) for å vise
+  at operasjonen står og venter på den uten å ha låst noen rad.

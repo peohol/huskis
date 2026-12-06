@@ -777,10 +777,13 @@ visningen glir over uten flimmer.
 Mottakeren varsles på to måter når noe deles med hen:
 
 - **I appen (alltid)**: `updateInbox(my)` (kalt hver `cloudCycle`) setter en rød
-  ring med antall (`#account-badge`) på kontoknappen — summen av `invites_in` (ikke
-  besvarte) — og fyller «Invitasjoner»-innboksen i konto-
+  ring med antall (`#account-badge`) på kontoknappen — summen av `invites_in` og
+  de ventende bibliotekinvitasjonene i `library_shares` (ikke besvarte) — og
+  fyller «Invitasjoner»-innboksen i konto-
   modalen. Dette dekker **registrerte** mottakere fullt ut (de trenger ikke
-  e-post).
+  e-post). En invitasjon til et helt kokebokbibliotek
+  ([oppskrifter.md](oppskrifter.md) → «Hele biblioteket») står bare her; den
+  sender ingen e-post.
 - **På e-post (valgfritt)**: en `share_invites`-insert-trigger i databasen
   (`send_invite_email`, pg_net → Resend, `docs/arkitektur-brukere-deling.md`)
   sender en profilert Huskis-e-post (branded tabell-HTML + `text/plain`, PNG-

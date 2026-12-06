@@ -333,6 +333,19 @@ av objektet (`recipe_links_sweep`), så en lenke dør varig; de og
 (`recipe_links_lock`) før de leser rettighetene, så et samtidig kappløp ikke
 kan etterlate en død lenke. `recipe_chapter_dissolve` løser opp et kapittel
 atomisk (alle flyttinger + slettingen, eller ingenting).
+
+`recipe_library_shares` er delingen av et HELT kokebokbibliotek (eier →
+mottaker, `mutual` for felles, `status` som en invitasjon). Den gir ingen
+tilgang selv: `recipe_library_apply` og triggeren `note_projects_recipe_library`
+gir vanlige bokroller i `memberships`; en rad merkes med
+`memberships.library_share_id` (og den individuelle rollen i
+`library_base_role`) bare når biblioteket gir MER enn den individuelle rollen,
+og `recipe_library_take_back` setter den tilbake. RLS uten policy og uten
+grant; RPC-ene er `recipe_library_invite/_accept(id, felles)/_decline/_end`, og
+listen står i `get_my_doc().library_shares`. Låserekkefølgen er fast:
+bibliotekslåsene (`recipe_library_lock_all`, rådgivende, sortert) før radene i
+`recipe_library_shares`, før eierlåsene (`owner_set_lock_all`), før radene i
+`share_invites` og `memberships`.
 Autoritativt: [oppskrifter.md](oppskrifter.md).
 
 ### Roller (`memberships`)
@@ -345,6 +358,8 @@ Autoritativt: [oppskrifter.md](oppskrifter.md).
 | `universe_id` / `group_id` | nøyaktig én er satt (CHECK) |
 | `role` | `'owner'` \| `'member'` |
 | `pos` | brukerens **personlige** rekkefølge (toppnivå-områder, frie mapper) |
+| `library_share_id` | satt på en kokebokrolle når et delt kokebokbibliotek gir MER enn den individuelle rollen — det avslutningen tar tilbake; kan bare endres av de privilegerte veiene |
+| `library_base_role` | den individuelle rollen bak en merket rad (`NULL` = ingen); det avslutningen setter raden tilbake til |
 
 * Eiere **har** en rad — det er nettopp den som gjør eierskapet mutabelt.
 * `card_id` er pensjonert: kolonnen står igjen for migreringens skyld, men en

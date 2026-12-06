@@ -500,7 +500,9 @@ innhold — kassene også når et drag på nivået pågår ([`trash.md`](trash.m
 Notat-navigasjonens mønster for oppskriftene: kokebøkene er fargede kort,
 kapitlene kategorier og oppskriftene rader. Objektmenyen gir de samme radene som
 på notatsiden (gi nytt navn, del, slett), og et kapittel kan i tillegg løses
-opp. Detaljene står i [oppskrifter.md](oppskrifter.md).
+opp. Hodet har i tillegg **«Del alle»** (`#recipes-library-btn`, foran lukk):
+den lukker menyen og åpner delingsmodalen for hele kokebokbiblioteket, med
+tilbake til menyen. Detaljene står i [oppskrifter.md](oppskrifter.md).
 
 ## Konto-modalen (`#account-modal`, kontoknappen)
 
