@@ -34,6 +34,7 @@ $PSQL --no-psqlrc --echo-errors -f tests/test-note-links.sql
 $PSQL --no-psqlrc --echo-errors -f tests/test-note-collab.sql
 $PSQL --no-psqlrc --echo-errors -f tests/test-note-versions.sql
 $PSQL --no-psqlrc --echo-errors -f tests/test-recipes.sql
+$PSQL --no-psqlrc --echo-errors -f tests/test-recipe-library.sql
 $PSQL --no-psqlrc --echo-errors -f tests/test-account-deletion.sql
 $PSQL --no-psqlrc --echo-errors -f tests/test-notifications.sql
 $PSQL --no-psqlrc --echo-errors -f tests/test-push.sql
@@ -54,6 +55,10 @@ tests/test-note-version-race.sh
 # gjennom et kappløp med en rolleendring eller flytting, og «Løs opp
 # kapittelet» er alt eller ingenting også når rettighetene endres midt i.
 tests/test-recipe-race.sh
+
+# Kokebokbiblioteket: en kokebok som lages i samme øyeblikk som biblioteket
+# godtas eller avsluttes, havner alltid på riktig side.
+tests/test-recipe-library-race.sh
 
 # Den automatiske tømmingen: en gjenoppretting som lyktes, skal aldri bli
 # slettet etterpå — kandidatene låses mellom valget og slettingen.
@@ -98,7 +103,7 @@ $PSQL --no-psqlrc --echo-errors -f smoke-test.sql
 
 echo "✅ Alle SQL-tester grønne (roller, capabilities, mappeflytting, e-postvarsel,"
 echo "   gravsteiner, automatisk tømming av søppelkassene, idéer, notater, arkiv, koblinger, notatdeling, samskriving og
-   notathistorikk (òg samtidighet), oppskrifter og offentlige lenker,
+   notathistorikk (òg samtidighet), oppskrifter, offentlige lenker og kokebokbiblioteket (òg samtidighet),
    kontosletting, varsler,"
 echo "   web push (òg samtidighet), økter,"
 echo "   native varselenheter,"

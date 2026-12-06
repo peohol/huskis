@@ -143,6 +143,15 @@ begin
     'recipe_links:token', 'recipe_links:note_project_id', 'recipe_links:note_folder_id',
     'recipe_links:note_id', 'recipe_links:created_by', 'recipe_links:created_at',
 
+    -- Hele kokebokbiblioteket delt (seksjon 9h). Klienten når tabellen bare
+    -- gjennom recipe_library_*, men kolonnene må finnes — og merket på rollen
+    -- er det avslutningen tar tilbake etter.
+    'recipe_library_shares:id', 'recipe_library_shares:owner_id',
+    'recipe_library_shares:invitee_email', 'recipe_library_shares:member_id',
+    'recipe_library_shares:mutual', 'recipe_library_shares:status',
+    'recipe_library_shares:created_at', 'recipe_library_shares:responded_at',
+    'memberships:library_share_id',
+
     -- Samskrivingsloggen (docs/notater-plan.md, «Sanntids samskriving»).
     -- Klienten skriver den ikke direkte — alt går gjennom note_crdt_*-RPC-ene
     -- — men kolonnene må finnes, ellers feiler de fire RPC-ene i stedet.
@@ -421,6 +430,11 @@ begin
     'public.recipe_link_create(text, uuid)',
     'public.recipe_link_revoke(text, uuid)',
     'public.recipe_chapter_dissolve(uuid, bigint, text)',
+    -- Hele kokebokbiblioteket (docs/oppskrifter.md).
+    'public.recipe_library_invite(text, boolean)',
+    'public.recipe_library_accept(uuid)',
+    'public.recipe_library_decline(uuid)',
+    'public.recipe_library_end(uuid)',
     -- Den automatiske tømmingen av søppelkassene (docs/trash.md).
     'public.purge_my_expired_trash()'
   ] loop
@@ -580,6 +594,8 @@ begin
     -- En offentlig oppskriftslenke dør VARIG når oppretteren mister myndigheten.
     'memberships:memberships_recipe_links', 'note_folders:note_folders_recipe_links',
     'notes:notes_recipe_links',
+    -- En ny kokebok deles med alle som har oppretterens bibliotek.
+    'note_projects:note_projects_recipe_library',
     'object_links:object_links_tombstone', 'object_links:object_links_insert_guard',
     'universes:universes_owner_seed', 'groups:groups_owner_seed',
     'note_projects:note_projects_owner_seed', 'note_folders:note_folders_owner_seed',
@@ -760,6 +776,26 @@ begin
     end if;
   end loop;
 
+  -- Kokebokbiblioteket: ingen direkte vei til tabellen, og hjelperne som gir
+  -- og tar roller er interne.
+  foreach t in array array['SELECT', 'INSERT', 'UPDATE', 'DELETE'] loop
+    if has_table_privilege('authenticated', 'public.recipe_library_shares', t) then
+      feil := array_append(feil, 'authenticated KAN ' || t || ' på recipe_library_shares (skal kun gå via recipe_library_*)');
+    end if;
+  end loop;
+  foreach t in array array['public.recipe_library_lock(uuid, uuid)',
+                           'public.recipe_library_grant_book(uuid, uuid, text, uuid)',
+                           'public.recipe_library_apply(uuid)',
+                           'public.recipe_library_take_back(uuid)',
+                           'public.recipe_library_list(uuid)'] loop
+    if to_regprocedure(t) is null then
+      feil := array_append(feil, 'funksjon ' || t || ' mangler');
+    elsif has_function_privilege('anon', to_regprocedure(t), 'EXECUTE')
+       or has_function_privilege('authenticated', to_regprocedure(t), 'EXECUTE') then
+      feil := array_append(feil, t || ': kallbar som RPC (skal være intern)');
+    end if;
+  end loop;
+
   -- anon skal ikke se noe som helst.
   foreach t in array array[
     'profiles', 'universes', 'groups', 'cards', 'items', 'ideas',
@@ -767,7 +803,7 @@ begin
     'note_versions', 'object_links',
     'memberships', 'share_invites', 'tombstones',
     'notifications', 'notification_prefs', 'push_subscriptions', 'push_deliveries',
-    'device_sessions', 'native_notif_devices', 'recipe_links'
+    'device_sessions', 'native_notif_devices', 'recipe_links', 'recipe_library_shares'
   ] loop
     if has_table_privilege('anon', 'public.' || t, 'SELECT') then
       feil := array_append(feil, 'anon har SELECT på public.' || t);

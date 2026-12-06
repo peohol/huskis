@@ -212,6 +212,62 @@ samme rollene (eier/medlem), låsene og arven nedover som notatene. Modalen
 bruker kokebokordene («Medlemmer av kokeboken», «Har tilgang via kapittelet»).
 Se [rettigheter-og-deling.md](rettigheter-og-deling.md) del 14.
 
+## Hele biblioteket
+
+I stedet for å dele én og én kokebok kan man dele **alle kokebøkene man har
+laget — også dem man lager senere** — med én person. Knappen «Del alle» står i
+kokebokmenyens hode og åpner delingsmodalen med et eget innhold: innledning,
+e-postfelt og et valg mellom to former.
+
+| Form | `mutual` | Hva mottakeren får |
+|---|---|---|
+| **Kan redigere** | `false` | MEDLEM av alle eierens kokebøker: lese, redigere og slette oppskrifter og kapitler så lenge kokeboken er åpen. Eieren kan låse en kokebok for å gjøre den lesbar bare. |
+| **Felles bibliotek** | `true` | Begge blir EIERE av alle hverandres kokebøker, i begge retninger — også nye. Hver kan da gjøre alt med alt, som med sine egne. |
+
+**«Biblioteket mitt» er kokebøkene jeg har LAGET** (`note_projects.owner_id`,
+som arves ved kontosletting). Det er ikke det samme som kokebøkene jeg er eier
+av: får jeg et felles bibliotek med B, og deler mitt med C, får C mine
+kokebøker — ikke Bs. Delingen går ikke i ring, og en avslutning vet nøyaktig
+hva den skal ta tilbake. Bokhyllene på notatsiden følger aldri med.
+
+**Delingen er en oppskrift på roller, ikke en rolle.** En rad i
+`recipe_library_shares` gir ingen tilgang selv; serveren lager en vanlig
+bokrolle i `memberships` for hver kokebok — merket med `library_share_id` — og
+alt etterpå er den vanlige modellen: capabilities, låser, sletting, medlemslisten
+i delingsmodalen, «Forlat» på én enkelt kokebok og «Delt med meg».
+
+- **Nye kokebøker** deles i det de lages (`note_projects_recipe_library`), og
+  det samme når en kokebok får en ny oppretter ved kontosletting.
+- **En rolle personen alt har, beholdes** og merkes ikke; rollen kan bare gå
+  OPP (medlem → eier ved felles). En rolle personen senere godtar ved en vanlig
+  invitasjon til den samme kokeboken, er ikke lenger bibliotekets.
+- **Avslutning** — «Avslutt» av hvem som helst av de to, eller «Trekk tilbake»
+  på en ventende invitasjon — tar bort rollene biblioteket ga, med undertreet
+  (som «kast ut»), i begge retninger når biblioteket er felles. Ingen kokebok
+  eller oppskrift slettes, heller ikke en oppskrift den andre har skrevet i min
+  kokebok. Den SISTE eieren av en kokebok fjernes aldri: rollen blir stående,
+  umerket.
+- **Vanlig deling → felles** mellom de samme to løses inn i ett bibliotek ved
+  aksept. Et felles bibliotek kan ikke «nedgraderes» med en ny vanlig
+  invitasjon; den avvises.
+- **Merket kan ikke viskes ut** av mottakeren: `memberships_before_update`
+  avviser en endring av `library_share_id` utenom de privilegerte veiene. Ellers
+  kunne hen beholdt tilgangen etter avslutningen.
+- **Invitasjonen** venter på svar, som de vanlige: i mottakerens innboks
+  (kontomenyen) og øverst i bibliotekmodalen, med Godta/Avslå begge steder.
+  Avsenderen ser bare adressen til den har godtatt — en invitasjon røper aldri
+  om en adresse har en Huskis-konto. Det sendes ingen e-post om den.
+- **Samtidighet:** alt som leser eller endrer et bibliotek tar én rådgivende
+  lås per bibliotekseier (`recipe_library_lock`), så en kokebok som lages i
+  det samme øyeblikket som biblioteket godtas eller avsluttes, havner på riktig
+  side.
+
+**Databasen** (`supabase/users-and-sharing.sql`, seksjon 9h): tabellen har RLS
+uten policy og uten grant. Klienten når den bare gjennom
+`recipe_library_invite(e-post, felles)`, `recipe_library_accept/_decline/_end(id)`
+og `get_my_doc().library_shares` — ventende og godtatte, begge retninger, med
+`dir` (`out`/`in`), `status`, `mutual`, `email` og `name`.
+
 ## Offentlig lenke
 
 **Offentlige lenker gir utelukkende lesetilgang.** En eier (den som kan styre
@@ -302,7 +358,8 @@ tekst-treff etter navnetreffene, som notatenes. Se
 | `recipe-core.js` | dokumentet, mengder, skalering, underinndelinger, `renderReader` — ingen DOM-tilstand; brukes av appen, den offentlige siden og node-testene |
 | `app.js`, seksjonen OPPSKRIFTER | fanen, kokebokmenyen, oppskriftsflaten, redigeringen, dra-og-slipp |
 | `oppskrift.html`, `recipe-public.js` | den offentlige lesevisningen |
-| `supabase/users-and-sharing.sql` | `kind`, `recipe`, `recipe_links` og RPC-ene |
+| `app.js`, del-modalen (`openLibraryShare`) | delingen av hele biblioteket, og bibliotekinvitasjonene i innboksen |
+| `supabase/users-and-sharing.sql` | `kind`, `recipe`, `recipe_links`, `recipe_library_shares` og RPC-ene |
 
 ## Tester
 
@@ -319,3 +376,11 @@ tekst-treff etter navnetreffene, som notatenes. Se
   med en degradering eller flytting (i begge rekkefølger), og en oppløsning
   mot en samtidig låsing blir enten helt gjort eller ikke gjort i det hele
   tatt.
+- `tests/recipe-library.test.js` — «Del alle», felles og vanlig deling, innboksen,
+  en ny kokebok hos den andre, og avslutning begge veier (nettleser, desktop +
+  mobil).
+- `supabase/tests/test-recipe-library.sql` — hele biblioteket: hvem som ser
+  invitasjonen, rollene den gir (og ikke gir), nye kokebøker, merket som ikke
+  kan viskes ut, avslutning, siste eier, innløsning til felles, kontosletting.
+- `supabase/tests/test-recipe-library-race.sh` — en kokebok som lages mot en
+  aksept eller en avslutning, i begge rekkefølger, med to ekte tilkoblinger.

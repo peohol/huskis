@@ -896,6 +896,44 @@ create index if not exists share_invites_invitee_idx
 
 alter table public.share_invites enable row level security;
 
+-- KOKEBOKBIBLIOTEKET (docs/oppskrifter.md, «Hele biblioteket»): ÉN rad deler
+-- ALLE kokebøkene `owner_id` har laget — også dem som lages senere — med én
+-- person. `mutual` gjør biblioteket FELLES: begge blir eiere av hverandres
+-- kokebøker, i begge retninger. Raden gir ingen tilgang selv; den er
+-- OPPSKRIFTEN rollene i `memberships` lages etter (seksjon 9h), så hele den
+-- vanlige delingsmodellen gjelder uendret. Tabellen har RLS uten policy og
+-- uten grant: alt går gjennom recipe_library_*-RPC-ene.
+create table if not exists public.recipe_library_shares (
+  id            uuid primary key default gen_random_uuid(),
+  owner_id      uuid not null references public.profiles (id) on delete cascade,
+  invitee_email text not null,
+  member_id     uuid references public.profiles (id) on delete cascade,
+  mutual        boolean not null default false,
+  status        text not null default 'pending'
+                check (status in ('pending', 'accepted', 'declined', 'revoked')),
+  created_at    timestamptz not null default now(),
+  responded_at  timestamptz
+);
+create unique index if not exists recipe_library_shares_pending_key
+  on public.recipe_library_shares (owner_id, lower(invitee_email)) where status = 'pending';
+create index if not exists recipe_library_shares_owner_idx
+  on public.recipe_library_shares (owner_id) where status = 'accepted';
+create index if not exists recipe_library_shares_member_idx
+  on public.recipe_library_shares (member_id) where status = 'accepted';
+create index if not exists recipe_library_shares_invitee_idx
+  on public.recipe_library_shares (lower(invitee_email)) where status = 'pending';
+alter table public.recipe_library_shares enable row level security;
+
+-- Hvilken biblioteksdeling en kokebokrolle ble laget AV. Bare rader
+-- biblioteket selv satte inn bærer den — en rolle personen hadde fra før,
+-- eller fikk ved en vanlig invitasjon, gjør det ikke — så å avslutte
+-- biblioteket tar bort nøyaktig det biblioteket ga, og ikke mer. Kan bare
+-- endres av de privilegerte veiene (memberships_before_update).
+alter table public.memberships add column if not exists library_share_id uuid
+  references public.recipe_library_shares (id) on delete set null;
+create index if not exists memberships_library_share_idx
+  on public.memberships (library_share_id) where library_share_id is not null;
+
 -- ------------------------------------------------------------
 -- 4. GRAVSTEINER — hindrer at offline-klienter gjenoppliver
 --    hardslettede objekter ved neste synk.
@@ -3066,6 +3104,13 @@ begin
      or new.note_id         is distinct from old.note_id then
     raise exception 'medlemskapets objekt/bruker kan ikke endres';
   end if;
+  -- Merket sier hva et avsluttet kokebokbibliotek skal ta tilbake. Kunne
+  -- mottakeren viske det ut fra sin egen rad, ville hen beholdt tilgangen
+  -- etter at biblioteket ble avsluttet.
+  if new.library_share_id is distinct from old.library_share_id
+     and not public.in_privileged_op() then
+    raise exception 'medlemskapets bibliotekmerke endres kun av serveren';
+  end if;
   if new.role is distinct from old.role then
     if not public.in_privileged_op() then
       raise exception 'roller endres kun via set_member_role()';
@@ -3816,7 +3861,10 @@ begin
     values (uid, inv.note_project_id, inv.role, newpos)
     on conflict (note_project_id, user_id) where note_project_id is not null
       do update set role = case when excluded.role = 'owner' then 'owner'
-                                else public.memberships.role end
+                                else public.memberships.role end,
+                    -- En rolle personen har GODTATT for seg selv, er ikke
+                    -- lenger bibliotekets å ta tilbake.
+                    library_share_id = null
     returning * into mem;
     -- Bokhyllemedlemskapet gjør ORDINÆRE direkte roller på notatbøker og
     -- notater i den redundante; eksplisitte EIER-roller beholdes (de gir
@@ -6391,6 +6439,8 @@ begin
         'email', s.invitee_email, 'created_at', s.created_at) order by s.created_at)
       from public.share_invites s
       where s.status = 'pending' and s.inviter_id = uid), '[]'::jsonb),
+    -- Hele kokebokbiblioteket delt (seksjon 9h): ventende og godtatte, begge veier.
+    'library_shares', public.recipe_library_list(uid),
     -- Varsler: brukerens EGNE rader (docs/varsler.md). De hører ikke til
     -- innholds-doc-et og flettes ikke — klienten bare viser dem. Nyeste først,
     -- med de samme to grensene som notify_record() rydder etter — taket på 200
@@ -7618,6 +7668,328 @@ exception when others then
 end $$;
 
 -- ------------------------------------------------------------
+-- 9h. KOKEBOKBIBLIOTEKET — alle kokebøkene delt på én gang
+--     (docs/oppskrifter.md, «Hele biblioteket»)
+--
+--    En rad i `recipe_library_shares` er en OPPSKRIFT på roller, ikke en
+--    rolle selv: for hver kokebok bibliotekseieren har laget (`owner_id` på
+--    kokeboken), får mottakeren en vanlig bokrolle i `memberships` — merket
+--    med `library_share_id`, så avslutningen vet hva den skal ta tilbake.
+--    Dermed gjelder hele den vanlige modellen uendret: capabilities, låser,
+--    sletterett, «forlat», medlemslisten og get_my_doc.
+--
+--    * Vanlig deling (`mutual = false`): mottakeren blir MEDLEM av alle
+--      eierens kokebøker — leser, redigerer og kan slette oppskrifter så lenge
+--      kokeboken er åpen; eieren kan låse en kokebok for å gjøre den lesbar
+--      bare.
+--    * Felles bibliotek (`mutual = true`): begge blir EIERE av hverandres
+--      kokebøker, i begge retninger.
+--    * Nye kokebøker deles i det de lages (`note_projects_recipe_library`), og
+--      det samme når en kokebok arves av en ny oppretter (kontosletting).
+--    * Avslutning (hvem som helst av de to) tar bort rollene biblioteket ga —
+--      med hele undertreet, som «kast ut» — men aldri den SISTE eieren av en
+--      kokebok: den rollen blir stående som en vanlig rolle.
+--
+--    SAMTIDIGHET: en kokebok som lages i det samme øyeblikket som et bibliotek
+--    godtas eller avsluttes, skal ikke falle mellom to stoler. Alt som leser
+--    eller endrer et bibliotek tar én rådgivende lås per bibliotekseier
+--    (`recipe_library_lock`) FØR det leser — i fast rekkefølge når det gjelder
+--    to, så to felles biblioteker ikke kan låse hverandre fast. Forutsetter
+--    READ COMMITTED (Supabase/PostgREST sin standard): neste setning etter
+--    låsen ser det den andre transaksjonen committet. Bevist i
+--    tests/test-recipe-library-race.sh.
+-- ------------------------------------------------------------
+
+create or replace function public.recipe_library_lock(p_a uuid, p_b uuid)
+returns void language plpgsql set search_path = public as $$
+declare
+  lo uuid := least(p_a, p_b);
+  hi uuid := greatest(p_a, p_b);
+begin
+  if lo is not null then
+    perform pg_advisory_xact_lock(hashtextextended('recipe_library:' || lo::text, 0));
+  end if;
+  if hi is not null and hi is distinct from lo then
+    perform pg_advisory_xact_lock(hashtextextended('recipe_library:' || hi::text, 0));
+  end if;
+end;
+$$;
+
+-- Gir ÉN bruker en rolle på ÉN kokebok på vegne av et bibliotek. En rolle
+-- brukeren alt har, beholdes (og merkes ikke) — rollen kan bare gå OPP.
+-- Ordinære direkte roller lenger ned i kokeboken blir overflødige, som ved en
+-- vanlig aksept. Det privilegerte flagget settes tilbake til det det var: denne
+-- kjører også fra en trigger midt i klientens egen skriving, og flagget skal
+-- ikke lekke videre til radene etter.
+create or replace function public.recipe_library_grant_book(
+  p_book uuid, p_user uuid, p_role text, p_share uuid)
+returns void language plpgsql security definer set search_path = public as $$
+declare prev text := coalesce(current_setting('huskis.privileged_op', true), '');
+begin
+  if p_user is null then return; end if;
+  perform set_config('huskis.privileged_op', '1', true);
+  insert into public.memberships (user_id, note_project_id, role, pos, library_share_id)
+  values (p_user, p_book, p_role, public.next_personal_pos(p_user), p_share)
+  on conflict (note_project_id, user_id) where note_project_id is not null
+    do update set role = case when excluded.role = 'owner' then 'owner'
+                              else public.memberships.role end;
+  delete from public.memberships m
+   where m.user_id = p_user and m.role = 'member'
+     and (m.note_folder_id in (select f.id from public.note_folders f where f.project_id = p_book)
+          or m.note_id in (select n.id from public.notes n where n.project_id = p_book));
+  perform set_config('huskis.privileged_op', prev, true);
+end;
+$$;
+
+-- Gir alle rollene et GODTATT bibliotek står for: mottakeren på eierens
+-- kokebøker, og — er det felles — eieren på mottakerens.
+create or replace function public.recipe_library_apply(p_share uuid)
+returns void language plpgsql security definer set search_path = public as $$
+declare
+  s public.recipe_library_shares;
+  b uuid;
+begin
+  select * into s from public.recipe_library_shares where id = p_share;
+  if s.id is null or s.status <> 'accepted' then return; end if;
+  for b in select p.id from public.note_projects p
+            where p.owner_id = s.owner_id and p.kind = 'recipe' loop
+    perform public.recipe_library_grant_book(
+      b, s.member_id, case when s.mutual then 'owner' else 'member' end, s.id);
+  end loop;
+  if s.mutual then
+    for b in select p.id from public.note_projects p
+              where p.owner_id = s.member_id and p.kind = 'recipe' loop
+      perform public.recipe_library_grant_book(b, s.owner_id, 'owner', s.id);
+    end loop;
+  end if;
+end;
+$$;
+
+-- Tar tilbake rollene et bibliotek ga. Den siste eieren av en kokebok blir
+-- aldri fjernet (siste-eier-invarianten): rollen står igjen, umerket.
+create or replace function public.recipe_library_take_back(p_share uuid)
+returns void language plpgsql security definer set search_path = public as $$
+declare m public.memberships;
+begin
+  perform set_config('huskis.privileged_op', '1', true);
+  for m in select * from public.memberships where library_share_id = p_share loop
+    if m.role = 'owner' and public.note_project_owner_count(m.note_project_id) <= 1 then
+      update public.memberships set library_share_id = null where id = m.id;
+    else
+      perform public.purge_note_project_access(m.note_project_id, m.user_id);
+    end if;
+  end loop;
+end;
+$$;
+
+-- En ny kokebok — eller en kokebok som får en ny oppretter — deles med alle
+-- som har oppretterens bibliotek.
+create or replace function public.recipe_library_after_book()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare s public.recipe_library_shares;
+begin
+  if new.kind is distinct from 'recipe' then return new; end if;
+  if tg_op = 'UPDATE' and new.owner_id is not distinct from old.owner_id then return new; end if;
+  perform public.recipe_library_lock(new.owner_id, null);
+  for s in select * from public.recipe_library_shares
+            where status = 'accepted'
+              and (owner_id = new.owner_id or (mutual and member_id = new.owner_id)) loop
+    perform public.recipe_library_grant_book(
+      new.id,
+      case when s.owner_id = new.owner_id then s.member_id else s.owner_id end,
+      case when s.mutual then 'owner' else 'member' end,
+      s.id);
+  end loop;
+  return new;
+end;
+$$;
+
+drop trigger if exists note_projects_recipe_library on public.note_projects;
+create trigger note_projects_recipe_library
+  after insert or update of owner_id on public.note_projects
+  for each row execute function public.recipe_library_after_book();
+
+-- Er invitasjonen til denne brukeren? Samme regel som for vanlige
+-- invitasjoner: den kjente kontoen, eller e-postadressen når kontoen ikke
+-- fantes da invitasjonen ble sendt.
+create or replace function public.recipe_library_is_invitee(
+  p_share public.recipe_library_shares, p_uid uuid)
+returns boolean language sql stable security definer set search_path = public as $$
+  select case when p_share.member_id is not null then p_share.member_id = p_uid
+              else lower(p_share.invitee_email) =
+                   (select lower(email) from public.profiles where id = p_uid) end;
+$$;
+
+-- Inviterer en e-postadresse til hele kokebokbiblioteket mitt. Alle kan dele
+-- sitt EGET bibliotek — det er kokebøkene de selv har laget, og de er eiere av
+-- dem. En ventende invitasjon til den samme adressen oppdateres i stedet for å
+-- feile (fra vanlig deling til felles og omvendt).
+create or replace function public.recipe_library_invite(p_email text, p_mutual boolean default false)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  uid    uuid := auth.uid();
+  em     text := lower(trim(coalesce(p_email, '')));
+  target uuid;
+  s      public.recipe_library_shares;
+begin
+  if uid is null then raise exception 'ikke innlogget'; end if;
+  if em = '' or position('@' in em) = 0 then raise exception 'ugyldig e-postadresse'; end if;
+  if em = (select lower(email) from public.profiles where id = uid) then
+    raise exception 'kan ikke dele med deg selv';
+  end if;
+  select id into target from public.profiles where lower(email) = em;
+  if target is not null then
+    if exists (select 1 from public.recipe_library_shares x
+                where x.status = 'accepted' and x.mutual
+                  and ((x.owner_id = uid and x.member_id = target)
+                       or (x.owner_id = target and x.member_id = uid))) then
+      raise exception 'dere har allerede et felles kokebokbibliotek';
+    end if;
+    if not coalesce(p_mutual, false)
+       and exists (select 1 from public.recipe_library_shares x
+                    where x.status = 'accepted' and x.owner_id = uid and x.member_id = target) then
+      raise exception 'du deler allerede kokebokbiblioteket med denne personen';
+    end if;
+  end if;
+  insert into public.recipe_library_shares (owner_id, invitee_email, member_id, mutual)
+  values (uid, em, target, coalesce(p_mutual, false))
+  on conflict (owner_id, lower(invitee_email)) where status = 'pending'
+    do update set mutual = excluded.mutual,
+                  member_id = coalesce(excluded.member_id, public.recipe_library_shares.member_id)
+  returning * into s;
+  return jsonb_build_object('id', s.id, 'mutual', s.mutual, 'status', s.status,
+                            'email', s.invitee_email);
+end;
+$$;
+
+-- Mottakeren godtar. Andre GODTATTE biblioteker mellom de to som det nye
+-- dekker — det samme i samme retning, eller alt når det nye er felles — løses
+-- inn i det: rollene deres merkes om, så én avslutning senere tar alt.
+create or replace function public.recipe_library_accept(p_share uuid)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  uid uuid := auth.uid();
+  s   public.recipe_library_shares;
+  x   public.recipe_library_shares;
+begin
+  if uid is null then raise exception 'ikke innlogget'; end if;
+  select * into s from public.recipe_library_shares where id = p_share for update;
+  if s.id is null then raise exception 'invitasjonen finnes ikke'; end if;
+  if s.status <> 'pending' then raise exception 'invitasjonen er ikke lenger åpen'; end if;
+  if not public.recipe_library_is_invitee(s, uid) then
+    raise exception 'invitasjonen er ikke til deg';
+  end if;
+
+  perform public.recipe_library_lock(s.owner_id, uid);
+  perform set_config('huskis.privileged_op', '1', true);
+
+  for x in select * from public.recipe_library_shares
+            where status = 'accepted'
+              and ((owner_id = s.owner_id and member_id = uid)
+                   or (owner_id = uid and member_id = s.owner_id))
+            for update loop
+    if x.mutual and not s.mutual then
+      raise exception 'dere har allerede et felles kokebokbibliotek';
+    end if;
+    if s.mutual or x.owner_id = s.owner_id then
+      update public.memberships set library_share_id = s.id where library_share_id = x.id;
+      update public.recipe_library_shares
+         set status = 'revoked', responded_at = now() where id = x.id;
+    end if;
+  end loop;
+
+  update public.recipe_library_shares
+     set status = 'accepted', member_id = uid, responded_at = now()
+   where id = s.id;
+  perform public.recipe_library_apply(s.id);
+
+  perform set_config('huskis.privileged_op', '', true);
+  return jsonb_build_object('id', s.id, 'mutual', s.mutual, 'status', 'accepted');
+end;
+$$;
+
+create or replace function public.recipe_library_decline(p_share uuid)
+returns void language plpgsql security definer set search_path = public as $$
+declare
+  uid uuid := auth.uid();
+  s   public.recipe_library_shares;
+begin
+  if uid is null then raise exception 'ikke innlogget'; end if;
+  select * into s from public.recipe_library_shares where id = p_share for update;
+  if s.id is null or s.status <> 'pending' then raise exception 'invitasjonen er ikke åpen'; end if;
+  if not public.recipe_library_is_invitee(s, uid) then
+    raise exception 'invitasjonen er ikke til deg';
+  end if;
+  update public.recipe_library_shares
+     set status = 'declined', member_id = uid, responded_at = now()
+   where id = s.id;
+end;
+$$;
+
+-- Avslutter: eieren trekker tilbake (en ventende invitasjon eller et godtatt
+-- bibliotek), eller mottakeren går ut av et godtatt bibliotek. Et felles
+-- bibliotek avsluttes i begge retninger, av hvem som helst av de to. Bare
+-- rollene biblioteket selv ga, forsvinner — kokebøkene og oppskriftene
+-- røres aldri.
+create or replace function public.recipe_library_end(p_share uuid)
+returns void language plpgsql security definer set search_path = public as $$
+declare
+  uid uuid := auth.uid();
+  s   public.recipe_library_shares;
+begin
+  if uid is null then raise exception 'ikke innlogget'; end if;
+  select * into s from public.recipe_library_shares where id = p_share for update;
+  if s.id is null or s.status not in ('pending', 'accepted') then
+    raise exception 'fant ingen aktiv deling av kokebokbiblioteket';
+  end if;
+  if s.status = 'pending' then
+    if s.owner_id = uid then
+      update public.recipe_library_shares set status = 'revoked', responded_at = now() where id = s.id;
+      return;
+    end if;
+    if public.recipe_library_is_invitee(s, uid) then
+      update public.recipe_library_shares
+         set status = 'declined', member_id = uid, responded_at = now() where id = s.id;
+      return;
+    end if;
+    raise exception 'invitasjonen er ikke din';
+  end if;
+  if uid <> s.owner_id and uid <> s.member_id then
+    raise exception 'du er ikke med i denne delingen';
+  end if;
+  perform public.recipe_library_lock(s.owner_id, s.member_id);
+  perform public.recipe_library_take_back(s.id);
+  update public.recipe_library_shares set status = 'revoked', responded_at = now() where id = s.id;
+  perform set_config('huskis.privileged_op', '', true);
+end;
+$$;
+
+-- Bibliotekene én bruker er med i, slik get_my_doc leverer dem: ventende og
+-- godtatte, i begge retninger. Navnet på den andre vises først når den har
+-- godtatt — før det står bare adressen inviterende selv skrev, så en
+-- invitasjon aldri røper om en adresse har en Huskis-konto.
+create or replace function public.recipe_library_list(p_uid uuid)
+returns jsonb language sql stable security definer set search_path = public as $$
+  select coalesce(jsonb_agg(jsonb_build_object(
+      'id', s.id,
+      'dir', case when s.owner_id = p_uid then 'out' else 'in' end,
+      'status', s.status,
+      'mutual', s.mutual,
+      'email', case when s.owner_id <> p_uid then po.email
+                    when s.status = 'accepted' then coalesce(pm.email, s.invitee_email)
+                    else s.invitee_email end,
+      'name', case when s.owner_id <> p_uid then po.display_name
+                   when s.status = 'accepted' then pm.display_name end,
+      'created_at', s.created_at) order by s.created_at), '[]'::jsonb)
+  from public.recipe_library_shares s
+  left join public.profiles po on po.id = s.owner_id
+  left join public.profiles pm on pm.id = s.member_id
+  where (s.status = 'accepted' and (s.owner_id = p_uid or s.member_id = p_uid))
+     or (s.status = 'pending'
+         and (s.owner_id = p_uid or public.recipe_library_is_invitee(s, p_uid)));
+$$;
+
+-- ------------------------------------------------------------
 -- 10. import_doc(p_doc) — migrering av dagens (lokale) doc inn som
 --     den innloggede brukerens egne data. Klienten normaliserer
 --     doc-et først (samme migreringssteg som i dag) og sender
@@ -8183,6 +8555,10 @@ begin
     'public.recipe_link_create(text, uuid)',
     'public.recipe_link_revoke(text, uuid)',
     'public.recipe_chapter_dissolve(uuid, bigint, text)',
+    'public.recipe_library_invite(text, boolean)',
+    'public.recipe_library_accept(uuid)',
+    'public.recipe_library_decline(uuid)',
+    'public.recipe_library_end(uuid)',
     'public.purge_my_expired_trash()'
   ] loop
     execute format('revoke execute on function %s from public, anon', fn);
@@ -8198,6 +8574,16 @@ revoke all on function public.purge_note_project_access(uuid, uuid) from public,
 revoke all on function public.purge_note_folder_access(uuid, uuid) from public, anon, authenticated;
 revoke all on function public.purge_note_access(uuid, uuid) from public, anon, authenticated;
 revoke all on function public.purge_access(text, uuid, uuid) from public, anon, authenticated;
+-- Kokebokbiblioteket (9h): hjelperne gir og tar roller uten egen
+-- autorisasjonssjekk, og listen tar brukeren som argument — ingen av dem skal
+-- kunne kalles som RPC. Tabellen nås bare gjennom recipe_library_*.
+revoke all on function public.recipe_library_lock(uuid, uuid) from public, anon, authenticated;
+revoke all on function public.recipe_library_grant_book(uuid, uuid, text, uuid) from public, anon, authenticated;
+revoke all on function public.recipe_library_apply(uuid) from public, anon, authenticated;
+revoke all on function public.recipe_library_take_back(uuid) from public, anon, authenticated;
+revoke all on function public.recipe_library_is_invitee(public.recipe_library_shares, uuid) from public, anon, authenticated;
+revoke all on function public.recipe_library_list(uuid) from public, anon, authenticated;
+revoke all on public.recipe_library_shares from public, anon, authenticated;
 -- Uttynningen av historikken er en OPPRYDNING kallerne bestiller etter å ha
 -- kontrollert myndigheten selv; den har ingen egen sjekk og er derfor ikke en
 -- RPC. De to konstantene er heller ikke det.

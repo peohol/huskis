@@ -946,6 +946,14 @@ uendret — roller, arv nedover, låser, capabilities, sletting og «Delt med
 meg». Databasen holder de to trærne fra hverandre: en oppskrift kan ikke
 flyttes inn i en bokhylle eller omvendt.
 
+Oppskriftene kan dessuten deles **som et helt bibliotek**: alle kokebøkene
+en bruker har laget, også fremtidige, med én person — som MEDLEM, eller som et
+**felles bibliotek** der begge blir EIERE av hverandres kokebøker. Det er ingen
+ny rolle og ingen ny regel: serveren lager vanlige bokroller (merket med
+`library_share_id`) og tar dem tilbake ved avslutning, aldri den siste eieren.
+Hvem som kan dele: hvem som helst, sitt EGET bibliotek. Mekanikken:
+[oppskrifter.md](oppskrifter.md) → «Hele biblioteket».
+
 Det oppskriftene har i tillegg, er en **offentlig lenke**, og den gir
 **utelukkende lesetilgang**:
 

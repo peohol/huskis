@@ -126,6 +126,8 @@
     if (!Array.isArray(db.note_versions)) db.note_versions = [];
     // De offentlige oppskriftslenkene (docs/oppskrifter.md).
     if (!Array.isArray(db.recipe_links)) db.recipe_links = [];
+    // Hele kokebokbiblioteket delt (docs/oppskrifter.md, «Hele biblioteket»).
+    if (!Array.isArray(db.recipe_library_shares)) db.recipe_library_shares = [];
     if (typeof db.note_mark !== 'number') db.note_mark = 1;
     return migrateRoles(db);
   }
@@ -1565,6 +1567,7 @@
                  from: emailOf(db, s.inviter_id), from_name: nameOf(db, s.inviter_id),
                  created_at: s.created_at };
       }),
+      library_shares: libList(db, uid),
       invites_out: db.share_invites.filter(function (s) {
         return s.status === 'pending' && s.inviter_id === uid;
       }).map(function (s) {
@@ -1962,7 +1965,10 @@
       if (table === 'universes') seedRole(db, uid, { universe_id: row.id }, row.pos);
       if (table === 'groups' && !isUniverseOwner(db, row.universe_id, uid))
         seedRole(db, uid, { group_id: row.id }, row.pos);
-      if (table === 'note_projects') seedRole(db, uid, { note_project_id: row.id }, row.pos);
+      if (table === 'note_projects') {
+        seedRole(db, uid, { note_project_id: row.id }, row.pos);
+        libAfterBook(db, row);   // note_projects_recipe_library
+      }
       if (table === 'note_folders' && !isNoteProjectOwner(db, row.project_id, uid))
         seedRole(db, uid, { note_folder_id: row.id }, row.pos);
       if (table === 'notes'
@@ -2012,6 +2018,8 @@
         // Kun egen rad, og kun den PERSONLIGE posisjonen. Roller endres via RPC.
         if (row.user_id !== uid) return;
         if ('role' in patch && patch.role !== row.role) throw new Error('roller endres kun via set_member_role()');
+        if ('library_share_id' in patch && patch.library_share_id !== (row.library_share_id || null))
+          throw new Error('medlemskapets bibliotekmerke endres kun av serveren');
         if ('pos' in patch) row.pos = patch.pos;
         return;
       }
@@ -2579,6 +2587,150 @@
     return { id: vid, pinned: merk, changed: !!v };
   }
 
+  /* ---------------- Kokebokbiblioteket (docs/oppskrifter.md, «Hele biblioteket») ----------------
+     Speiler seksjon 9h i users-and-sharing.sql: en deling er en OPPSKRIFT på
+     vanlige bokroller (merket med `library_share_id`), ikke en rolle selv.
+     Vanlig deling gir MEDLEM på alle eierens kokebøker; felles (`mutual`)
+     gir EIER begge veier. Nye kokebøker deles i det de lages, og en
+     avslutning tar bort nøyaktig det biblioteket ga — aldri den siste eieren. */
+  function libShares(db) {
+    if (!Array.isArray(db.recipe_library_shares)) db.recipe_library_shares = [];
+    return db.recipe_library_shares;
+  }
+  function libFind(db, id) { return libShares(db).find(function (s) { return s.id === id; }) || null; }
+  function libIsInvitee(db, s, uid) {
+    if (s.member_id) return s.member_id === uid;
+    return String(s.invitee_email).toLowerCase() === String(emailOf(db, uid) || '').toLowerCase();
+  }
+  function libBooksOf(db, owner) {
+    return (db.note_projects || []).filter(function (p) { return p.owner_id === owner && p.kind === 'recipe'; })
+      .map(function (p) { return p.id; });
+  }
+  function libGrantBook(db, bookId, userId, role, shareId) {
+    if (!userId) return;
+    var ex = db.memberships.find(function (m) { return m.user_id === userId && m.note_project_id === bookId; });
+    if (ex) { if (role === 'owner') ex.role = 'owner'; }
+    else {
+      db.memberships.push({ id: newId('mem'), user_id: userId,
+        universe_id: null, group_id: null, note_project_id: bookId, note_folder_id: null, note_id: null,
+        role: role, pos: nextPersonalPos(db, userId), created_at: Date.now(), library_share_id: shareId });
+    }
+    var fids = (db.note_folders || []).filter(function (f) { return f.project_id === bookId; })
+      .map(function (f) { return f.id; });
+    var nids = (db.notes || []).filter(function (n) { return n.project_id === bookId; })
+      .map(function (n) { return n.id; });
+    db.memberships = db.memberships.filter(function (m) {
+      if (m.user_id !== userId || m.role !== 'member') return true;
+      return !(fids.indexOf(m.note_folder_id) > -1 || nids.indexOf(m.note_id) > -1);
+    });
+  }
+  function libApply(db, s) {
+    if (!s || s.status !== 'accepted') return;
+    libBooksOf(db, s.owner_id).forEach(function (b) {
+      libGrantBook(db, b, s.member_id, s.mutual ? 'owner' : 'member', s.id);
+    });
+    if (s.mutual) libBooksOf(db, s.member_id).forEach(function (b) { libGrantBook(db, b, s.owner_id, 'owner', s.id); });
+  }
+  function libTakeBack(db, shareId) {
+    db.memberships.filter(function (m) { return m.library_share_id === shareId; }).forEach(function (m) {
+      if (m.role === 'owner' && noteProjectOwnerCount(db, m.note_project_id) <= 1) m.library_share_id = null;
+      else purgeNoteProjectAccess(db, m.note_project_id, m.user_id);
+    });
+  }
+  function libAfterBook(db, book) {
+    if (!book || book.kind !== 'recipe' || !book.owner_id) return;
+    libShares(db).forEach(function (s) {
+      if (s.status !== 'accepted') return;
+      if (s.owner_id === book.owner_id) libGrantBook(db, book.id, s.member_id, s.mutual ? 'owner' : 'member', s.id);
+      else if (s.mutual && s.member_id === book.owner_id) libGrantBook(db, book.id, s.owner_id, 'owner', s.id);
+    });
+  }
+  function libPair(s, a, b) {
+    return (s.owner_id === a && s.member_id === b) || (s.owner_id === b && s.member_id === a);
+  }
+  function libInvite(db, uid, email, mutual) {
+    var em = String(email || '').toLowerCase().trim();
+    mutual = !!mutual;
+    if (em === '' || em.indexOf('@') < 0) throw new Error('ugyldig e-postadresse');
+    if (em === String(emailOf(db, uid) || '').toLowerCase()) throw new Error('kan ikke dele med deg selv');
+    var target = (db.profiles.find(function (x) { return String(x.email).toLowerCase() === em; }) || {}).id || null;
+    if (target) {
+      if (libShares(db).some(function (x) { return x.status === 'accepted' && x.mutual && libPair(x, uid, target); }))
+        throw new Error('dere har allerede et felles kokebokbibliotek');
+      if (!mutual && libShares(db).some(function (x) {
+        return x.status === 'accepted' && x.owner_id === uid && x.member_id === target;
+      })) throw new Error('du deler allerede kokebokbiblioteket med denne personen');
+    }
+    var s = libShares(db).find(function (x) {
+      return x.status === 'pending' && x.owner_id === uid && String(x.invitee_email).toLowerCase() === em;
+    });
+    if (s) { s.mutual = mutual; if (target) s.member_id = target; }
+    else {
+      s = { id: newId('lib'), owner_id: uid, invitee_email: em, member_id: target, mutual: mutual,
+            status: 'pending', created_at: Date.now(), responded_at: null };
+      libShares(db).push(s);
+    }
+    return { id: s.id, mutual: s.mutual, status: s.status, email: s.invitee_email };
+  }
+  function libAccept(db, uid, id) {
+    var s = libFind(db, id);
+    if (!s) throw new Error('invitasjonen finnes ikke');
+    if (s.status !== 'pending') throw new Error('invitasjonen er ikke lenger åpen');
+    if (!libIsInvitee(db, s, uid)) throw new Error('invitasjonen er ikke til deg');
+    var andre = libShares(db).filter(function (x) { return x.status === 'accepted' && libPair(x, s.owner_id, uid); });
+    if (!s.mutual && andre.some(function (x) { return x.mutual; }))
+      throw new Error('dere har allerede et felles kokebokbibliotek');
+    andre.forEach(function (x) {
+      if (!(s.mutual || x.owner_id === s.owner_id)) return;
+      db.memberships.forEach(function (m) { if (m.library_share_id === x.id) m.library_share_id = s.id; });
+      x.status = 'revoked'; x.responded_at = Date.now();
+    });
+    s.status = 'accepted'; s.member_id = uid; s.responded_at = Date.now();
+    libApply(db, s);
+    return { id: s.id, mutual: s.mutual, status: 'accepted' };
+  }
+  function libDecline(db, uid, id) {
+    var s = libFind(db, id);
+    if (!s || s.status !== 'pending') throw new Error('invitasjonen er ikke åpen');
+    if (!libIsInvitee(db, s, uid)) throw new Error('invitasjonen er ikke til deg');
+    s.status = 'declined'; s.member_id = uid; s.responded_at = Date.now();
+    return null;
+  }
+  function libEnd(db, uid, id) {
+    var s = libFind(db, id);
+    if (!s || (s.status !== 'pending' && s.status !== 'accepted'))
+      throw new Error('fant ingen aktiv deling av kokebokbiblioteket');
+    if (s.status === 'pending') {
+      if (s.owner_id === uid) { s.status = 'revoked'; s.responded_at = Date.now(); return null; }
+      if (libIsInvitee(db, s, uid)) {
+        s.status = 'declined'; s.member_id = uid; s.responded_at = Date.now(); return null;
+      }
+      throw new Error('invitasjonen er ikke din');
+    }
+    if (uid !== s.owner_id && uid !== s.member_id) throw new Error('du er ikke med i denne delingen');
+    libTakeBack(db, s.id);
+    s.status = 'revoked'; s.responded_at = Date.now();
+    return null;
+  }
+  // Det get_my_doc leverer (recipe_library_list): ventende og godtatte, begge
+  // veier — og navnet på den andre først når den har godtatt.
+  function libList(db, uid) {
+    return libShares(db).filter(function (s) {
+      if (s.status === 'accepted') return s.owner_id === uid || s.member_id === uid;
+      if (s.status === 'pending') return s.owner_id === uid || libIsInvitee(db, s, uid);
+      return false;
+    }).sort(function (a, b) { return a.created_at - b.created_at; }).map(function (s) {
+      var ut = s.owner_id === uid;
+      return {
+        id: s.id, dir: ut ? 'out' : 'in', status: s.status, mutual: !!s.mutual,
+        email: !ut ? emailOf(db, s.owner_id)
+          : s.status === 'accepted' ? (emailOf(db, s.member_id) || s.invitee_email) : s.invitee_email,
+        name: !ut ? nameOf(db, s.owner_id) : s.status === 'accepted' ? nameOf(db, s.member_id) : null,
+        created_at: s.created_at,
+      };
+    });
+  }
+
   /* ---------------- RPC-er ---------------- */
   function nextPersonalPos(db, uid) {
     return db.memberships.filter(function (m) { return m.user_id === uid; })
@@ -2747,6 +2899,10 @@
         return recipeChapterDissolve(db, p.p_folder, p.p_ts, p.p_org, uid);
       },
       get_my_doc: function () { return getMyDoc(db, uid); },
+      recipe_library_invite: function (p) { return libInvite(db, uid, p.p_email, p.p_mutual); },
+      recipe_library_accept: function (p) { return libAccept(db, uid, p.p_share); },
+      recipe_library_decline: function (p) { return libDecline(db, uid, p.p_share); },
+      recipe_library_end: function (p) { return libEnd(db, uid, p.p_share); },
       // «Tøm det som er utløpt av MITT, nå» (purge_my_expired_trash).
       purge_my_expired_trash: function () { return purgeExpiredTrash(db, uid); },
       note_crdt_load: function (p) { return noteCrdtLoad(db, p.p_note, uid, null); },
@@ -2909,6 +3065,8 @@
         var mem;
         if (existing) {
           if (role === 'owner') existing.role = 'owner';
+          // En rolle personen har godtatt selv, er ikke bibliotekets å ta tilbake.
+          if (col === 'note_project_id') existing.library_share_id = null;
           mem = existing;
         } else {
           mem = { id: newId('mem'), user_id: uid,
@@ -3065,6 +3223,10 @@
 
         // 0. de offentlige oppskriftslenkene jeg har laget (`created_by` kaskaderer)
         db.recipe_links = (db.recipe_links || []).filter(function (l) { return l.created_by !== uid; });
+        // 0b. bibliotekene mine, begge veier (profilen kaskaderer i SQL-en)
+        db.recipe_library_shares = libShares(db).filter(function (s) {
+          return !(s.owner_id === uid || s.member_id === uid);
+        });
         // 1. invitasjoner begge veier (også de som bare er adressert til e-posten)
         db.share_invites = db.share_invites.filter(function (s) {
           return !(s.inviter_id === uid || s.invitee_id === uid ||
@@ -3096,7 +3258,11 @@
         // 3. oppretter-arv på alt som overlever
         db.universes.forEach(function (u) { if (u.owner_id === uid) u.owner_id = heir(u.id); });
         var nHeir = function (pid) { return survivingNoteProjectOwner(db, pid, uid); };
-        (db.note_projects || []).forEach(function (p2) { if (p2.owner_id === uid) p2.owner_id = nHeir(p2.id); });
+        (db.note_projects || []).forEach(function (p2) {
+          if (p2.owner_id !== uid) return;
+          p2.owner_id = nHeir(p2.id);
+          libAfterBook(db, p2);   // arvingens bibliotek får den (UPDATE OF owner_id)
+        });
         (db.note_folders || []).forEach(function (f) { if (f.owner_id === uid) f.owner_id = nHeir(f.project_id); });
         (db.notes || []).forEach(function (n) { if (n.owner_id === uid) n.owner_id = nHeir(n.project_id); });
         db.groups.forEach(function (g) { if (g.owner_id === uid) g.owner_id = heir(g.universe_id); });

@@ -24641,6 +24641,14 @@
   function wireRecipes() {
     if (recipesCrumbBtn) recipesCrumbBtn.addEventListener('click', openRecipesNav);
     if (recipesNavCloseBtn) recipesNavCloseBtn.addEventListener('click', () => closeRecipesNav());
+    // «Del alle»: hele kokebokbiblioteket. Tilbake fra delingen åpner menyen igjen.
+    const recipesLibraryBtn = document.getElementById('recipes-library-btn');
+    if (recipesLibraryBtn) {
+      recipesLibraryBtn.addEventListener('click', () => {
+        closeRecipesNav({ keepFocus: true });
+        openLibraryShare(openRecipesNav);
+      });
+    }
     if (recipesNavModal) {
       recipesNavModal.addEventListener('click', (ev) => { if (ev.target === recipesNavModal) closeRecipesNav(); });
     }
@@ -28874,7 +28882,10 @@
 
   function updateInbox(my) {
     const invites = ((my && my.invites_in) || []).filter((inv) => !suppressedInvites.has(inv.id));
-    const total = invites.length;
+    // Invitasjoner til hele kokebokbiblioteket står i den samme innboksen.
+    const libInvites = ((my && my.library_shares) || [])
+      .filter((s) => s.status === 'pending' && s.dir === 'in' && !suppressedInvites.has(s.id));
+    const total = invites.length + libInvites.length;
     accountBadge.textContent = String(total);
     accountBadge.hidden = total === 0;
     if (authUser) {
@@ -28895,29 +28906,39 @@
     menuInvites.hidden = false;
     inviteListEl.innerHTML = '';
     const typeLabel = { universe: tr('kind.universe'), group: tr('kind.group') };
-    invites.forEach((inv) => {
+    const inviteRow = (tag, name, from, onAccept, onDecline) => {
       const row = document.createElement('div');
       row.className = 'invite-row';
       const info = document.createElement('div');
       info.className = 'invite-info';
-      info.innerHTML = '<span class="invite-type-tag">' + (typeLabel[inv.type] || '') + '</span> ' +
+      info.innerHTML = '<span class="invite-type-tag"></span> ' +
         '<span class="invite-name"></span><span class="invite-from"></span>';
-      info.querySelector('.invite-name').textContent = inv.name || tr('common.noNameParen');
-      // Eierskaps-invitasjoner sier det tydelig — de gir full myndighet.
-      info.querySelector('.invite-from').textContent =
-        tr(inv.role === 'owner' ? 'invite.asOwnerFrom' : 'invite.from',
-          { from: inv.from_name || inv.from || '' });
+      info.querySelector('.invite-type-tag').textContent = tag;
+      info.querySelector('.invite-name').textContent = name;
+      info.querySelector('.invite-from').textContent = from;
       const actions = document.createElement('div');
       actions.className = 'invite-actions';
       const acc = document.createElement('button');
       acc.className = 'btn btn-solid btn-accent btn-small'; acc.type = 'button'; acc.textContent = tr('invite.accept');
-      acc.addEventListener('click', () => acceptInvite(inv));
+      acc.addEventListener('click', onAccept);
       const dec = document.createElement('button');
       dec.className = 'btn btn-small btn-ghost'; dec.type = 'button'; dec.textContent = tr('invite.decline');
-      dec.addEventListener('click', () => declineInvite(inv));
+      dec.addEventListener('click', onDecline);
       actions.append(acc, dec);
       row.append(info, actions);
       inviteListEl.appendChild(row);
+    };
+    invites.forEach((inv) => {
+      // Eierskaps-invitasjoner sier det tydelig — de gir full myndighet.
+      inviteRow(typeLabel[inv.type] || '', inv.name || tr('common.noNameParen'),
+        tr(inv.role === 'owner' ? 'invite.asOwnerFrom' : 'invite.from',
+          { from: inv.from_name || inv.from || '' }),
+        () => acceptInvite(inv), () => declineInvite(inv));
+    });
+    libInvites.forEach((s) => {
+      inviteRow(tr('recipes.navTitle'), tr(s.mutual ? 'library.inviteMutual' : 'library.inviteAll'),
+        tr('invite.from', { from: personName(libraryPerson(s)) }),
+        () => acceptLibraryInvite(s), () => declineLibraryInvite(s));
     });
   }
 
@@ -29693,6 +29714,239 @@
     renderActions();
     shareRefresh = refreshMembers;             // hver synk-runde friskes modalen opp
     refreshMembers();                          // resten + autoritative capabilities
+  }
+
+  /* --- Hele kokebokbiblioteket (docs/oppskrifter.md, «Hele biblioteket») ---
+     Del-modalen med et annet innhold: ikke ett objekt, men alle kokebøkene
+     brukeren har laget — også dem som lages senere. Serveren gjør delingen om
+     til vanlige bokroller, så alt etterpå (låser, sletting, «Forlat» på én
+     kokebok) er den vanlige modellen. Listen leses fra doc-et
+     (`library_shares`), så modalen følger hver synk-runde. To former:
+       * vanlig deling (`mutual: false`) — mottakeren blir medlem;
+       * felles bibliotek (`mutual: true`) — begge blir eiere av alt, begge veier. */
+  function libraryShares() {
+    return ((lastMy && lastMy.library_shares) || []).filter((s) => !suppressedInvites.has(s.id));
+  }
+  // Den andre personen i en deling, i formen personName/avatarFor leser.
+  function libraryPerson(s) { return { display_name: s.name, email: s.email }; }
+  // Serverens feilmeldinger er norske og tekniske; de vi venter kan komme,
+  // får en oversatt tekst.
+  function libraryError(e) {
+    const m = (e && e.message) || '';
+    if (/felles kokebokbibliotek/.test(m)) return tr('library.errAlreadyMutual');
+    if (/deler allerede/.test(m)) return tr('library.errAlreadyShared');
+    if (/deg selv/.test(m)) return tr('library.errSelf');
+    if (/e-postadresse/.test(m)) return tr('library.errEmail');
+    return friendlyAuthError(e);
+  }
+  function libraryRpc(fn, args, onDone, onError) {
+    opQueue.enqueue({
+      run: async () => {
+        const { data, error } = await acli().rpc(fn, args);
+        if (error) throw error;
+        return data;
+      },
+      onDone: (v) => { if (onDone) onDone(v); },
+      onError: (e) => { if (onError) onError(e); else showToast(libraryError(e)); scheduleCloud(0); },
+    });
+  }
+  function acceptLibraryInvite(s) {
+    suppressedInvites.add(s.id);
+    updateInbox(lastMy); refreshOpenShare();
+    showToast(tr(s.mutual ? 'library.acceptedMutual' : 'library.accepted', { name: personName(libraryPerson(s)) }));
+    libraryRpc('recipe_library_accept', { p_share: s.id },
+      () => { suppressedInvites.delete(s.id); cloudBase = null; scheduleCloud(0); },
+      (e) => {
+        suppressedInvites.delete(s.id);
+        updateInbox(lastMy); refreshOpenShare();
+        showToast(libraryError(e));
+      });
+  }
+  function declineLibraryInvite(s) {
+    suppressedInvites.add(s.id);
+    updateInbox(lastMy); refreshOpenShare();
+    libraryRpc('recipe_library_decline', { p_share: s.id },
+      () => { suppressedInvites.delete(s.id); scheduleCloud(0); },
+      (e) => {
+        suppressedInvites.delete(s.id);
+        updateInbox(lastMy); refreshOpenShare();
+        showToast(libraryError(e));
+      });
+  }
+  // Avslutt (eller trekk tilbake / forlat) — med en bekreftelse som sier hva
+  // som forsvinner, og at ingen oppskrifter slettes.
+  async function endLibraryShare(s) {
+    const name = personName(libraryPerson(s));
+    const pending = s.status === 'pending';
+    if (!pending) {
+      const [titleKey, msgKey] = s.mutual ? ['library.endMutualTitle', 'library.endMutualMsg']
+        : s.dir === 'out' ? ['library.endOutTitle', 'library.endOutMsg']
+          : ['library.endInTitle', 'library.endInMsg'];
+      if (!await askConfirm({
+        title: tr(titleKey),
+        message: tr(msgKey, { name }),
+        okLabel: tr('library.endOk'),
+      })) return;
+    }
+    suppressedInvites.add(s.id);
+    updateInbox(lastMy); refreshOpenShare();
+    libraryRpc('recipe_library_end', { p_share: s.id },
+      () => {
+        suppressedInvites.delete(s.id);
+        if (!pending) showToast(tr('library.ended'));
+        scheduleCloud(0);
+      },
+      (e) => {
+        suppressedInvites.delete(s.id);
+        refreshOpenShare();
+        showToast(libraryError(e));
+      });
+  }
+
+  function openLibraryShare(backTo) {
+    shareCtx = { type: 'library', id: 'library', obj: null };
+    shareRecipe = true;
+    shareBackTo = backTo || null;
+    if (shareBackBtn) shareBackBtn.hidden = !shareBackTo;
+    shareTitle.textContent = '';
+    const objSpan = document.createElement('span');
+    objSpan.className = 'share-title-obj';
+    objSpan.innerHTML = ICONS.cookbook || '';
+    objSpan.appendChild(document.createTextNode(tr('library.title')));
+    shareTitle.appendChild(objSpan);
+    shareModal.hidden = false;
+    updateModalOpenClass2();
+    renderLibraryShare(shareBody);
+  }
+
+  function renderLibraryShare(body) {
+    body.innerHTML = '';
+
+    /* SEKSJON 1: invitasjonen — e-post, hvilken form, og hva formen betyr. */
+    const inviteSec = document.createElement('div');
+    inviteSec.className = 'share-sec share-invite-sec';
+    const lead = document.createElement('p');
+    lead.className = 'share-lead';
+    lead.textContent = tr('library.lead');
+    const form = document.createElement('form');
+    form.className = 'share-invite-form';
+    const input = document.createElement('input');
+    input.className = 'field';
+    input.type = 'email'; input.placeholder = tr('share.invitePlaceholder'); input.required = true;
+    input.setAttribute('aria-label', tr('share.inviteAria'));
+    const modeSel = document.createElement('select');
+    modeSel.className = 'field share-role-select';
+    modeSel.setAttribute('aria-label', tr('library.modeAria'));
+    [['member', tr('library.modeMember')], ['mutual', tr('library.modeMutual')]].forEach(([v, label]) => {
+      const o = document.createElement('option');
+      o.value = v; o.textContent = label;
+      modeSel.appendChild(o);
+    });
+    const btn = document.createElement('button');
+    btn.className = 'btn btn-solid btn-accent btn-small'; btn.type = 'submit'; btn.textContent = tr('share.invite');
+    form.append(input, modeSel, btn);
+    const modeNote = document.createElement('p');
+    modeNote.className = 'share-policy-note';
+    const paintMode = () => {
+      modeNote.textContent = tr(modeSel.value === 'mutual' ? 'library.modeMutualHint' : 'library.modeMemberHint');
+    };
+    modeSel.addEventListener('change', paintMode);
+    paintMode();
+    const msg = document.createElement('p');
+    msg.className = 'share-msg'; msg.hidden = true;
+    inviteSec.append(lead, form, modeNote, msg);
+
+    form.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      const email = input.value.trim().toLowerCase();
+      if (!email) return;
+      const mutual = modeSel.value === 'mutual';
+      btn.disabled = true;
+      msg.hidden = true; msg.classList.remove('ok');
+      libraryRpc('recipe_library_invite', { p_email: email, p_mutual: mutual },
+        () => {
+          btn.disabled = false;
+          input.value = '';
+          msg.textContent = tr('share.inviteSent', { email }); msg.classList.add('ok'); msg.hidden = false;
+          scheduleCloud(0);
+        },
+        (e) => {
+          btn.disabled = false;
+          msg.textContent = libraryError(e); msg.hidden = false;
+        });
+    });
+
+    /* SEKSJON 2: hvem som er med. Felles bibliotek uansett hvem som inviterte,
+       så det du deler, så det andre deler med deg — og invitasjoner til deg
+       øverst, med Godta/Avslå her også. */
+    const listWrap = document.createElement('div');
+    listWrap.className = 'share-members share-sec';
+
+    function row(s) {
+      const r = document.createElement('div');
+      r.className = 'member-row' + (s.status === 'pending' ? ' member-pending' : '');
+      r.dataset.libraryId = s.id;
+      const box = document.createElement('div'); box.className = 'member-info';
+      box.innerHTML = '<span class="member-name"></span><span class="member-role"></span>';
+      box.querySelector('.member-name').textContent = personName(libraryPerson(s));
+      const what = tr(s.mutual ? 'library.modeMutual' : 'library.modeMember');
+      box.querySelector('.member-role').textContent = s.status === 'pending' && s.dir === 'out'
+        ? tr('library.waiting', { what }) : what;
+      r.append(avatarFor(libraryPerson(s), s.mutual), box);
+      // Knappene står samlet i enden av raden, også når raden må brytes.
+      const actions = document.createElement('div');
+      actions.className = 'member-actions';
+      r.appendChild(actions);
+      const button = (label, cls, fn) => {
+        const b = document.createElement('button');
+        b.className = 'btn btn-small ' + cls; b.type = 'button'; b.textContent = label;
+        b.addEventListener('click', fn);
+        actions.appendChild(b);
+      };
+      if (s.status === 'pending' && s.dir === 'in') {
+        button(tr('invite.accept'), 'btn-solid btn-accent', () => acceptLibraryInvite(s));
+        button(tr('invite.decline'), 'btn-ghost', () => declineLibraryInvite(s));
+      } else if (s.status === 'pending') {
+        button(tr('share.withdraw'), 'btn-ghost', () => endLibraryShare(s));
+      } else {
+        button(tr('library.endOk'), 'btn-ghost', () => endLibraryShare(s));
+      }
+      return r;
+    }
+    const GROUPS = [
+      ['library.invitesToYou', (s) => s.status === 'pending' && s.dir === 'in'],
+      ['library.groupMutual', (s) => s.status === 'accepted' && s.mutual],
+      ['library.groupOut', (s) => s.dir === 'out' && !(s.status === 'accepted' && s.mutual)],
+      ['library.groupIn', (s) => s.dir === 'in' && s.status === 'accepted' && !s.mutual],
+    ];
+    let sig = null;
+    function renderList() {
+      if (!body.isConnected) return;
+      const all = libraryShares();
+      const next = canonical(all);
+      if (next === sig) return;
+      sig = next;
+      listWrap.innerHTML = '';
+      GROUPS.forEach(([key, test]) => {
+        const list = all.filter(test);
+        if (!list.length) return;
+        const t = document.createElement('div');
+        t.className = 'share-section-title';
+        t.textContent = tr(key);
+        listWrap.appendChild(t);
+        list.forEach((s) => listWrap.appendChild(row(s)));
+      });
+      if (!listWrap.childElementCount) {
+        const p = document.createElement('p');
+        p.className = 'share-policy-note';
+        p.textContent = tr('library.none');
+        listWrap.appendChild(p);
+      }
+    }
+
+    body.append(inviteSec, listWrap);
+    renderList();
+    shareRefresh = renderList;   // hver synk-runde (og hvert eget svar) tegner listen på nytt
   }
 
   /* --- Offentlig lenke til en kokebok, et kapittel eller en oppskrift ---

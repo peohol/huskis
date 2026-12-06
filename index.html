@@ -420,7 +420,15 @@
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v18H6.5A1.5 1.5 0 0 1 5 19.5Z" fill="#c96b45"></path><path d="M7.5 3v18"></path><circle cx="13.25" cy="11" r="3.4" fill="#ffffff"></circle><circle cx="13.25" cy="11" r="1.7"></circle></svg>
           <span data-i18n="recipes.navTitle">Kokebøker</span>
         </h2>
-        <button class="icon-btn" id="recipes-nav-close" type="button" data-i18n-title="common.close" data-i18n-aria-label="common.close"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 6.5 17.5 17.5"></path><path d="M17.5 6.5 6.5 17.5"></path></svg></button>
+        <div class="modal-head-actions">
+          <!-- Hele kokebokbiblioteket: alle kokebøkene delt på én gang, også
+               dem som lages senere (docs/oppskrifter.md, «Hele biblioteket»). -->
+          <button class="btn btn-small btn-ghost recipes-library-btn" id="recipes-library-btn" type="button" data-i18n-title="library.openTitle">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="4.7" cy="10.3" r="1.95" fill="#adad85"></circle><path d="M2.1 17.6a2.6 2.6 0 0 1 5.2 0" fill="#adad85"></path><circle cx="19.3" cy="10.3" r="1.95" fill="#85ad85"></circle><path d="M16.7 17.6a2.6 2.6 0 0 1 5.2 0" fill="#85ad85"></path><circle cx="12" cy="7.8" r="3.1" fill="#ad8585"></circle><path d="M6.7 18.6a5.3 5.2 0 0 1 10.6 0" fill="#ad8585"></path></svg>
+            <span data-i18n="library.open">Del alle</span>
+          </button>
+          <button class="icon-btn" id="recipes-nav-close" type="button" data-i18n-title="common.close" data-i18n-aria-label="common.close"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 6.5 17.5 17.5"></path><path d="M17.5 6.5 6.5 17.5"></path></svg></button>
+        </div>
       </header>
       <div class="modal-body menu-body nav-body" id="recipes-nav-body">
         <section class="board nav-board dnd-surface" id="recipes-nav-board" aria-live="polite"></section>
