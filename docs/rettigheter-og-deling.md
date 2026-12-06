@@ -100,7 +100,9 @@ medlemsrad på objektet låses, og alt som avgjør noe ut fra roller —
 myndigheten, rollen, eiertellingen, et kokebokbiblioteks garanti — leses
 etter den. Forlat, kast ut, endre rolle og godta en invitasjon tar den ved
 inngangen (`owner_gate`); kokebokbiblioteket og kontoslettingen tar den på
-alle objektene de kan røre, sortert, på én gang. Den som kommer sist, ser den
+alle objektene de kan røre, sortert, på én gang. Å godta en invitasjon til et
+område eller en bokhylle tar i tillegg mottakerens egen brukerlås først, den
+samme som en kontosletting tar før den velger eierlåsene sine. Den som kommer sist, ser den
 førstes committede endring og avvises. Vaktene tar den også, som
 sikkerhetsnett for en rå `DELETE`/`UPDATE`. Den samlede rekkefølgen:
 bibliotekslåsene, radene i `recipe_library_shares`, eierlåsene, og til sist

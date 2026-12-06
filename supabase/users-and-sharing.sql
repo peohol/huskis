@@ -3104,8 +3104,10 @@ create constraint trigger notes_kind_check after insert or update on public.note
 -- noe ut fra roller (autorisasjon, telling, bibliotekrett) leses ETTER den
 -- (ny setning = nytt øyeblikksbilde i READ COMMITTED). Inngangene som tar
 -- den først: forlat, kast ut, endre rolle, godta en invitasjon
--- (`owner_gate`), og kokebokbibliotekets tildeling, avslutning og
--- kontosletting (seksjon 9h). Vaktene under tar den også, som sikkerhetsnett
+-- (`owner_gate`), og kokebokbibliotekets aksept, tildeling, avslutning og
+-- kontosletting (seksjon 9h). Å godta en invitasjon tar i tillegg
+-- mottakerens egen brukerlås (bibliotekslåsen) foran eierlåsen, som en
+-- kontosletting tar før den velger eierlåsene sine. Vaktene under tar den også, som sikkerhetsnett
 -- for en rå DELETE/UPDATE — reentrant når inngangen alt holder den, og
 -- hoppet over i en kaskade (objektet er borte, ingen invariant igjen). Flere
 -- låser tas sortert, på én gang — områdenes før bokhyllenes.
@@ -3887,8 +3889,15 @@ begin
 
   -- Eierlåsen på toppnivået FØR invitasjonen låses og rollen skrives
   -- (owner_gate): invitasjonen leses først ulåst bare for å vite hvilket
-  -- objekt det gjelder, og så på nytt — låst — etter eierlåsen.
+  -- objekt det gjelder, og så på nytt — låst — etter eierlåsen. Foran den,
+  -- mottakerens egen brukerlås (bibliotekslåsen, trinn 1 i den samlede
+  -- rekkefølgen): en kontosletting av mottakeren, i en annen økt, tar den
+  -- samme låsen før den bestemmer hvilke eierlåser den trenger — så en ny
+  -- eierrad kan aldri dukke opp etter at slettingen har valgt låsene sine.
   select * into inv from public.share_invites where id = p_invite;
+  if inv.universe_id is not null or inv.note_project_id is not null then
+    perform public.recipe_library_lock_all(array[uid]);
+  end if;
   if inv.universe_id is not null then perform public.owner_gate('universe', inv.universe_id);
   elsif inv.note_project_id is not null then perform public.owner_gate('note_project', inv.note_project_id);
   end if;
@@ -8112,6 +8121,27 @@ begin
   if s.mutual is distinct from p_mutual then
     raise exception 'invitasjonen er endret';
   end if;
+
+  -- Den samlede rekkefølgen (seksjon 9h): de gamle delingene mellom de to
+  -- låses (2), så eierlåsene (3) på ALT aksepten kan røre — kokebøkene
+  -- biblioteket kan gi, og kokebøkene med rader de gamle delingene merket og
+  -- som nå skal merkes om — samlet og sortert, før den første medlemsraden
+  -- endres (4). recipe_library_apply tar de samme igjen (reentrant).
+  perform 1 from public.recipe_library_shares
+   where status = 'accepted'
+     and ((owner_id = s.owner_id and member_id = uid)
+          or (owner_id = uid and member_id = s.owner_id))
+   order by id for update;
+  perform public.owner_set_lock_all('note_project',
+    array(select p.id from public.note_projects p
+           where p.kind = 'recipe'
+             and (p.owner_id = s.owner_id or (s.mutual and p.owner_id = uid))
+          union
+          select m.note_project_id from public.memberships m
+            join public.recipe_library_shares o on o.id = m.library_share_id
+           where o.status = 'accepted'
+             and ((o.owner_id = s.owner_id and o.member_id = uid)
+                  or (o.owner_id = uid and o.member_id = s.owner_id))));
 
   perform set_config('huskis.privileged_op', '1', true);
 

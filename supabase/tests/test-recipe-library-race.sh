@@ -50,6 +50,14 @@
 # 25–26 EIERSKAPSAKSEPT MOT KONTOSLETTING. Kommer aksepten først, arver den
 #      nye medeieren; kommer slettingen først, venter aksepten og finner
 #      invitasjonen borte — ingen ny arving etter at slettingen har valgt.
+# 27   MIDT I EN OPPGRADERING til felles, der en vanlig deling alt har merket
+#      Bs rad: aksepten tar alle eierlåsene før den første ommerkingen.
+# 28–30 OPPGRADERING MOT «KAST UT» (begge rekkefølger) og mot «Forlat» på den
+#      samme merkede raden.
+# 31–32 KONTOSLETTING FRA MOTTAKERSIDEN: kontoen godtar et medeierskap i en
+#      annen økt mens den slettes. Begge tar brukerens egen lås først, så
+#      slettingen velger eierlåsene sine etter at aksepten er ferdig — eller
+#      aksepten venter og finner invitasjonen borte.
 #
 # Kjøres av run-tests.sh mot den samme databasen som resten av suiten.
 # Autoritativt for modellen: docs/oppskrifter.md.
@@ -77,7 +85,9 @@ BOOKS=('dddd000e-0000-0000-0000-000000000001' 'dddd000e-0000-0000-0000-000000000
        'dddd000e-0000-0000-0000-000000000015' 'dddd000e-0000-0000-0000-000000000016'
        'dddd000e-0000-0000-0000-000000000017' 'dddd000e-0000-0000-0000-000000000018'
        'dddd000e-0000-0000-0000-000000000019' 'dddd000e-0000-0000-0000-00000000001a'
-       'dddd000e-0000-0000-0000-00000000001b')
+       'dddd000e-0000-0000-0000-00000000001b' 'dddd000e-0000-0000-0000-00000000001c'
+       'dddd000e-0000-0000-0000-00000000001d' 'dddd000e-0000-0000-0000-00000000001e'
+       'dddd000e-0000-0000-0000-00000000001f')
 K="${BOOKS[4]}"     # As kokebok, til 5–6
 KX1="${BOOKS[5]}"   # As kokebok med C som medeier, til 7
 KX2="${BOOKS[6]}"   # det samme, til 8
@@ -92,11 +102,15 @@ Q="${BOOKS[20]}"                     # As kokebok, B bare gjennom biblioteket, t
 R1="${BOOKS[21]}"; R2="${BOOKS[22]}" # As kokebøker, B individuelt medlem/eier, til 24
 R3="${BOOKS[23]}"                    # As kokebok, B invitert midt i 24
 KD3="${BOOKS[24]}"; KD4="${BOOKS[25]}"; KD5="${BOOKS[26]}" # D3–D5s kokebøker, til 24–26
+U1="${BOOKS[27]}"; U2="${BOOKS[28]}"; U3="${BOOKS[29]}" # As kokebøker, til 27–30
+W1="${BOOKS[30]}"                    # As kokebok, D6 invitert som medeier, til 31–32
 D1='dddd000e-0000-0000-0000-0000000000d1'
 D2='dddd000e-0000-0000-0000-0000000000d2'
 D3='dddd000e-0000-0000-0000-0000000000d3'
 D4='dddd000e-0000-0000-0000-0000000000d4'
 D5='dddd000e-0000-0000-0000-0000000000d5'
+D6='dddd000e-0000-0000-0000-0000000000d6'
+D7='dddd000e-0000-0000-0000-0000000000d7'
 
 feil() { echo "FAIL: $1" >&2; exit 1; }
 ok()   { echo "PASS: $1"; }
@@ -181,6 +195,13 @@ midt_i() {
   vent_ok "h$1" "$1"
   if [ -n "${6:-}" ]; then vent_feiler "o$1" "$6" "$1"; else vent_ok "o$1" "$1"; fi
 }
+# Står økten som kjører <mønster> og venter på en rådgivende lås (og ikke på
+# en rad)?
+venter_advisory() {
+  [ "$($PSQL -c "select count(*) from pg_stat_activity
+                  where wait_event_type = 'Lock' and wait_event = 'advisory'
+                    and query like '%$1%' and pid <> pg_backend_pid()")" -ge 1 ]
+}
 ledig() { echo "select count(*) from (select 1 from public.memberships
                  where note_project_id = '$1' and user_id = '${2:-$B}' for update nowait) x"; }
 
@@ -197,6 +218,7 @@ inviter() { som "$A" "select public.recipe_library_invite('lib-race-b@example.co
 godta()   { echo "select public.recipe_library_accept('$1'::uuid, ${2:-false})"; }
 avslutt() { echo "select public.recipe_library_end('$1'::uuid)"; }
 kast_ut() { echo "select public.revoke_share('note_project', '$1'::uuid, '$A'::uuid)"; }
+kast_b()  { echo "select public.revoke_share('note_project', '$1'::uuid, '$B'::uuid)"; }
 
 # ---------- fikstur (tåler å kjøres om igjen) ----------
 $PSQL >/dev/null <<SQL
@@ -205,7 +227,8 @@ insert into auth.users (id, email) values
   ('$C', 'lib-race-c@example.com'),
   ('$D1', 'lib-race-d1@example.com'), ('$D2', 'lib-race-d2@example.com'),
   ('$D3', 'lib-race-d3@example.com'), ('$D4', 'lib-race-d4@example.com'),
-  ('$D5', 'lib-race-d5@example.com')
+  ('$D5', 'lib-race-d5@example.com'), ('$D6', 'lib-race-d6@example.com'),
+  ('$D7', 'lib-race-d7@example.com')
 on conflict (id) do nothing;
 select set_config('huskis.privileged_op', '1', false);
 delete from public.note_projects where id in ($(printf "'%s'," "${BOOKS[@]}" | sed 's/,$//'));
@@ -233,7 +256,7 @@ done
 inv=$(som "$A" "select public.create_share_invite('note_project', '$L5'::uuid,
                   'lib-race-c@example.com', 'owner') ->> 'id'")
 som "$C" "select public.accept_share_invite('$inv'::uuid) is not null" >/dev/null
-for l in "$M1" "$M2" "$P1" "$P2" "$Q" "$R1" "$R2" "$R3"; do som "$A" "$(lag_bok "$l")" >/dev/null; done
+for l in "$M1" "$M2" "$P1" "$P2" "$Q" "$R1" "$R2" "$R3" "$U1" "$U2" "$U3" "$W1"; do som "$A" "$(lag_bok "$l")" >/dev/null; done
 for x in "$M1:owner" "$M2:owner" "$R1:member" "$R2:owner"; do
   inv=$(som "$A" "select public.create_share_invite('note_project', '${x%%:*}'::uuid,
                     'lib-race-b@example.com', '${x##*:}') ->> 'id'")
@@ -248,6 +271,11 @@ INV_D4=$(som "$D4" "select public.create_share_invite('note_project', '$KD4'::uu
                      'lib-race-b@example.com', 'owner') ->> 'id'")
 INV_D5=$(som "$D5" "select public.create_share_invite('note_project', '$KD5'::uuid,
                      'lib-race-b@example.com', 'owner') ->> 'id'")
+# D6 og D7 er invitert som medeiere av W1 (godtas mens kontoen slettes, 31–32).
+INV_D6=$(som "$A" "select public.create_share_invite('note_project', '$W1'::uuid,
+                    'lib-race-d6@example.com', 'owner') ->> 'id'")
+INV_D7=$(som "$A" "select public.create_share_invite('note_project', '$W1'::uuid,
+                    'lib-race-d7@example.com', 'owner') ->> 'id'")
 forlat()  { echo "select public.leave_share('note_project', '$1'::uuid)"; }
 tre_ned_b() { echo "select public.set_member_role('note_project', '$1'::uuid, '$B'::uuid, 'member')"; }
 tre_ned() { echo "select public.set_member_role('note_project', '$1'::uuid, '$A'::uuid, 'member')"; }
@@ -522,3 +550,73 @@ vent_ok t26 "26"
 k=$($PSQL -c "select count(*) from public.note_projects where id = '$KD5'")
 [ "$k" = 0 ] || feil "26: kokeboken til den slettede kontoen skulle vært borte ($k)"
 ok "26. kontosletting treig, eierskapsaksept imellom: ingen ny arving, kokeboken er borte  [kokebøker=$k]"
+
+# ---------- 27. MIDT I EN OPPGRADERING: eierlåsene før ommerkingen ----------
+# B har en merket rad på U1 fra et vanlig bibliotek; aksepten av felles skal
+# merke den om. Med eierlåsen holdt skal aksepten stå og vente på den, og
+# ALLE Bs rader skal fortsatt være ledige.
+S=$(inviter); som "$B" "$(godta "$S")" >/dev/null
+[ "$(rolle "$U1")" = "member+lib" ] || feil "27: fiksturen — B skulle hatt en merket rad på U1"
+S=$(inviter true)
+midt_i 27 "$U1" "$B" "$(godta "$S" true)" \
+  "select count(*) from (select 1 from public.memberships
+     where user_id = '$B' and note_project_id is not null for update nowait) x"
+r=$(rolle "$U1")
+[ "$r" = "owner+lib" ] || feil "27: oppgraderingen skulle gjort B til eier ($r)"
+ok "27. midt i oppgraderingen til felles: eierlåsene før den første ommerkingen  [B=$r]"
+som "$A" "$(avslutt "$S")" >/dev/null
+
+# ---------- 28. Oppgraderingen er treig, A kaster ut B fra den samme kokeboken imellom ----------
+S=$(inviter); som "$B" "$(godta "$S")" >/dev/null
+S=$(inviter true)
+treigt t28 "$B" "$(godta "$S" true)"
+som "$A" "$(kast_b "$U2")" >/dev/null
+vent_ok t28 "28"
+r=$(rolle "$U2")
+[ "$r" = "ingen" ] || feil "28: utkastet etter oppgraderingen skulle tatt B ut ($r)"
+ok "28. oppgradering treig, kast ut imellom: utkastet venter og går gjennom etterpå  [B=$r]"
+som "$A" "$(avslutt "$S")" >/dev/null
+
+# ---------- 29. Utkastet er treigt, oppgraderingen kommer imellom ----------
+S=$(inviter); som "$B" "$(godta "$S")" >/dev/null
+S=$(inviter true)
+treigt t29 "$A" "$(kast_b "$U2")"
+som "$B" "$(godta "$S" true)" >/dev/null
+vent_ok t29 "29"
+r=$(rolle "$U2")
+[ "$r" = "owner+lib" ] || feil "29: oppgraderingen etter utkastet skulle gitt B kokeboken igjen ($r)"
+ok "29. kast ut treigt, oppgradering imellom: oppgraderingen venter og gir alle kokebøkene  [B=$r]"
+som "$A" "$(avslutt "$S")" >/dev/null
+
+# ---------- 30. B går treigt ut av en bibliotekskokebok, oppgraderingen kommer imellom ----------
+S=$(inviter); som "$B" "$(godta "$S")" >/dev/null
+S=$(inviter true)
+treigt t30 "$B" "$(forlat "$U3")"
+som "$B" "$(godta "$S" true)" >/dev/null
+vent_ok t30 "30"
+r=$(rolle "$U3")
+[ "$r" = "owner+lib" ] || feil "30: oppgraderingen etter forlat skulle gitt B kokeboken igjen ($r)"
+ok "30. forlat treigt, oppgradering imellom: ingen vranglås, felles gir alle kokebøkene  [B=$r]"
+som "$A" "$(avslutt "$S")" >/dev/null
+
+# ---------- 31. D6 godtar eierskap treigt, D6 sletter kontoen i en annen økt imellom ----------
+# Slettingen skal vente på brukerlåsen FØR den velger eierlåsene sine — ikke
+# på en rad — og så ta med den nye eierraden.
+treigt t31 "$D6" "select public.accept_share_invite('$INV_D6'::uuid) is not null"
+SOV=0 treigt t31b "$D6" "select public.delete_account()"
+venter_advisory "delete_account" || feil "31: kontoslettingen venter ikke på brukerlåsen"
+vent_ok t31 "31"; vent_ok t31b "31"
+d=$(rolle "$W1" "$D6"); n=$(eiere "$W1")
+[ "$d" = "ingen" ] && [ "$n" = 1 ] \
+  && [ "$($PSQL -c "select count(*) from public.profiles where id = '$D6'")" = 0 ] \
+  || feil "31: D6 skulle vært slettet og A eneste eier ($d, $n eiere)"
+ok "31. eierskapsaksept treig, kontosletting imellom: slettingen venter på brukerlåsen  [D6=$d, eiere=$n]"
+
+# ---------- 32. D7 sletter kontoen treigt, godtar eierskap i en annen økt imellom ----------
+treigt t32 "$D7" "select public.delete_account()"
+SOV=0 treigt t32b "$D7" "select public.accept_share_invite('$INV_D7'::uuid) is not null"
+venter_advisory "accept_share_invite" || feil "32: aksepten venter ikke på brukerlåsen"
+vent_ok t32 "32"; vent_feiler t32b "finnes ikke" "32"
+d=$(rolle "$W1" "$D7"); n=$(eiere "$W1")
+[ "$d" = "ingen" ] && [ "$n" = 1 ] || feil "32: D7 skulle ikke fått noen rad ($d, $n eiere)"
+ok "32. kontosletting treig, eierskapsaksept imellom: aksepten venter og avvises  [D7=$d, eiere=$n]"

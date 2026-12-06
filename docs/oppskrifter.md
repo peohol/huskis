@@ -326,7 +326,9 @@ med en feil som kan prøves igjen — aldri en ventende lås utenfor rekkefølge
   ut», nedgradering og aksept av en invitasjon tar den ved inngangen
   (`owner_gate`), og bibliotekets tildeling, avslutning og kontosletting tar
   den på alle kokebøkene de kan røre — også dem der tildelingen ikke endrer
-  noen rad fordi mottakeren alt er eier. Alt som avgjør noe ut fra roller
+  noen rad fordi mottakeren alt er eier. En aksept som løser inn en
+  tidligere deling, tar eierlåsene også på kokebøkene med rader den gamle
+  delingen merket, før den merker dem om. Alt som avgjør noe ut fra roller
   (myndighet, eiertelling, `recipe_library_owner_held`, hvilke kokebøker
   biblioteket gjelder) leses ETTER låsen. Derfor kan en nedgradering aldri
   snike seg forbi et felles bibliotek som godtas i samme øyeblikk, en
@@ -337,7 +339,11 @@ med en feil som kan prøves igjen — aldri en ventende lås utenfor rekkefølge
   områder og bokhyller kontoen eier eller har opprettet før én medlemsrad
   røres, så en eierskapsaksept som kommer imens, venter — og finner
   invitasjonen borte — i stedet for å bli en ny arving etter at slettingen har
-  valgt hva som overlever. Bevist med ekte tilkoblinger, også midt i en
+  valgt hva som overlever. Det samme fra mottakersiden: en aksept av en
+  invitasjon til et område eller en bokhylle tar først mottakerens egen
+  brukerlås (bibliotekslåsen), som kontoslettingen tar før den velger
+  eierlåsene sine — så kontoen kan ikke få en ny eierrad etter at slettingen
+  har bestemt hva den skal låse. Bevist med ekte tilkoblinger, også midt i en
   operasjon, i `supabase/tests/test-recipe-library-race.sh`.
 
 **Databasen** (`supabase/users-and-sharing.sql`, seksjon 9h): tabellen har RLS
@@ -472,7 +478,10 @@ tekst-treff etter navnetreffene, som notatenes. Se
   «kast ut» eller nedtrapping av den siste andre eieren (også to vanlige eiere
   som går samtidig), aksept mot kontosletting, en felles aksept mot
   nedgradering av en som alt er individuell medeier, «Forlat» mot avslutning
-  på den samme raden, og en eierskapsaksept mot kontosletting. I tillegg holdes
+  på den samme raden, en eierskapsaksept mot kontosletting (fra begge sider),
+  og en oppgradering til felles mot «kast ut» og «Forlat» på en rad den gamle
+  delingen merket. I tillegg holdes
   eierlåsen av en tredje tilkobling midt i hver inngang (kast ut, nedgrader,
-  godta invitasjon, forlat, avslutt, godta bibliotek, slett konto) for å vise
+  godta invitasjon, forlat, avslutt, godta bibliotek, oppgrader til felles,
+  slett konto) for å vise
   at operasjonen står og venter på den uten å ha låst noen rad.
