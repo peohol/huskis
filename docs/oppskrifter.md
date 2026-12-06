@@ -291,7 +291,10 @@ slettede delte med andre, tas tilbake som ved «Avslutt» — så ingen beholder
 tilgang gjennom et bibliotek som ikke finnes lenger, heller ikke til en kokebok
 partneren arver. Et FELLES bibliotek gjorde den andre til eier av den slettedes
 kokebøker: den andre beholder dem, som enhver medeier gjør, og eierskapet blir
-individuelt.
+individuelt. Partnerne og arvingene leses før låsene tas og leses på nytt etterpå;
+en part som er blitt aktuell imens (en aksept som committet mens slettingen
+ventet), låses bare hvis låsen er ledig med en gang, ellers avbrytes slettingen
+med en feil som kan prøves igjen — aldri en ventende lås utenfor rekkefølgen.
 
 - **Nye kokebøker** deles i det de lages (`note_projects_recipe_library`), og
   det samme når en kokebok får en ny oppretter ved kontosletting.
@@ -457,6 +460,6 @@ tekst-treff etter navnetreffene, som notatenes. Se
   begge rekkefølger, og med begge utfallene sjekket (ingen feil svelges): en
   kokebok som lages mot en aksept eller en avslutning, en oppgradering til
   felles mot en avslutning av den gamle delingen, oppretteren kastet ut mot en
-  aksept, en invitasjon som endres mot en aksept, og avslutning mot «Forlat»
-  eller nedtrapping av den siste andre eieren (også to vanlige eiere som går
-  samtidig).
+  aksept, en invitasjon som endres mot en aksept, avslutning mot «Forlat»,
+  «kast ut» eller nedtrapping av den siste andre eieren (også to vanlige eiere
+  som går samtidig), og aksept mot kontosletting.

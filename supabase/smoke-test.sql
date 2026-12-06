@@ -794,7 +794,8 @@ begin
                            'public.recipe_library_list(uuid)',
                            'public.recipe_library_owner_held(uuid, uuid)',
                            'public.note_project_individual_member(uuid, uuid)',
-                           'public.owner_set_lock_all(text, uuid[])'] loop
+                           'public.owner_set_lock_all(text, uuid[])',
+                           'public.recipe_library_account_parties(uuid)'] loop
     if to_regprocedure(t) is null then
       feil := array_append(feil, 'funksjon ' || t || ' mangler');
     elsif has_function_privilege('anon', to_regprocedure(t), 'EXECUTE')

@@ -30,6 +30,12 @@
 #      siste eier; kommer avslutningen først, avvises A. 13–14: det samme når
 #      avslutningen setter B tilbake til en individuell MEDLEMSrolle. 15: to
 #      vanlige eiere som går samtidig, uten noe bibliotek.
+# 16–17 «KAST UT» MOT AVSLUTNING. B (eier gjennom biblioteket) kaster ut A mens A
+#      avslutter: den samme garantien — aldri null eiere.
+# 18–19 AKSEPT MOT KONTOSLETTING. Kontoslettingen leser partnerne og arvingene
+#      før den venter på låsene; en aksept som committer imens, gjør en ny
+#      partner aktuell. Kommer aksepten først, arver den nye partneren
+#      kokeboken; kommer slettingen først, avvises aksepten (delingen er borte).
 #
 # Kjøres av run-tests.sh mot den samme databasen som resten av suiten.
 # Autoritativt for modellen: docs/oppskrifter.md.
@@ -49,13 +55,19 @@ BOOKS=('dddd000e-0000-0000-0000-000000000001' 'dddd000e-0000-0000-0000-000000000
        'dddd000e-0000-0000-0000-000000000005' 'dddd000e-0000-0000-0000-000000000006'
        'dddd000e-0000-0000-0000-000000000007' 'dddd000e-0000-0000-0000-000000000008'
        'dddd000e-0000-0000-0000-000000000009' 'dddd000e-0000-0000-0000-00000000000a'
-       'dddd000e-0000-0000-0000-00000000000b' 'dddd000e-0000-0000-0000-00000000000c')
+       'dddd000e-0000-0000-0000-00000000000b' 'dddd000e-0000-0000-0000-00000000000c'
+       'dddd000e-0000-0000-0000-00000000000d' 'dddd000e-0000-0000-0000-00000000000e'
+       'dddd000e-0000-0000-0000-00000000000f' 'dddd000e-0000-0000-0000-000000000010')
 K="${BOOKS[4]}"     # As kokebok, til 5–6
 KX1="${BOOKS[5]}"   # As kokebok med C som medeier, til 7
 KX2="${BOOKS[6]}"   # det samme, til 8
 L1="${BOOKS[7]}"; L2="${BOOKS[8]}"   # As kokebøker, til 11–12
 L3="${BOOKS[9]}"; L4="${BOOKS[10]}"  # det samme, B individuelt MEDLEM, til 13–14
 L5="${BOOKS[11]}"                    # A og C vanlige eiere, til 15
+L6="${BOOKS[12]}"; L7="${BOOKS[13]}" # As kokebøker, til 16–17
+KD1="${BOOKS[14]}"; KD2="${BOOKS[15]}" # kokebøkene til D1/D2, som sletter kontoen, til 18–19
+D1='dddd000e-0000-0000-0000-0000000000d1'
+D2='dddd000e-0000-0000-0000-0000000000d2'
 
 feil() { echo "FAIL: $1" >&2; exit 1; }
 ok()   { echo "PASS: $1"; }
@@ -124,7 +136,8 @@ kast_ut() { echo "select public.revoke_share('note_project', '$1'::uuid, '$A'::u
 $PSQL >/dev/null <<SQL
 insert into auth.users (id, email) values
   ('$A', 'lib-race-a@example.com'), ('$B', 'lib-race-b@example.com'),
-  ('$C', 'lib-race-c@example.com')
+  ('$C', 'lib-race-c@example.com'),
+  ('$D1', 'lib-race-d1@example.com'), ('$D2', 'lib-race-d2@example.com')
 on conflict (id) do nothing;
 select set_config('huskis.privileged_op', '1', false);
 delete from public.note_projects where id in ($(printf "'%s'," "${BOOKS[@]}" | sed 's/,$//'));
@@ -139,7 +152,11 @@ for kx in "$KX1" "$KX2"; do
   som "$C" "select public.accept_share_invite('$inv'::uuid) is not null" >/dev/null
 done
 som "$A" "$(lag_bok "$K")" >/dev/null
-for l in "$L1" "$L2" "$L3" "$L4" "$L5"; do som "$A" "$(lag_bok "$l")" >/dev/null; done
+for l in "$L1" "$L2" "$L3" "$L4" "$L5" "$L6" "$L7"; do som "$A" "$(lag_bok "$l")" >/dev/null; done
+for d in "$D1:$KD1" "$D2:$KD2"; do
+  som "${d%%:*}" "insert into public.note_projects (id, owner_id, name, kind, ts, org, pos, pos_ts, pos_org)
+        values ('${d##*:}', '${d%%:*}', 'Ds kokebok', 'recipe', 1, 'd', 1, 1, 'd')" >/dev/null
+done
 for l in "$L3" "$L4"; do
   inv=$(som "$A" "select public.create_share_invite('note_project', '$l'::uuid,
                     'lib-race-b@example.com', 'member') ->> 'id'")
@@ -150,6 +167,7 @@ inv=$(som "$A" "select public.create_share_invite('note_project', '$L5'::uuid,
 som "$C" "select public.accept_share_invite('$inv'::uuid) is not null" >/dev/null
 forlat()  { echo "select public.leave_share('note_project', '$1'::uuid)"; }
 tre_ned() { echo "select public.set_member_role('note_project', '$1'::uuid, '$A'::uuid, 'member')"; }
+kast_a()  { echo "select public.revoke_share('note_project', '$1'::uuid, '$A'::uuid)"; }
 eiere()   { $PSQL -c "select count(*) from public.memberships where note_project_id = '$1' and role = 'owner'"; }
 
 # ---------- 1. Opprettelsen er treig, aksepten kommer inn imellom ----------
@@ -301,3 +319,39 @@ vent_ok t15 "15"
 n=$(eiere "$L5")
 [ "$n" = 1 ] || feil "15: kokeboken har $n eiere"
 ok "15. to eiere går samtidig, uten bibliotek: den siste avvises  [eiere=$n]"
+
+# ---------- 16. B kaster ut A treigt, A avslutter imellom ----------
+S=$(inviter true); som "$B" "$(godta "$S" true)" >/dev/null
+treigt t16 "$B" "$(kast_a "$L6")"
+som "$A" "$(avslutt "$S")" >/dev/null
+vent_ok t16 "16"
+r=$(rolle "$L6"); n=$(eiere "$L6")
+[ "$r" = "owner" ] && [ "$n" = 1 ] || feil "16: B skulle stått igjen som siste eier ($r, $n eiere)"
+ok "16. kast ut treigt, avslutning imellom: B blir stående som siste eier  [B=$r, eiere=$n]"
+
+# ---------- 17. A avslutter treigt, B kaster ut A imellom ----------
+S=$(inviter true); som "$B" "$(godta "$S" true)" >/dev/null
+treigt t17 "$A" "$(avslutt "$S")"
+som_feiler "$B" "$(kast_a "$L7")" "minst én eier" "17"
+vent_ok t17 "17"
+a=$(rolle "$L7" "$A"); n=$(eiere "$L7")
+[ "$a" = "owner" ] && [ "$n" = 1 ] || feil "17: A skulle stått igjen som eier ($a, $n eiere)"
+ok "17. avslutning treig, kast ut imellom: utkastet avvises, A er fortsatt eier  [A=$a, eiere=$n]"
+
+# ---------- 18. Aksepten er treig, kontoslettingen kommer imellom ----------
+S=$(som "$D1" "select public.recipe_library_invite('lib-race-a@example.com', true) ->> 'id'")
+treigt t18 "$A" "$(godta "$S" true)"
+som "$D1" "select public.delete_account()" >/dev/null
+vent_ok t18 "18"
+a=$(rolle "$KD1" "$A"); o=$($PSQL -c "select owner_id from public.note_projects where id = '$KD1'")
+[ "$a" = "owner" ] && [ "$o" = "$A" ] || feil "18: den nye partneren skulle arvet kokeboken ($a, oppretter=$o)"
+ok "18. aksept treig, kontosletting imellom: den nye partneren arver kokeboken  [A=$a]"
+
+# ---------- 19. Kontoslettingen er treig, aksepten kommer imellom ----------
+S=$(som "$D2" "select public.recipe_library_invite('lib-race-a@example.com', true) ->> 'id'")
+treigt t19 "$D2" "select public.delete_account()"
+som_feiler "$A" "$(godta "$S" true)" "finnes ikke" "19"
+vent_ok t19 "19"
+k=$($PSQL -c "select count(*) from public.note_projects where id = '$KD2'")
+[ "$k" = 0 ] || feil "19: kokeboken til den slettede kontoen skulle vært borte ($k)"
+ok "19. kontosletting treig, aksept imellom: aksepten avvises, ingenting arves  [kokebøker=$k]"

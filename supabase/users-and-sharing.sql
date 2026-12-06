@@ -8031,6 +8031,8 @@ begin
   end if;
   perform public.recipe_library_lock(s.owner_id, coalesce(s.member_id, p_uid));
   select * into s from public.recipe_library_shares where id = p_share for update;
+  -- Kan være borte etter ventingen (kontoen til en av partene er slettet).
+  if s.id is null then raise exception 'invitasjonen finnes ikke'; end if;
   return s;
 end;
 $$;
@@ -8150,20 +8152,40 @@ $$;
 -- eier sletter kontoen sin, og eierskapet blir individuelt. Låsene tas for
 -- alle berørte på én gang, sortert: de andre partene og de mulige arvingene
 -- (arven endrer `owner_id`, og triggeren låser arvingens bibliotek).
-create or replace function public.recipe_library_end_account(p_uid uuid)
-returns void language plpgsql security definer set search_path = public as $$
-declare
-  em text := (select lower(email) from public.profiles where id = p_uid);
-  s  public.recipe_library_shares;
-begin
-  perform public.recipe_library_lock_all(
-    array[p_uid]
+-- De som må låses når p_uid slettes: kontoen selv, partnerne i de godtatte
+-- bibliotekene, og de mulige arvingene (eiere av kokebøkene p_uid har laget).
+create or replace function public.recipe_library_account_parties(p_uid uuid)
+returns uuid[] language sql stable security definer set search_path = public as $$
+  select array[p_uid]
     || array(select case when x.owner_id = p_uid then x.member_id else x.owner_id end
                from public.recipe_library_shares x
               where x.status = 'accepted' and (x.owner_id = p_uid or x.member_id = p_uid))
     || array(select m.user_id from public.note_projects p
                join public.memberships m on m.note_project_id = p.id and m.role = 'owner'
-              where p.owner_id = p_uid and p.kind = 'recipe'));
+              where p.owner_id = p_uid and p.kind = 'recipe');
+$$;
+
+create or replace function public.recipe_library_end_account(p_uid uuid)
+returns void language plpgsql security definer set search_path = public as $$
+declare
+  em     text := (select lower(email) from public.profiles where id = p_uid);
+  s      public.recipe_library_shares;
+  locked uuid[] := public.recipe_library_account_parties(p_uid);
+  extra  uuid;
+begin
+  perform public.recipe_library_lock_all(locked);
+  -- Listen over er lest FØR låsene: en aksept som committet mens vi ventet,
+  -- kan ha gjort en ny partner eller arving aktuell. Les den på nytt, nå som
+  -- ingen ny aksept med kontoen kan komme imellom (kontoens lås er holdt).
+  -- En ny part låses bare hvis låsen er ledig med en gang — å VENTE på den
+  -- utenfor den sorterte rekkefølgen kunne gitt vranglås — og ellers avbrytes
+  -- slettingen med en feil klienten kan prøve igjen.
+  for extra in select x from unnest(public.recipe_library_account_parties(p_uid)) x
+                where x is not null and not (x = any (locked)) loop
+    if not pg_try_advisory_xact_lock(hashtextextended('recipe_library:' || extra::text, 0)) then
+      raise exception 'kontoslettingen traff en samtidig deling — prøv igjen';
+    end if;
+  end loop;
   -- Eierlåsene på alt kontosletting kan ta eierskap fra: kokebøkene
   -- bibliotekene rører, og alle bokhyller kontoen er eier av — sortert, på én
   -- gang, så den siste-eier-tellingen i resten av slettingen står seg.
@@ -8811,6 +8833,7 @@ revoke all on function public.recipe_library_lock(uuid, uuid) from public, anon,
 revoke all on function public.recipe_library_books(uuid) from public, anon, authenticated;
 revoke all on function public.recipe_library_lock_share(uuid, uuid) from public, anon, authenticated;
 revoke all on function public.recipe_library_end_account(uuid) from public, anon, authenticated;
+revoke all on function public.recipe_library_account_parties(uuid) from public, anon, authenticated;
 revoke all on function public.recipe_library_grant_book(uuid, uuid, text, uuid) from public, anon, authenticated;
 revoke all on function public.recipe_library_apply(uuid) from public, anon, authenticated;
 revoke all on function public.recipe_library_take_back(uuid) from public, anon, authenticated;
