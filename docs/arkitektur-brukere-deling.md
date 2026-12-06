@@ -344,7 +344,8 @@ og `recipe_library_take_back` setter den tilbake. RLS uten policy og uten
 grant; RPC-ene er `recipe_library_invite/_accept(id, felles)/_decline/_end`, og
 listen står i `get_my_doc().library_shares`. Låserekkefølgen er fast:
 bibliotekslåsene (`recipe_library_lock_all`, rådgivende, sortert) før radene i
-`recipe_library_shares`, før radene i `memberships`.
+`recipe_library_shares`, før eierlåsene (`owner_set_lock_all`), før radene i
+`share_invites` og `memberships`.
 Autoritativt: [oppskrifter.md](oppskrifter.md).
 
 ### Roller (`memberships`)

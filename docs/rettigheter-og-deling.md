@@ -94,10 +94,17 @@ ingen særskilt eller uoppsigelig myndighet.
 Invarianten håndheves i databasen (`memberships_last_owner_guard` på både
 UPDATE og DELETE), ikke bare i RPC-ene — også en rå `DELETE` blokkeres. Den er
 en telling, og to som går eller degraderes samtidig, ville ellers begge sett
-den andres rad og gått. Vaktene tar derfor en rådgivende EIERLÅS per område
-eller bokhylle (`owner_set_lock_all`) før de teller, og teller så på nytt: den
-som kommer sist, ser den førstes committede endring og avvises. Det samme
-gjelder for bokhyller.
+den andres rad og gått. Derfor finnes det én rådgivende EIERLÅS per område
+eller bokhylle (`owner_set_lock_all`), og én regel for den: den tas FØR noen
+medlemsrad på objektet låses, og alt som avgjør noe ut fra roller —
+myndigheten, rollen, eiertellingen, et kokebokbiblioteks garanti — leses
+etter den. Forlat, kast ut, endre rolle og godta en invitasjon tar den ved
+inngangen (`owner_gate`); kokebokbiblioteket og kontoslettingen tar den på
+alle objektene de kan røre, sortert, på én gang. Den som kommer sist, ser den
+førstes committede endring og avvises. Vaktene tar den også, som
+sikkerhetsnett for en rå `DELETE`/`UPDATE`. Den samlede rekkefølgen:
+bibliotekslåsene, radene i `recipe_library_shares`, eierlåsene, og til sist
+radene i `share_invites` og `memberships`.
 
 ### Roller på mappenivå
 

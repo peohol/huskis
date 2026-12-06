@@ -3096,12 +3096,23 @@ create constraint trigger notes_kind_check after insert or update on public.note
 -- EIERLÅSEN: siste-eier-invarianten er en telling, og to transaksjoner som
 -- teller samtidig, ser hverandres eierrad (ikke committet) og tror begge at
 -- det finnes en annen eier — da kan begge gå, og toppnivået står uten eier.
--- Alt som TAR BORT et eierskap på et område eller en bokhylle, tar derfor én
--- rådgivende lås per toppnivåobjekt FØR det teller, og teller så på nytt (ny
--- setning = nytt øyeblikksbilde i READ COMMITTED): den som kommer sist, ser
--- den førstes committede endring. Vaktene under tar den alltid; det som må
--- BESTEMME noe ut fra tellingen før det endrer en rad (recipe_library_take_back),
--- tar den selv først. Låsene tas sortert når det er flere.
+-- Det samme gjelder et kokebokbiblioteks eierskapsgaranti (seksjon 9h): en
+-- nedgradering som ikke ser et bibliotek som godtas i samme øyeblikk.
+--
+-- Derfor ÉN rådgivende eierlås per område/bokhylle, og én regel for den: den
+-- tas FØR noen medlemsrad på objektet låses eller endres, og alt som avgjør
+-- noe ut fra roller (autorisasjon, telling, bibliotekrett) leses ETTER den
+-- (ny setning = nytt øyeblikksbilde i READ COMMITTED). Inngangene som tar
+-- den først: forlat, kast ut, endre rolle, godta en invitasjon
+-- (`owner_gate`), og kokebokbibliotekets tildeling, avslutning og
+-- kontosletting (seksjon 9h). Vaktene under tar den også, som sikkerhetsnett
+-- for en rå DELETE/UPDATE — reentrant når inngangen alt holder den, og
+-- hoppet over i en kaskade (objektet er borte, ingen invariant igjen). Flere
+-- låser tas sortert, på én gang — områdenes før bokhyllenes.
+--
+-- Den samlede rekkefølgen, for alle veier: (1) bibliotekslåsene, (2) rader i
+-- recipe_library_shares, (3) eierlåsene, (4) rader i share_invites og
+-- memberships.
 create or replace function public.owner_set_lock_all(p_kind text, p_ids uuid[])
 returns void language plpgsql set search_path = public as $$
 declare x uuid;
@@ -3109,6 +3120,17 @@ begin
   for x in select distinct i from unnest(p_ids) i where i is not null order by i loop
     perform pg_advisory_xact_lock(hashtextextended(p_kind || '_owners:' || x::text, 0));
   end loop;
+end;
+$$;
+
+-- Inngangen til en rolleoperasjon på et objekt: eierlåsen hvis objektet er
+-- et toppnivå. Kalles FØRST, før autorisasjonen leses.
+create or replace function public.owner_gate(p_type text, p_id uuid)
+returns void language plpgsql set search_path = public as $$
+begin
+  if p_type in ('universe', 'note_project') then
+    perform public.owner_set_lock_all(p_type, array[p_id]);
+  end if;
 end;
 $$;
 -- Rollen er MUTABEL, men kun gjennom set_member_role()/accept_share_invite()
@@ -3177,9 +3199,16 @@ create trigger memberships_guard before update on public.memberships
 create or replace function public.memberships_before_delete()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
-  if old.role = 'owner' then   -- eierlåsen før tellingen (owner_set_lock_all)
-    perform public.owner_set_lock_all('universe', array[old.universe_id]);
-    perform public.owner_set_lock_all('note_project', array[old.note_project_id]);
+  -- Eierlåsen før tellingen (owner_set_lock_all) — men ikke i en kaskade:
+  -- er objektet alt borte, er det ingen invariant å beskytte, og å vente på
+  -- låsen med radene låst ville snudd rekkefølgen.
+  if old.role = 'owner' then
+    if exists (select 1 from public.universes u where u.id = old.universe_id) then
+      perform public.owner_set_lock_all('universe', array[old.universe_id]);
+    end if;
+    if exists (select 1 from public.note_projects p where p.id = old.note_project_id) then
+      perform public.owner_set_lock_all('note_project', array[old.note_project_id]);
+    end if;
   end if;
   if old.universe_id is not null and old.role = 'owner'
      and exists (select 1 from public.universes u where u.id = old.universe_id)
@@ -3856,6 +3885,13 @@ declare
 begin
   if uid is null then raise exception 'ikke innlogget'; end if;
 
+  -- Eierlåsen på toppnivået FØR invitasjonen låses og rollen skrives
+  -- (owner_gate): invitasjonen leses først ulåst bare for å vite hvilket
+  -- objekt det gjelder, og så på nytt — låst — etter eierlåsen.
+  select * into inv from public.share_invites where id = p_invite;
+  if inv.universe_id is not null then perform public.owner_gate('universe', inv.universe_id);
+  elsif inv.note_project_id is not null then perform public.owner_gate('note_project', inv.note_project_id);
+  end if;
   select * into inv from public.share_invites where id = p_invite for update;
   if inv.id is null then raise exception 'invitasjonen finnes ikke'; end if;
   if inv.status <> 'pending' then raise exception 'invitasjonen er ikke lenger åpen'; end if;
@@ -4013,6 +4049,7 @@ declare uid uuid := auth.uid();
 begin
   if uid is null then raise exception 'ikke innlogget'; end if;
   if not (p_type = any (public.shareable_types())) then raise exception 'ugyldig type: %', p_type; end if;
+  perform public.owner_gate(p_type, p_id);   -- før autorisasjonen leses
   if not public.can_manage_members(p_type, p_id, uid) then
     raise exception 'mangler myndighet til å fjerne medlemmer';
   end if;
@@ -4042,6 +4079,9 @@ begin
   if uid is null then raise exception 'ikke innlogget'; end if;
   if not (p_type = any (public.shareable_types())) then raise exception 'ugyldig type: %', p_type; end if;
   if p_role not in ('member', 'owner') then raise exception 'ugyldig rolle: %', p_role; end if;
+  -- Eierlåsen før alt som leses under: autorisasjonen, rollen og bibliotekets
+  -- garanti. Et bibliotek som godtas i samme øyeblikk, tar den samme låsen.
+  perform public.owner_gate(p_type, p_id);
   if not public.can_manage_members(p_type, p_id, uid) then
     raise exception 'mangler myndighet til å endre roller';
   end if;
@@ -4100,6 +4140,7 @@ declare uid uuid := auth.uid();
 begin
   if uid is null then raise exception 'ikke innlogget'; end if;
   if not (p_type = any (public.shareable_types())) then raise exception 'ugyldig type: %', p_type; end if;
+  perform public.owner_gate(p_type, p_id);   -- før rollen og tellingen leses
   if p_type in ('universe', 'note_project') then
     -- Toppnivåene har siste-eier-invarianten: den eneste eieren kan ikke gå.
     if public.direct_role(p_type, p_id, uid) is null then
@@ -4627,6 +4668,14 @@ begin
 
   perform set_config('huskis.privileged_op', '1', true);
 
+  -- 0. Kokebokbibliotekene mine avsluttes før noe slettes eller arves
+  --    (seksjon 9h): det jeg har delt, tas tilbake; et felles bibliotek
+  --    etterlater den andre som eier av kokebøkene mine. FØRST, fordi den tar
+  --    bibliotekslåsene og eierlåsene på alt slettingen rører — før noen
+  --    invitasjons- eller medlemsrad låses (den samlede låserekkefølgen).
+  perform public.recipe_library_end_account(uid);
+  perform set_config('huskis.privileged_op', '1', true);
+
   -- 1. Invitasjoner begge veier (også de som bare er adressert til e-posten min)
   --    og e-postloggen for dem. FØRST, fordi en invitasjon til et område som
   --    slettes i neste steg forsvinner med kaskaden — da ville loggraden dens
@@ -4637,12 +4686,6 @@ begin
                              or lower(s.invitee_email) = em);
   delete from public.share_invites s
    where s.inviter_id = uid or s.invitee_id = uid or lower(s.invitee_email) = em;
-
-  -- 1b. Kokebokbibliotekene mine avsluttes før noe slettes eller arves
-  --     (seksjon 9h): det jeg har delt, tas tilbake; et felles bibliotek
-  --     etterlater den andre som eier av kokebøkene mine.
-  perform public.recipe_library_end_account(uid);
-  perform set_config('huskis.privileged_op', '1', true);
 
   -- 2. Områder jeg er knyttet til som ikke har noen eier igjen etter meg.
   delete from public.universes u
@@ -7764,13 +7807,18 @@ end $$;
 --    ring: (1) de rådgivende bibliotekslåsene (`recipe_library_lock_all`, én
 --    per berørt bruker, sortert), (2) radene i `recipe_library_shares`,
 --    (3) eierlåsene på kokebøkene (`owner_set_lock_all`, sortert — de samme
---    som siste-eier-vakten tar), (4) radene i `memberships`. To avslutninger
---    som rører samme kokebok, deler alltid oppretterens bibliotekslås. Alle RPC-ene leser delingen ULÅST bare for å
---    vite hvilke låser de skal ta, og leser den så på nytt — låst — og
---    sjekker status, mottaker og delingsform på nytt. Tildelingen låser
---    oppretterens egen eierrad (FOR SHARE): blir oppretteren kastet ut av en
---    kokebok samtidig, venter den ene på den andre, og en tildeling ser aldri
---    et eierskap som er i ferd med å forsvinne. Forutsetter READ COMMITTED
+--    som forlat/kast ut/endre rolle/godta invitasjon og siste-eier-vakten
+--    tar, se «EIERLÅSEN»), (4) radene i `share_invites` og `memberships`.
+--    Kontoslettingen følger den samme: bibliotekslåsene, så eierlåsene på
+--    alt den kan ta eierskap fra eller velge en arving til, og først da
+--    sletter den invitasjoner og roller. To avslutninger som
+--    rører samme kokebok, deler alltid oppretterens bibliotekslås. Alle
+--    RPC-ene leser delingen ULÅST bare for å vite hvilke låser de skal ta, og
+--    leser den så på nytt — låst — og sjekker status, mottaker og delingsform
+--    på nytt. Tildelingen tar eierlåsene på alle kokebøkene den kan gi, før den
+--    leser eierskapet: et samtidig utkast av oppretteren eller en nedgradering
+--    av mottakeren venter på den, eller den på dem — aldri et resultat ingen
+--    seriell rekkefølge kunne gitt. Forutsetter READ COMMITTED
 --    (Supabase/PostgREST sin standard). Bevist i tests/test-recipe-library-race.sh.
 -- ------------------------------------------------------------
 create or replace function public.recipe_library_lock_all(p_users uuid[])
@@ -7820,17 +7868,15 @@ $$;
 -- Kokebøkene et bibliotek gjelder nå: dem p_creator har laget OG fortsatt er
 -- eier av (`owner_id` står igjen når oppretteren går ut av kokeboken eller
 -- kastes ut av en medeier, og biblioteket skal aldri kunne gi en tredjeperson
--- det oppretteren selv har mistet). Eierraden låses (FOR SHARE) til
--- transaksjonen er ferdig: et utkast som venter på å slette den, får vente —
--- og en tildeling som venter på et utkast, ser at raden er borte.
+-- det oppretteren selv har mistet). Leses etter eierlåsene
+-- (recipe_library_apply): et utkast av oppretteren som er i gang, er da
+-- enten committet og synlig her, eller venter til tildelingen er ferdig.
 create or replace function public.recipe_library_books(p_creator uuid)
-returns setof uuid language sql security definer set search_path = public as $$
+returns setof uuid language sql stable security definer set search_path = public as $$
   select p.id from public.note_projects p
-    join public.memberships m
-      on m.note_project_id = p.id and m.user_id = p_creator and m.role = 'owner'
    where p.owner_id = p_creator and p.kind = 'recipe'
-   order by p.id
-   for share of m;
+     and public.is_note_project_owner(p.id, p_creator)
+   order by p.id;
 $$;
 
 -- Gir alle rollene et GODTATT bibliotek står for: mottakeren på eierens
@@ -7843,6 +7889,14 @@ declare
 begin
   select * into s from public.recipe_library_shares where id = p_share;
   if s.id is null or s.status <> 'accepted' then return; end if;
+  -- Eierlåsene på ALLE kokebøkene biblioteket kan gi — også dem der
+  -- tildelingen ikke endrer noen rad (mottakeren er alt individuell eier) —
+  -- før noen medlemsrad røres, og før eierskapet leses. Da venter en
+  -- samtidig nedgradering eller et utkast på denne, og omvendt.
+  perform public.owner_set_lock_all('note_project',
+    array(select p.id from public.note_projects p
+           where p.kind = 'recipe'
+             and (p.owner_id = s.owner_id or (s.mutual and p.owner_id = s.member_id))));
   for b in select public.recipe_library_books(s.owner_id) loop
     perform public.recipe_library_grant_book(
       b, s.member_id, case when s.mutual then 'owner' else 'member' end, s.id);
@@ -7898,13 +7952,11 @@ begin
   if new.kind is distinct from 'recipe' then return new; end if;
   if tg_op = 'UPDATE' and new.owner_id is not distinct from old.owner_id then return new; end if;
   perform public.recipe_library_lock(new.owner_id, null);
+  perform public.owner_set_lock_all('note_project', array[new.id]);
   -- Samme grense som recipe_library_apply: bare det oppretteren eier nå.
   -- (Ved opprettelse har eier-triggeren alt kjørt — den heter `…_owner_seed`
   -- og går først — og en arving ved kontosletting er en gjenværende eier.)
-  perform 1 from public.memberships m
-   where m.note_project_id = new.id and m.user_id = new.owner_id and m.role = 'owner'
-   for share;
-  if not found then return new; end if;
+  if not public.is_note_project_owner(new.id, new.owner_id) then return new; end if;
   for s in select * from public.recipe_library_shares
             where status = 'accepted'
               and (owner_id = new.owner_id or (mutual and member_id = new.owner_id)) loop
@@ -8143,7 +8195,7 @@ begin
 end;
 $$;
 
--- Kontosletting (delete_account, steg 1b): alle bibliotekene kontoen er med
+-- Kontosletting (delete_account, steg 0): alle bibliotekene kontoen er med
 -- i, avsluttes FØR noe annet slettes. Et vanlig bibliotek avsluttes som ellers
 -- — det den slettede delte med andre, tas tilbake, så ingen beholder tilgang
 -- gjennom et bibliotek som ikke finnes lenger, heller ikke til kokebøker en
@@ -8174,21 +8226,17 @@ declare
   extra  uuid;
 begin
   perform public.recipe_library_lock_all(locked);
-  -- Listen over er lest FØR låsene: en aksept som committet mens vi ventet,
-  -- kan ha gjort en ny partner eller arving aktuell. Les den på nytt, nå som
-  -- ingen ny aksept med kontoen kan komme imellom (kontoens lås er holdt).
-  -- En ny part låses bare hvis låsen er ledig med en gang — å VENTE på den
-  -- utenfor den sorterte rekkefølgen kunne gitt vranglås — og ellers avbrytes
-  -- slettingen med en feil klienten kan prøve igjen.
-  for extra in select x from unnest(public.recipe_library_account_parties(p_uid)) x
-                where x is not null and not (x = any (locked)) loop
-    if not pg_try_advisory_xact_lock(hashtextextended('recipe_library:' || extra::text, 0)) then
-      raise exception 'kontoslettingen traff en samtidig deling — prøv igjen';
-    end if;
-  end loop;
-  -- Eierlåsene på alt kontosletting kan ta eierskap fra: kokebøkene
-  -- bibliotekene rører, og alle bokhyller kontoen er eier av — sortert, på én
-  -- gang, så den siste-eier-tellingen i resten av slettingen står seg.
+  -- Eierlåsene på ALT kontoslettingen kan ta eierskap fra eller velge en
+  -- arving til — før én eneste medlemsrad låses (den samlede rekkefølgen):
+  -- kokebøkene bibliotekene rører, og alle områder og bokhyller kontoen eier
+  -- eller har opprettet. Sortert, per slag, på én gang. Etter dette kan
+  -- ingen forlate, kastes ut, nedgraderes eller godta et eierskap på dem før
+  -- slettingen er ferdig, så overlevelsen og arvingene den velger, står seg.
+  perform public.owner_set_lock_all('universe',
+    array(select m.universe_id from public.memberships m
+           where m.user_id = p_uid and m.role = 'owner' and m.universe_id is not null
+          union
+          select u.id from public.universes u where u.owner_id = p_uid));
   perform public.owner_set_lock_all('note_project',
     array(select m.note_project_id from public.memberships m
            where m.library_share_id in (select x.id from public.recipe_library_shares x
@@ -8196,7 +8244,22 @@ begin
                                            and (x.owner_id = p_uid or x.member_id = p_uid))
           union
           select m.note_project_id from public.memberships m
-           where m.user_id = p_uid and m.role = 'owner' and m.note_project_id is not null));
+           where m.user_id = p_uid and m.role = 'owner' and m.note_project_id is not null
+          union
+          select p.id from public.note_projects p where p.owner_id = p_uid));
+  -- Partnerne og arvingene over er lest FØR låsene: en aksept av et bibliotek
+  -- eller en eierskapsinvitasjon som committet mens vi ventet, kan ha gjort en
+  -- ny part aktuell. Les dem på nytt, nå som ingen ny kan komme til (kontoens
+  -- bibliotekslås og eierlåsene på kokebøkene er holdt). En ny part låses bare
+  -- hvis låsen er ledig med en gang — å VENTE på den utenfor den sorterte
+  -- rekkefølgen kunne gitt vranglås — og ellers avbrytes slettingen med en
+  -- feil klienten kan prøve igjen.
+  for extra in select x from unnest(public.recipe_library_account_parties(p_uid)) x
+                where x is not null and not (x = any (locked)) loop
+    if not pg_try_advisory_xact_lock(hashtextextended('recipe_library:' || extra::text, 0)) then
+      raise exception 'kontoslettingen traff en samtidig deling — prøv igjen';
+    end if;
+  end loop;
   perform set_config('huskis.privileged_op', '1', true);
   for s in select * from public.recipe_library_shares
             where status = 'accepted' and (owner_id = p_uid or member_id = p_uid)
@@ -8842,6 +8905,7 @@ revoke all on function public.recipe_library_list(uuid) from public, anon, authe
 revoke all on function public.recipe_library_owner_held(uuid, uuid) from public, anon, authenticated;
 revoke all on function public.note_project_individual_member(uuid, uuid) from public, anon, authenticated;
 revoke all on function public.owner_set_lock_all(text, uuid[]) from public, anon, authenticated;
+revoke all on function public.owner_gate(text, uuid) from public, anon, authenticated;
 revoke all on public.recipe_library_shares from public, anon, authenticated;
 -- Uttynningen av historikken er en OPPRYDNING kallerne bestiller etter å ha
 -- kontrollert myndigheten selv; den har ingen egen sjekk og er derfor ikke en

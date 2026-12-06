@@ -286,7 +286,7 @@ kokeboken mens biblioteket var felles, blir den andres eierskap stående som
 en individuell rolle.
 
 **Kontosletting** avslutter alle bibliotekene kontoen er med i FØR noe slettes
-eller arves (`recipe_library_end_account`, steg 1b i `delete_account`). Det den
+eller arves (`recipe_library_end_account`, steg 0 i `delete_account`). Det den
 slettede delte med andre, tas tilbake som ved «Avslutt» — så ingen beholder
 tilgang gjennom et bibliotek som ikke finnes lenger, heller ikke til en kokebok
 partneren arver. Et FELLES bibliotek gjorde den andre til eier av den slettedes
@@ -320,17 +320,25 @@ med en feil som kan prøves igjen — aldri en ventende lås utenfor rekkefølge
 - **Samtidighet — én fast låserekkefølge:** (1) de rådgivende
   bibliotekslåsene (`recipe_library_lock_all`, én per berørt bruker, sortert),
   (2) radene i `recipe_library_shares`, (3) eierlåsene på kokebøkene
-  (`owner_set_lock_all`, sortert), (4) radene i `memberships`. Eierlåsen er
-  den samme som siste-eier-vakten tar ([rettigheter-og-deling.md](rettigheter-og-deling.md)):
-  avslutningen tar den før den teller eierne, så en avslutning og et samtidig
-  «Forlat» eller en nedgradering av den andre eieren aldri kan etterlate en
-  kokebok uten eier. RPC-ene
-  leser delingen ulåst bare for å vite hvilke låser som skal tas, og leser den
-  så på nytt — låst — og sjekker status, mottaker og form på nytt. Tildelingen
-  låser oppretterens egen eierrad (FOR SHARE), så et samtidig «kast ut» av
-  oppretteren og en aksept venter på hverandre i stedet for å gi videre et
-  eierskap som er i ferd med å forsvinne. Bevist med to ekte tilkoblinger i
-  `supabase/tests/test-recipe-library-race.sh`.
+  (`owner_set_lock_all`, sortert), (4) radene i `share_invites` og
+  `memberships`. Eierlåsen er den ene som alle rolleveier deler
+  ([rettigheter-og-deling.md](rettigheter-og-deling.md)): «Forlat», «kast
+  ut», nedgradering og aksept av en invitasjon tar den ved inngangen
+  (`owner_gate`), og bibliotekets tildeling, avslutning og kontosletting tar
+  den på alle kokebøkene de kan røre — også dem der tildelingen ikke endrer
+  noen rad fordi mottakeren alt er eier. Alt som avgjør noe ut fra roller
+  (myndighet, eiertelling, `recipe_library_owner_held`, hvilke kokebøker
+  biblioteket gjelder) leses ETTER låsen. Derfor kan en nedgradering aldri
+  snike seg forbi et felles bibliotek som godtas i samme øyeblikk, en
+  avslutning og et «Forlat» på den samme raden aldri låse hverandre fast, og
+  en kokebok aldri stå uten eier. RPC-ene leser delingen ulåst bare for å vite
+  hvilke låser som skal tas, og leser den så på nytt — låst — og sjekker
+  status, mottaker og form på nytt. Kontoslettingen tar eierlåsene på alle
+  områder og bokhyller kontoen eier eller har opprettet før én medlemsrad
+  røres, så en eierskapsaksept som kommer imens, venter — og finner
+  invitasjonen borte — i stedet for å bli en ny arving etter at slettingen har
+  valgt hva som overlever. Bevist med ekte tilkoblinger, også midt i en
+  operasjon, i `supabase/tests/test-recipe-library-race.sh`.
 
 **Databasen** (`supabase/users-and-sharing.sql`, seksjon 9h): tabellen har RLS
 uten policy og uten grant. Klienten når den bare gjennom
@@ -462,4 +470,9 @@ tekst-treff etter navnetreffene, som notatenes. Se
   felles mot en avslutning av den gamle delingen, oppretteren kastet ut mot en
   aksept, en invitasjon som endres mot en aksept, avslutning mot «Forlat»,
   «kast ut» eller nedtrapping av den siste andre eieren (også to vanlige eiere
-  som går samtidig), og aksept mot kontosletting.
+  som går samtidig), aksept mot kontosletting, en felles aksept mot
+  nedgradering av en som alt er individuell medeier, «Forlat» mot avslutning
+  på den samme raden, og en eierskapsaksept mot kontosletting. I tillegg holdes
+  eierlåsen av en tredje tilkobling midt i hver inngang (kast ut, nedgrader,
+  godta invitasjon, forlat, avslutt, godta bibliotek, slett konto) for å vise
+  at operasjonen står og venter på den uten å ha låst noen rad.
