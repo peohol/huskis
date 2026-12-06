@@ -7,12 +7,18 @@
        biblioteket, med tilbake til menyen
     2. en FELLES invitasjon: står som «Venter på svar» hos avsenderen, og i
        mottakerens innboks (kontomenyen) med Godta/Avslå
-    3. etter aksept har BEGGE hverandres kokebøker i kokebokmenyen
+    3. «Godta» forklarer først hva et felles bibliotek betyr (eiere av alt,
+       også nye kokebøker, slette hele kokebøker); avbryt gir ingenting, og
+       beskjeden om at det lyktes kommer først etter serverens ja. Etter
+       aksept har BEGGE hverandres kokebøker i kokebokmenyen
     4. en NY kokebok den ene lager, dukker opp hos den andre
     5. en VANLIG deling godtas fra modalen selv («Invitasjoner til deg»), og
        mottakeren får redigere, men ikke slette selve kokeboken
     6. «Avslutt» på det felles biblioteket tar bort hverandres kokebøker i
        begge retninger — og ingen oppskrift forsvinner fra eieren
+    7. en GAMMEL visning: invitasjonen endres fra vanlig til felles mens
+       mottakeren leser forklaringen på den gamle. Bekreftelsen avvises,
+       listen hentes på nytt, og den nye må godtas med sin egen forklaring
 
   Kjøres på BÅDE desktop- og mobil-viewport.
 
@@ -123,6 +129,14 @@ async function openLibrary(p) {
   await p.click('#recipes-library-btn');
   await p.waitForSelector('#share-body .share-lead', { timeout: 5000 });
 }
+// Svarer på bekreftelsen som står åpen, og gir teksten den viste.
+async function confirmDialog(p, ok) {
+  await p.waitForSelector('#confirm-modal:not([hidden]) #confirm-ok', { timeout: 5000 });
+  const text = (await p.textContent('#confirm-title')) + ' | ' + (await p.textContent('#confirm-msg'));
+  await p.click(ok ? '#confirm-ok' : '#confirm-cancel');
+  return text;
+}
+const toast = (p) => p.evaluate(() => (document.getElementById('toast') || {}).textContent || '');
 const libRows = (p) => p.evaluate(() => [...document.querySelectorAll('#share-body .member-row')]
   .map((r) => r.querySelector('.member-name').textContent + ' | ' + r.querySelector('.member-role').textContent));
 
@@ -176,9 +190,22 @@ async function run(navn, viewport, touch) {
     innboks.length === 1 && /Felles kokebokbibliotek/.test(innboks[0]) && /Alice Eier/.test(innboks[0]),
     JSON.stringify(innboks));
 
-  /* 3. Aksept → begge har hverandres kokebøker. */
+  /* 3. Aksept: først forklaringen. Avbryt gir ingenting. */
   await pB.click('#invite-list .invite-row .btn-accent');
+  const forklaring = await confirmDialog(pB, false);
+  await pB.waitForTimeout(300);
+  const etterAvbryt = await pB.evaluate(() => document.querySelectorAll('#invite-list .invite-row').length);
+  log(navn + ': «Godta» forklarer felles eierskap før noe skjer, og avbryt lar invitasjonen stå',
+    /Gjøre alle kokebøkene felles med Alice Eier/.test(forklaring) && /begge eiere/.test(forklaring)
+    && /også dem dere lager senere/.test(forklaring) && /slette hele kokebøker/.test(forklaring)
+    && etterAvbryt === 1 && !/felles/.test(await toast(pB)), JSON.stringify({ forklaring, etterAvbryt }));
+  await pB.click('#invite-list .invite-row .btn-accent');
+  await confirmDialog(pB, true);
   await settle(pB);
+  await pB.waitForFunction(() => /er nå felles/.test((document.getElementById('toast') || {}).textContent || ''),
+    null, { timeout: 5000 }).catch(() => {});
+  log(navn + ': beskjeden om at det lyktes, kommer etter serverens svar', /er nå felles/.test(await toast(pB)),
+    await toast(pB));
   await closeModals(pB);
   await pB.waitForTimeout(300);
   const bøkerB = await books(pB);
@@ -210,6 +237,7 @@ async function run(navn, viewport, touch) {
   await openLibrary(pC);
   const tilC = await libRows(pC);
   await pC.click('#share-body .member-row .btn-accent');
+  const forklaringC = await confirmDialog(pC, true);
   await settle(pC);
   await pC.waitForTimeout(300);
   const etterC = await libRows(pC);
@@ -223,8 +251,9 @@ async function run(navn, viewport, touch) {
   log(navn + ': en vanlig deling godtas fra modalen, og mottakeren får As kokebøker (ikke Bs)',
     tilC.length === 1 && /Alice Eier \| Kan redigere/.test(tilC[0])
     && etterC.some((r) => /Alice Eier \| Kan redigere/.test(r))
-    && JSON.stringify(bøkerC) === JSON.stringify(['Bakst', 'Middag']),
-    JSON.stringify({ tilC, etterC, bøkerC }));
+    && JSON.stringify(bøkerC) === JSON.stringify(['Bakst', 'Middag'])
+    && /Få tilgang til alle kokebøkene til Alice Eier/.test(forklaringC),
+    JSON.stringify({ tilC, etterC, bøkerC, forklaringC }));
   log(navn + ': … og kan redigere, men ikke slette selve kokeboken',
     !!capsC && capsC.edit === true && capsC.del === false, JSON.stringify(capsC));
 
@@ -250,6 +279,48 @@ async function run(navn, viewport, touch) {
     && JSON.stringify(sluttB) === JSON.stringify(['Bos kaker'])
     && JSON.stringify(sluttA) === JSON.stringify(['Bakst', 'Middag']) && r1,
     'A=' + JSON.stringify(sluttA) + ' B=' + JSON.stringify(sluttB) + ' rader=' + JSON.stringify(radB));
+
+  /* 7. Gammel visning: A sender B en vanlig deling. B trykker Godta og
+     leser forklaringen — og mens den står åpen, gjør A delingen om til
+     felles. B bekrefter det hen leste. */
+  await openLibrary(pA);
+  await pA.fill('#share-body input[type=email]', 'b@x.no');
+  await pA.selectOption('#share-body select', 'member');
+  await pA.click('#share-body button[type=submit]');
+  await settle(pA);
+  await closeModals(pB);
+  await openLibrary(pB);
+  await pB.waitForFunction(() => /Alice Eier/.test(document.getElementById('share-body').textContent),
+    null, { timeout: 8000 }).catch(() => {});
+  const gammel = await libRows(pB);
+  await pB.click('#share-body .member-row .btn-accent');
+  await pB.waitForSelector('#confirm-modal:not([hidden]) #confirm-ok', { timeout: 5000 });
+  await pA.fill('#share-body input[type=email]', 'b@x.no');
+  await pA.selectOption('#share-body select', 'mutual');
+  await pA.click('#share-body button[type=submit]');
+  await settle(pA);
+  const gammelForklaring = await confirmDialog(pB, true);
+  await pB.waitForFunction(() => /endret eller trukket tilbake/.test((document.getElementById('toast') || {}).textContent || ''),
+    null, { timeout: 5000 }).catch(() => {});
+  const avvist = await toast(pB);
+  await pB.waitForFunction(() => /Felles bibliotek/.test(document.getElementById('share-body').textContent),
+    null, { timeout: 8000 }).catch(() => {});
+  const ny = await libRows(pB);
+  const ingenTilgang = await pB.evaluate((id) =>
+    !(window.__huskis.lastMy.noteProjects || []).some((x) => x.id === id), ids.KA);
+  log(navn + ': bekrefter mottakeren en form som er endret i mellomtiden, avvises det, og den nye hentes',
+    /Kan redigere/.test(gammel.join('\n')) && /Få tilgang til alle/.test(gammelForklaring)
+    && /endret eller trukket tilbake/.test(avvist) && ny.length === 1 && /Alice Eier \| Felles bibliotek/.test(ny[0])
+    && ingenTilgang, JSON.stringify({ gammel, gammelForklaring, avvist, ny, ingenTilgang }));
+  await pB.click('#share-body .member-row .btn-accent');
+  const nyForklaring = await confirmDialog(pB, true);
+  await settle(pB);
+  await closeModals(pB);
+  const sluttB2 = await books(pB);
+  log(navn + ': den nye godtas med sin egen forklaring, og gjelder som vist',
+    /Gjøre alle kokebøkene felles/.test(nyForklaring)
+    && JSON.stringify(sluttB2) === JSON.stringify(['Bakst', 'Bos kaker', 'Middag']),
+    JSON.stringify({ nyForklaring, sluttB2 }));
 
   if (process.env.SHOT) {
     await closeModals(pA);

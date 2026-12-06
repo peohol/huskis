@@ -22,6 +22,13 @@
 --      en kokebok som arves, følger arvingens eget bibliotek
 --  13. en kokebok oppretteren er KASTET UT av, gis aldri videre av
 --      oppretterens bibliotek
+--  14. samtykke: mottakeren kan bare godta nøyaktig den delingsformen hen så
+--      — en invitasjon som endres, får ny id, og en gammel visning avvises
+--  15. bibliotekets rolle og den individuelle: den høyeste gjelder mens
+--      biblioteket er aktivt, avslutningen setter tilbake til den individuelle
+--      og rører ingen roller lenger ned i kokeboken
+--  16. kontosletting: det den slettede delte med andre, tas tilbake — også på
+--      kokebøker partneren arver
 --
 -- Samtidigheten (en kokebok som lages mens biblioteket godtas) bevises i
 -- tests/test-recipe-library-race.sh.
@@ -79,10 +86,18 @@ grant execute on function public.t_lib_role(uuid, uuid) to public;
 -- KX = Cs kokebok som C blir kastet ut av; F = Cs partner i et felles bibliotek.
 \set KX '8b000000-8888-0000-0000-00000000000a'
 \set F 'f1000000-8888-0000-0000-0000000000f1'
+-- G/H/I = egne brukere for 14–16. KG = Gs kokebok (kapittel KGA). KH = Hs.
+\set G 'a2000000-8888-0000-0000-0000000000a2'
+\set H 'b2000000-8888-0000-0000-0000000000b2'
+\set I 'c2000000-8888-0000-0000-0000000000c2'
+\set KG '8b000000-8888-0000-0000-00000000000b'
+\set KGA '8b000000-8888-0000-0000-00000000000c'
+\set KH '8b000000-8888-0000-0000-00000000000d'
 
 insert into auth.users (id, email) values
   (:'A', 'bib-a@example.com'), (:'B', 'bib-b@example.com'), (:'C', 'bib-c@example.com'),
-  (:'D', 'bib-d@example.com'), (:'E', 'bib-e@example.com'), (:'F', 'bib-f@example.com')
+  (:'D', 'bib-d@example.com'), (:'E', 'bib-e@example.com'), (:'F', 'bib-f@example.com'),
+  (:'G', 'bib-g@example.com'), (:'H', 'bib-h@example.com'), (:'I', 'bib-i@example.com')
 on conflict (id) do nothing;
 
 reset role; select set_config('request.jwt.claim.sub', :'A', false); set role authenticated;
@@ -113,7 +128,7 @@ reset role; select set_config('request.jwt.claim.sub', :'C', false); set role au
 select public.t_check('1c. en utenforstående ser ikke invitasjonen',
   jsonb_array_length(public.get_my_doc()->'library_shares') = 0);
 select public.t_fails('1d. en utenforstående kan ikke godta',
-  format('select public.recipe_library_accept(%L)', :'s1'));
+  format('select public.recipe_library_accept(%L, false)', :'s1'));
 select public.t_fails('1e. en utenforstående kan ikke avslutte',
   format('select public.recipe_library_end(%L)', :'s1'));
 
@@ -123,7 +138,7 @@ select public.t_check('1f. mottakeren ser invitasjonen, med avsenderens navn og 
      from jsonb_array_elements(public.get_my_doc()->'library_shares') e where e->>'id' = :'s1'));
 
 -- ---------- 2. Vanlig deling ----------
-select public.recipe_library_accept(:'s1');
+select public.recipe_library_accept(:'s1', false);
 select public.t_check('2a. mottakeren er MEDLEM av kokeboken, merket som bibliotekets',
   public.t_lib_role(:'K1', :'B') = 'member+lib');
 select public.t_check('2b. bokhyllene på notatsiden følger IKKE med',
@@ -179,7 +194,7 @@ select public.t_check('5c. biblioteket er borte fra listen',
 -- ---------- 6. Felles bibliotek ----------
 select public.recipe_library_invite('bib-b@example.com', true) ->> 'id' as s2 \gset
 reset role; select set_config('request.jwt.claim.sub', :'B', false); set role authenticated;
-select public.recipe_library_accept(:'s2');
+select public.recipe_library_accept(:'s2', true);
 select public.t_check('6a. B er eier av As kokebøker',
   public.t_lib_role(:'K1', :'B') = 'owner+lib' and public.t_lib_role(:'K2', :'B') = 'owner+lib');
 select public.t_check('6b. A er eier av Bs kokebok',
@@ -210,7 +225,7 @@ select public.t_check('6h. oppskriften B laget i As kokebok, blir værende der',
 reset role; select set_config('request.jwt.claim.sub', :'A', false); set role authenticated;
 select public.recipe_library_invite('bib-b@example.com', true) ->> 'id' as s3 \gset
 reset role; select set_config('request.jwt.claim.sub', :'B', false); set role authenticated;
-select public.recipe_library_accept(:'s3');
+select public.recipe_library_accept(:'s3', true);
 reset role; select set_config('request.jwt.claim.sub', :'A', false); set role authenticated;
 select public.leave_share('note_project', :'K2');   -- A går selv ut av sin egen kokebok
 select public.recipe_library_end(:'s3');
@@ -222,13 +237,13 @@ select public.t_check('7b. resten er tatt tilbake',
 -- ---------- 8. Vanlig deling → felles blir ETT bibliotek ----------
 select public.recipe_library_invite('bib-b@example.com', false) ->> 'id' as s4 \gset
 reset role; select set_config('request.jwt.claim.sub', :'B', false); set role authenticated;
-select public.recipe_library_accept(:'s4');
+select public.recipe_library_accept(:'s4', false);
 reset role; select set_config('request.jwt.claim.sub', :'A', false); set role authenticated;
 select public.t_fails('8a. samme vanlige deling to ganger avvises',
   'select public.recipe_library_invite(''bib-b@example.com'', false)');
 select public.recipe_library_invite('bib-b@example.com', true) ->> 'id' as s5 \gset
 reset role; select set_config('request.jwt.claim.sub', :'B', false); set role authenticated;
-select public.recipe_library_accept(:'s5');
+select public.recipe_library_accept(:'s5', true);
 select public.t_check('8b. B er løftet til eier, under det nye biblioteket',
   (select m.role = 'owner' and m.library_share_id = :'s5'::uuid
      from public.memberships m where m.note_project_id = :'K1' and m.user_id = :'B'));
@@ -240,7 +255,7 @@ reset role; select set_config('request.jwt.claim.sub', :'A', false); set role au
 select public.recipe_library_end(:'s5');
 select public.recipe_library_invite('bib-b@example.com', false) ->> 'id' as s6 \gset
 reset role; select set_config('request.jwt.claim.sub', :'B', false); set role authenticated;
-select public.recipe_library_accept(:'s6');
+select public.recipe_library_accept(:'s6', false);
 reset role; select set_config('request.jwt.claim.sub', :'A', false); set role authenticated;
 select (public.create_share_invite('note_project', :'K1', 'bib-b@example.com', 'owner')) ->> 'id' as inv \gset
 reset role; select set_config('request.jwt.claim.sub', :'B', false); set role authenticated;
@@ -259,8 +274,8 @@ select public.t_fails('10a. kan ikke dele med seg selv',
 select public.t_fails('10b. ugyldig adresse',
   'select public.recipe_library_invite(''ikke-en-adresse'', false)');
 select public.recipe_library_invite('ny@example.com', false) ->> 'id' as s7 \gset
-select public.t_check('10c. en ventende invitasjon til samme adresse oppdateres i stedet for å feile',
-  public.recipe_library_invite('ny@example.com', true) ->> 'id' = :'s7');
+select public.t_check('10c. samme invitasjon på nytt, med samme form, er den samme',
+  public.recipe_library_invite('ny@example.com', false) ->> 'id' = :'s7');
 select public.recipe_library_end(:'s7');
 select public.t_check('10d. en trukket invitasjon er borte',
   not exists (select 1 from jsonb_array_elements(public.get_my_doc()->'library_shares') e
@@ -270,7 +285,7 @@ select public.recipe_library_invite('bib-a@example.com', false) ->> 'id' as s8 \
 reset role; select set_config('request.jwt.claim.sub', :'A', false); set role authenticated;
 select public.recipe_library_decline(:'s8');
 select public.t_fails('10e. en avslått invitasjon kan ikke godtas etterpå',
-  format('select public.recipe_library_accept(%L)', :'s8'));
+  format('select public.recipe_library_accept(%L, false)', :'s8'));
 
 -- ---------- 11. Ingen direkte vei ----------
 select public.t_fails('11a. tabellen kan ikke leses direkte',
@@ -289,10 +304,10 @@ insert into public.note_projects (id, owner_id, name, kind, ts, org, pos, pos_ts
   values (:'KD', :'D', 'Ds supper', 'recipe', 1, 'd', 1, 1, 'd');
 select public.recipe_library_invite('bib-b@example.com', true) ->> 'id' as s9 \gset
 reset role; select set_config('request.jwt.claim.sub', :'B', false); set role authenticated;
-select public.recipe_library_accept(:'s9');
+select public.recipe_library_accept(:'s9', true);
 select public.recipe_library_invite('bib-e@example.com', false) ->> 'id' as s10 \gset
 reset role; select set_config('request.jwt.claim.sub', :'E', false); set role authenticated;
-select public.recipe_library_accept(:'s10');
+select public.recipe_library_accept(:'s10', false);
 select public.t_check('12a. før: E har ikke Ds kokebok (den er ikke Bs)',
   public.t_lib_role(:'KD', :'E') is null);
 reset role; select set_config('request.jwt.claim.sub', :'D', false); set role authenticated;
@@ -319,7 +334,7 @@ select public.revoke_share('note_project', :'KX', :'C');
 reset role; select set_config('request.jwt.claim.sub', :'C', false); set role authenticated;
 select public.recipe_library_invite('bib-f@example.com', true) ->> 'id' as s11 \gset
 reset role; select set_config('request.jwt.claim.sub', :'F', false); set role authenticated;
-select public.recipe_library_accept(:'s11');
+select public.recipe_library_accept(:'s11', true);
 select public.t_check('13a. et felles bibliotek gir ikke videre en kokebok oppretteren er kastet ut av',
   public.t_lib_role(:'KX', :'F') is null and not public.can_read('note_project', :'KX', :'F'));
 select public.t_check('13b. … og gir ikke oppretteren den tilbake gjennom partneren',
@@ -332,6 +347,170 @@ update public.note_projects set owner_id = :'C' where id = :'KX';
 select set_config('huskis.privileged_op', '', false);
 select public.t_check('13c. triggeren har den samme grensen',
   public.t_lib_role(:'KX', :'F') is null);
+
+-- Rollen med den individuelle rollen bak: 'owner+lib/member' = eier gjennom
+-- biblioteket, individuelt medlem.
+create or replace function public.t_lib_full(p_book uuid, p_user uuid)
+returns text language sql security definer set search_path = public as $$
+  select m.role || case when m.library_share_id is not null
+                        then '+lib/' || coalesce(m.library_base_role, '-') else '' end
+    from public.memberships m where m.note_project_id = p_book and m.user_id = p_user;
+$$;
+grant execute on function public.t_lib_full(uuid, uuid) to public;
+
+reset role; select set_config('request.jwt.claim.sub', :'G', false); set role authenticated;
+insert into public.note_projects (id, owner_id, name, kind, ts, org, pos, pos_ts, pos_org)
+  values (:'KG', :'G', 'Gs middager', 'recipe', 1, 'g', 1, 1, 'g');
+insert into public.note_folders (id, owner_id, project_id, name, ts, org, pos, pos_ts, pos_org)
+  values (:'KGA', :'G', :'KG', 'Fisk', 1, 'g', 1, 1, 'g');
+reset role; select set_config('request.jwt.claim.sub', :'H', false); set role authenticated;
+insert into public.note_projects (id, owner_id, name, kind, ts, org, pos, pos_ts, pos_org)
+  values (:'KH', :'H', 'Hs kaker', 'recipe', 1, 'h', 1, 1, 'h');
+
+-- ---------- 14. Samtykke til nøyaktig den formen mottakeren så ----------
+reset role; select set_config('request.jwt.claim.sub', :'G', false); set role authenticated;
+select public.recipe_library_invite('bib-h@example.com', false) ->> 'id' as v1 \gset
+-- H har den vanlige invitasjonen på skjermen. G ombestemmer seg: felles.
+select public.recipe_library_invite('bib-h@example.com', true) ->> 'id' as v2 \gset
+select public.t_check('14a. en invitasjon som endrer form, får en ny id', :'v1' <> :'v2');
+reset role; select set_config('request.jwt.claim.sub', :'H', false); set role authenticated;
+select public.t_check('14b. mottakeren ser bare den nye, felles invitasjonen',
+  (select count(*) = 1 and bool_and(e->>'id' = :'v2' and (e->>'mutual')::boolean)
+     from jsonb_array_elements(public.get_my_doc()->'library_shares') e));
+select public.t_fails('14c. den gamle visningen (vanlig deling) kan ikke godtas',
+  format('select public.recipe_library_accept(%L, false)', :'v1'));
+select public.t_fails('14d. den nye kan ikke godtas som en vanlig deling',
+  format('select public.recipe_library_accept(%L, false)', :'v2'));
+select public.t_fails('14e. delingsformen må oppgis',
+  format('select public.recipe_library_accept(%L, null)', :'v2'));
+select public.t_check('14f. ingenting er gitt av forsøkene',
+  public.t_lib_role(:'KG', :'H') is null and public.t_lib_role(:'KH', :'G') is null);
+-- Og motsatt vei: felles → vanlig.
+reset role; select set_config('request.jwt.claim.sub', :'G', false); set role authenticated;
+select public.recipe_library_invite('bib-h@example.com', false) ->> 'id' as v3 \gset
+reset role; select set_config('request.jwt.claim.sub', :'H', false); set role authenticated;
+select public.t_fails('14g. en felles-visning kan ikke godta det som nå er en vanlig deling',
+  format('select public.recipe_library_accept(%L, true)', :'v3'));
+select public.t_fails('14h. … og heller ikke den trukne felles-invitasjonen',
+  format('select public.recipe_library_accept(%L, true)', :'v2'));
+select public.recipe_library_accept(:'v3', false);
+select public.t_check('14i. godtatt slik den ble vist: medlem, ikke eier',
+  public.t_lib_role(:'KG', :'H') = 'member+lib' and public.t_lib_role(:'KH', :'G') is null);
+reset role; select set_config('request.jwt.claim.sub', :'G', false); set role authenticated;
+select public.recipe_library_end(:'v3');
+
+-- ---------- 15. Bibliotekets rolle og den individuelle ----------
+-- 15a–c: H har en INDIVIDUELL medlemsrolle på KG og en rolle på kapittelet
+-- KGA (G inviterte selv). Et felles bibliotek løfter H til eier; avslutningen
+-- setter H tilbake til medlem — og kapittelrollen står.
+select (public.create_share_invite('note_folder', :'KGA', 'bib-h@example.com', 'owner')) ->> 'id' as fi \gset
+select (public.create_share_invite('note_project', :'KG', 'bib-h@example.com', 'member')) ->> 'id' as pi \gset
+reset role; select set_config('request.jwt.claim.sub', :'H', false); set role authenticated;
+select public.accept_share_invite(:'fi');
+select public.accept_share_invite(:'pi');
+reset role; select set_config('request.jwt.claim.sub', :'G', false); set role authenticated;
+select public.recipe_library_invite('bib-h@example.com', true) ->> 'id' as v4 \gset
+reset role; select set_config('request.jwt.claim.sub', :'H', false); set role authenticated;
+select public.recipe_library_accept(:'v4', true);
+select public.t_check('15a. den høyeste rollen gjelder: eier gjennom biblioteket, individuelt medlem',
+  public.t_lib_full(:'KG', :'H') = 'owner+lib/member');
+select public.t_check('15b. G er eier av Hs kokebok, bare gjennom biblioteket',
+  public.t_lib_full(:'KH', :'G') = 'owner+lib/-');
+reset role; select set_config('request.jwt.claim.sub', :'G', false); set role authenticated;
+select public.t_check('15c. medlemslisten tilbyr ikke å nedgradere et eierskap fra biblioteket',
+  (select not (e->>'demotable')::boolean
+     from jsonb_array_elements(public.get_members('note_project', :'KG')->'members') e where e->>'id' = :'H'));
+select public.t_fails('15c2. … og serveren avviser det',
+  format('select public.set_member_role(''note_project'', %L, %L, ''member'')', :'KG', :'H'));
+reset role; select set_config('request.jwt.claim.sub', :'H', false); set role authenticated;
+select public.recipe_library_end(:'v4');
+select public.t_check('15d. etter avslutningen: H er tilbake til den individuelle medlemsrollen',
+  public.t_lib_full(:'KG', :'H') = 'member');
+select public.t_check('15e. … og rollen på kapittelet står',
+  exists (select 1 from public.memberships
+           where note_folder_id = :'KGA' and user_id = :'H' and role = 'owner'));
+select public.t_check('15f. G har ingen rolle igjen på Hs kokebok',
+  public.t_lib_role(:'KH', :'G') is null);
+
+-- 15g–h: H har en ventende MEDLEMS-invitasjon til KG når et felles
+-- bibliotek gjør H til eier av den, og godtar invitasjonen etterpå. Den
+-- individuelle rollen blir medlem; eierskapet er fortsatt bibliotekets.
+reset role; select set_config('request.jwt.claim.sub', :'G', false); set role authenticated;
+select public.revoke_share('note_project', :'KG', :'H');   -- tilbake til start
+select (public.create_share_invite('note_project', :'KG', 'bib-h@example.com', 'member')) ->> 'id' as pi2 \gset
+select public.recipe_library_invite('bib-h@example.com', true) ->> 'id' as v5 \gset
+reset role; select set_config('request.jwt.claim.sub', :'H', false); set role authenticated;
+select public.recipe_library_accept(:'v5', true);
+select public.t_check('15g. uten individuell rolle: eier bare gjennom biblioteket',
+  public.t_lib_full(:'KG', :'H') = 'owner+lib/-');
+select public.accept_share_invite(:'pi2');
+select public.t_check('15h. en godtatt medlemsinvitasjon gjør ikke eierskapet permanent',
+  public.t_lib_full(:'KG', :'H') = 'owner+lib/member');
+-- 15i: G går ut av sin egen kokebok; H er nå eneste eier. Avslutningen kan
+-- ikke ta fra den siste eieren — eierskapet blir individuelt.
+reset role; select set_config('request.jwt.claim.sub', :'G', false); set role authenticated;
+select public.leave_share('note_project', :'KG');
+select public.recipe_library_end(:'v5');
+select public.t_check('15i. den siste eieren beholder eierskapet, nå individuelt',
+  public.t_lib_full(:'KG', :'H') = 'owner');
+
+-- 15j–l: I har en vanlig MEDLEMSrolle på kapittelet KGA (G inviterte selv)
+-- før G deler biblioteket med I. Biblioteket fjerner den ikke, og avslutningen
+-- tar den heller ikke.
+reset role; select set_config('request.jwt.claim.sub', :'H', false); set role authenticated;
+select (public.create_share_invite('note_project', :'KG', 'bib-g@example.com', 'owner')) ->> 'id' as pi3 \gset
+reset role; select set_config('request.jwt.claim.sub', :'G', false); set role authenticated;
+select public.accept_share_invite(:'pi3');
+select (public.create_share_invite('note_folder', :'KGA', 'bib-i@example.com', 'member')) ->> 'id' as fi2 \gset
+select public.recipe_library_invite('bib-i@example.com', false) ->> 'id' as v6 \gset
+reset role; select set_config('request.jwt.claim.sub', :'I', false); set role authenticated;
+select public.accept_share_invite(:'fi2');
+select public.recipe_library_accept(:'v6', false);
+select public.t_check('15j. I er medlem av Gs kokebok gjennom biblioteket, og kapittelrollen står',
+  public.t_lib_role(:'KG', :'I') = 'member+lib'
+  and exists (select 1 from public.memberships where note_folder_id = :'KGA' and user_id = :'I'));
+reset role; select set_config('request.jwt.claim.sub', :'G', false); set role authenticated;
+select public.recipe_library_end(:'v6');
+select public.t_check('15k. avsluttet: kokebokrollen er borte, kapittelrollen I fikk selv står',
+  public.t_lib_role(:'KG', :'I') is null
+  and exists (select 1 from public.memberships where note_folder_id = :'KGA' and user_id = :'I')
+  and public.can_read('note_folder', :'KGA', :'I'));
+-- 15l: et uttrykkelig «kast ut» er noe annet enn å avslutte biblioteket: det
+-- tar all tilgang til den ene kokeboken, og biblioteket står.
+select public.recipe_library_invite('bib-i@example.com', false) ->> 'id' as v6b \gset
+reset role; select set_config('request.jwt.claim.sub', :'I', false); set role authenticated;
+select public.recipe_library_accept(:'v6b', false);
+reset role; select set_config('request.jwt.claim.sub', :'G', false); set role authenticated;
+select public.revoke_share('note_project', :'KG', :'I');
+select public.t_check('15l. kastet ut av én kokebok; biblioteket er fortsatt aktivt',
+  public.t_lib_role(:'KG', :'I') is null
+  and (select e->>'status' = 'accepted'
+         from jsonb_array_elements(public.get_my_doc()->'library_shares') e where e->>'id' = :'v6b'));
+select public.recipe_library_end(:'v6b');
+
+-- ---------- 16. Kontosletting tar tilbake det den slettede delte ----------
+-- G og H har felles bibliotek; G deler i tillegg med I (vanlig). G sletter
+-- kontoen. H arver Gs kokebok; I skal IKKE beholde den gjennom et bibliotek
+-- som ikke finnes lenger.
+select public.recipe_library_invite('bib-h@example.com', true) ->> 'id' as v7 \gset
+select public.recipe_library_invite('bib-i@example.com', false) ->> 'id' as v8 \gset
+reset role; select set_config('request.jwt.claim.sub', :'H', false); set role authenticated;
+select public.recipe_library_accept(:'v7', true);
+reset role; select set_config('request.jwt.claim.sub', :'I', false); set role authenticated;
+select public.recipe_library_accept(:'v8', false);
+select public.t_check('16a. før: I er medlem av KG gjennom Gs bibliotek',
+  public.t_lib_role(:'KG', :'I') = 'member+lib');
+reset role; select set_config('request.jwt.claim.sub', :'G', false); set role authenticated;
+select public.delete_account();
+reset role;
+select public.t_check('16b. H arver KG som eier, individuelt',
+  public.t_lib_full(:'KG', :'H') = 'owner'
+  and (select owner_id from public.note_projects where id = :'KG') = :'H'::uuid);
+select public.t_check('16c. I har mistet KG — Gs bibliotek er borte',
+  public.t_lib_role(:'KG', :'I') is null);
+select public.t_check('16d. ingen merker henger igjen etter de slettede delingene',
+  not exists (select 1 from public.memberships
+               where library_share_id is null and library_base_role is not null));
 
 reset role;
 \echo 'test-recipe-library: alle sjekker PASS'

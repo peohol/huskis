@@ -3,20 +3,26 @@
 # SAMTIDIGHET I KOKEBOKBIBLIOTEKET (users-and-sharing.sql seksjon 9h): det
 # test-recipe-library.sql ikke kan bevise fra én databaseøkt.
 #
-# EN KOKEBOK SOM LAGES I SAMME ØYEBLIKK SOM BIBLIOTEKET GODTAS ELLER
-# AVSLUTTES, SKAL HAVNE PÅ RIKTIG SIDE. Uten en lås kunne den falle mellom to
-# stoler:
+# Hvert scenario holder én operasjon åpen (ferdig, men ikke committet) mens en
+# annen kommer inn imellom, og så omvendt. BEGGE utfallene sjekkes eksplisitt:
+# hvilken som lyktes, hvilken som feilet og med HVILKEN feil — en vranglås
+# («deadlock detected») eller en uventet feil stopper testen. Ingenting
+# svelges.
 #
-#      A  lager kokeboken; triggeren ser ingen godtatt deling (ikke committet)
-#      B  godtar; ser ikke kokeboken (ikke committet)
-#      →  kokeboken er aldri delt, selv om biblioteket er det
-#
-# og omvendt ved avslutning: en kokebok som deles i det biblioteket tas
-# tilbake, kunne blitt stående delt. Alt som leser eller endrer et bibliotek
-# tar derfor den SAMME rådgivende låsen per bibliotekseier
-# (`recipe_library_lock`). Scenario 1–2 lager en kokebok mot en aksept, i
-# begge rekkefølger: kokeboken SKAL være delt. Scenario 3–4 lager en mot en
-# avslutning: den skal IKKE være delt.
+# 1–4  EN KOKEBOK SOM LAGES I SAMME ØYEBLIKK SOM BIBLIOTEKET GODTAS ELLER
+#      AVSLUTTES, HAVNER PÅ RIKTIG SIDE. Uten låsen kunne den falle mellom to
+#      stoler (A lager, B godtar — ingen av dem ser den andres rad). 1–2: mot
+#      en aksept, SKAL være delt. 3–4: mot en avslutning, skal IKKE være delt.
+# 5–6  OPPGRADERING TIL FELLES MOT AVSLUTNING AV DEN GAMLE DELINGEN. Aksepten
+#      løser inn den gamle delingen og låser den; avslutningen låser den samme.
+#      Med fast låserekkefølge (bibliotekslås før radlås) venter den ene på den
+#      andre i stedet for at de låser hverandre fast.
+# 7–8  OPPRETTEREN KASTES UT AV EN KOKEBOK MENS BIBLIOTEKET GODTAS. Aksepten
+#      kan aldri gi videre et eierskap som er i ferd med å forsvinne: kommer
+#      utkastet først, får mottakeren ingenting; kommer aksepten først, venter
+#      utkastet og går så gjennom.
+# 9–10 INVITASJONEN ENDRES MENS DEN GODTAS. Mottakeren godtar aldri en annen
+#      form enn den hen så.
 #
 # Kjøres av run-tests.sh mot den samme databasen som resten av suiten.
 # Autoritativt for modellen: docs/oppskrifter.md.
@@ -25,92 +31,203 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 PSQL="psql -X -v ON_ERROR_STOP=1 --quiet --no-psqlrc -t -A"
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
 
 A='aaaa000e-0000-0000-0000-0000000000aa'
 B='bbbb000e-0000-0000-0000-0000000000bb'
+C='cccc000e-0000-0000-0000-0000000000cc'
 BOOKS=('dddd000e-0000-0000-0000-000000000001' 'dddd000e-0000-0000-0000-000000000002'
-       'dddd000e-0000-0000-0000-000000000003' 'dddd000e-0000-0000-0000-000000000004')
+       'dddd000e-0000-0000-0000-000000000003' 'dddd000e-0000-0000-0000-000000000004'
+       'dddd000e-0000-0000-0000-000000000005' 'dddd000e-0000-0000-0000-000000000006'
+       'dddd000e-0000-0000-0000-000000000007')
+K="${BOOKS[4]}"     # As kokebok, til 5–6
+KX1="${BOOKS[5]}"   # As kokebok med C som medeier, til 7
+KX2="${BOOKS[6]}"   # det samme, til 8
 
 feil() { echo "FAIL: $1" >&2; exit 1; }
 ok()   { echo "PASS: $1"; }
 
+# Én setning som en av brukerne. Feiler den, stopper testen (set -e).
 som() {
   $PSQL -c "select set_config('request.jwt.claim.sub', '$1', false);
             set role authenticated;
             $2" | tail -n 1
 }
-# Det samme, men i en transaksjon som holdes åpen en stund FØR den committer.
+# Én setning som SKAL feile, og med nettopp denne feilen.
+som_feiler() {
+  local ut
+  if ut=$($PSQL -c "select set_config('request.jwt.claim.sub', '$1', false);
+                    set role authenticated;
+                    $2" 2>&1); then
+    feil "$4: skulle feilet med «$3», men lyktes"
+  fi
+  grep -q "deadlock" <<<"$ut" && feil "$4: vranglås — $ut"
+  grep -q "$3" <<<"$ut" || feil "$4: feilet med noe annet enn «$3»: $ut"
+}
+# Det samme som `som`, men i en transaksjon som holdes åpen en stund FØR den
+# committer — i bakgrunnen. Utfallet (kode og utskrift) skrives til $T/<navn>,
+# og sjekkes med `vent_ok`/`vent_feiler`.
 treigt() {
-  $PSQL >/dev/null 2>&1 <<SQL || true
+  ( set +e
+    $PSQL >"$T/$1.out" 2>&1 <<SQL
 begin;
-select set_config('request.jwt.claim.sub', '$1', false);
+select set_config('request.jwt.claim.sub', '$2', false);
 set local role authenticated;
-$2;
+$3;
 select pg_sleep(1.5);
 commit;
 SQL
+    echo $? >"$T/$1.rc" ) &
+  echo $! >"$T/$1.pid"
+  sleep 0.4
 }
+vent() { wait "$(cat "$T/$1.pid")" || true; }
+vent_ok() {
+  vent "$1"
+  [ "$(cat "$T/$1.rc")" = 0 ] || feil "$2: den trege operasjonen feilet: $(cat "$T/$1.out")"
+}
+vent_feiler() {
+  vent "$1"
+  [ "$(cat "$T/$1.rc")" != 0 ] || feil "$3: den trege operasjonen skulle feilet med «$2»"
+  grep -q "deadlock" "$T/$1.out" && feil "$3: vranglås — $(cat "$T/$1.out")"
+  grep -q "$2" "$T/$1.out" || feil "$3: feilet med noe annet enn «$2»: $(cat "$T/$1.out")"
+}
+
 lag_bok() {
   echo "insert into public.note_projects (id, owner_id, name, kind, ts, org, pos, pos_ts, pos_org)
         values ('$1', '$A', 'Ny kokebok', 'recipe', 1, 'a', 9, 1, 'a')"
 }
-rolle() { $PSQL -c "select coalesce((select role from public.memberships
-                                      where note_project_id = '$1' and user_id = '$B'), 'ingen')"; }
-inviter() { som "$A" "select public.recipe_library_invite('lib-race-b@example.com', false) ->> 'id'"; }
-godta() { echo "select public.recipe_library_accept('$1'::uuid)"; }
+# Bs rolle på en kokebok, med '+lib' når den er bibliotekets.
+rolle() { $PSQL -c "select coalesce((select role || case when library_share_id is not null
+                                                          then '+lib' else '' end
+                                      from public.memberships
+                                      where note_project_id = '$1' and user_id = '${2:-$B}'), 'ingen')"; }
+inviter() { som "$A" "select public.recipe_library_invite('lib-race-b@example.com', ${1:-false}) ->> 'id'"; }
+godta()   { echo "select public.recipe_library_accept('$1'::uuid, ${2:-false})"; }
 avslutt() { echo "select public.recipe_library_end('$1'::uuid)"; }
+kast_ut() { echo "select public.revoke_share('note_project', '$1'::uuid, '$A'::uuid)"; }
 
 # ---------- fikstur (tåler å kjøres om igjen) ----------
 $PSQL >/dev/null <<SQL
 insert into auth.users (id, email) values
-  ('$A', 'lib-race-a@example.com'), ('$B', 'lib-race-b@example.com')
+  ('$A', 'lib-race-a@example.com'), ('$B', 'lib-race-b@example.com'),
+  ('$C', 'lib-race-c@example.com')
 on conflict (id) do nothing;
-delete from public.note_projects where id in ('${BOOKS[0]}', '${BOOKS[1]}', '${BOOKS[2]}', '${BOOKS[3]}');
-delete from public.tombstones where resource_id in ('${BOOKS[0]}', '${BOOKS[1]}', '${BOOKS[2]}', '${BOOKS[3]}');
-update public.recipe_library_shares set status = 'revoked' where owner_id = '$A';
+select set_config('huskis.privileged_op', '1', false);
+delete from public.note_projects where id in ($(printf "'%s'," "${BOOKS[@]}" | sed 's/,$//'));
+delete from public.tombstones where resource_id in ($(printf "'%s'," "${BOOKS[@]}" | sed 's/,$//'));
+delete from public.recipe_library_shares where owner_id in ('$A', '$B', '$C');
 SQL
+# C blir medeier av KX1 og KX2 (eierskap gis bare via en invitasjon).
+for kx in "$KX1" "$KX2"; do
+  som "$A" "$(lag_bok "$kx")" >/dev/null
+  inv=$(som "$A" "select public.create_share_invite('note_project', '$kx'::uuid,
+                    'lib-race-c@example.com', 'owner') ->> 'id'")
+  som "$C" "select public.accept_share_invite('$inv'::uuid) is not null" >/dev/null
+done
+som "$A" "$(lag_bok "$K")" >/dev/null
 
 # ---------- 1. Opprettelsen er treig, aksepten kommer inn imellom ----------
 S=$(inviter)
-( treigt "$A" "$(lag_bok "${BOOKS[0]}")" ) &
-treig=$!
-sleep 0.4
+treigt t1 "$A" "$(lag_bok "${BOOKS[0]}")"
 som "$B" "$(godta "$S")" >/dev/null
-wait $treig
+vent_ok t1 "1"
 r=$(rolle "${BOOKS[0]}")
-[ "$r" = "member" ] || feil "en kokebok laget mens biblioteket ble godtatt, ble ikke delt ($r)"
-ok "opprettelse treig, aksept imellom: kokeboken er delt  [rolle=$r]"
+[ "$r" = "member+lib" ] || feil "en kokebok laget mens biblioteket ble godtatt, ble ikke delt ($r)"
+ok "1. opprettelse treig, aksept imellom: kokeboken er delt  [rolle=$r]"
 som "$A" "$(avslutt "$S")" >/dev/null
 
 # ---------- 2. Aksepten er treig, opprettelsen kommer inn imellom ----------
 S=$(inviter)
-( treigt "$B" "$(godta "$S")" ) &
-treig=$!
-sleep 0.4
+treigt t2 "$B" "$(godta "$S")"
 som "$A" "$(lag_bok "${BOOKS[1]}")" >/dev/null
-wait $treig
+vent_ok t2 "2"
 r=$(rolle "${BOOKS[1]}")
-[ "$r" = "member" ] || feil "en kokebok laget mens aksepten var uavklart, ble ikke delt ($r)"
-ok "aksept treig, opprettelse imellom: kokeboken er delt  [rolle=$r]"
+[ "$r" = "member+lib" ] || feil "en kokebok laget mens aksepten var uavklart, ble ikke delt ($r)"
+ok "2. aksept treig, opprettelse imellom: kokeboken er delt  [rolle=$r]"
 
 # ---------- 3. Avslutningen er treig, opprettelsen kommer inn imellom ----------
-( treigt "$A" "$(avslutt "$S")" ) &
-treig=$!
-sleep 0.4
+treigt t3 "$A" "$(avslutt "$S")"
 som "$A" "$(lag_bok "${BOOKS[2]}")" >/dev/null
-wait $treig
+vent_ok t3 "3"
 r=$(rolle "${BOOKS[2]}")
 [ "$r" = "ingen" ] || feil "en kokebok laget mens biblioteket ble avsluttet, ble stående delt ($r)"
-ok "avslutning treig, opprettelse imellom: kokeboken er ikke delt  [rolle=$r]"
+ok "3. avslutning treig, opprettelse imellom: kokeboken er ikke delt  [rolle=$r]"
 
 # ---------- 4. Opprettelsen er treig, avslutningen kommer inn imellom ----------
 S=$(inviter)
 som "$B" "$(godta "$S")" >/dev/null
-( treigt "$A" "$(lag_bok "${BOOKS[3]}")" ) &
-treig=$!
-sleep 0.4
+treigt t4 "$A" "$(lag_bok "${BOOKS[3]}")"
 som "$B" "$(avslutt "$S")" >/dev/null
-wait $treig
+vent_ok t4 "4"
 r=$(rolle "${BOOKS[3]}")
 [ "$r" = "ingen" ] || feil "en kokebok laget mens biblioteket ble avsluttet, ble stående delt ($r)"
-ok "opprettelse treig, avslutning imellom: kokeboken er ikke delt  [rolle=$r]"
+ok "4. opprettelse treig, avslutning imellom: kokeboken er ikke delt  [rolle=$r]"
+
+# ---------- 5. Oppgraderingen til felles er treig, avslutningen av den gamle kommer imellom ----------
+S1=$(inviter false); som "$B" "$(godta "$S1")" >/dev/null
+S2=$(inviter true)
+treigt t5 "$B" "$(godta "$S2" true)"
+som_feiler "$A" "$(avslutt "$S1")" "fant ingen aktiv deling" "5"
+vent_ok t5 "5"
+r=$(rolle "$K")
+[ "$r" = "owner+lib" ] || feil "oppgraderingen ga ikke eierskap ($r)"
+ok "5. oppgradering treig, avslutning av den gamle imellom: avslutningen venter og finner den innløst  [rolle=$r]"
+som "$A" "$(avslutt "$S2")" >/dev/null
+
+# ---------- 6. Avslutningen av den gamle er treig, oppgraderingen kommer imellom ----------
+S1=$(inviter false); som "$B" "$(godta "$S1")" >/dev/null
+S2=$(inviter true)
+treigt t6 "$A" "$(avslutt "$S1")"
+som "$B" "$(godta "$S2" true)" >/dev/null
+vent_ok t6 "6"
+r=$(rolle "$K")
+[ "$r" = "owner+lib" ] || feil "oppgraderingen etter avslutningen ga ikke eierskap ($r)"
+ok "6. avslutning treig, oppgradering imellom: begge går gjennom, i rekkefølge  [rolle=$r]"
+som "$A" "$(avslutt "$S2")" >/dev/null
+
+# ---------- 7. Utkastet er treigt, aksepten kommer imellom ----------
+S=$(inviter true)
+treigt t7 "$C" "$(kast_ut "$KX1")"
+som "$B" "$(godta "$S" true)" >/dev/null
+vent_ok t7 "7"
+r=$(rolle "$KX1"); a=$(rolle "$KX1" "$A")
+[ "$r" = "ingen" ] || feil "aksepten ga videre en kokebok oppretteren var i ferd med å bli kastet ut av ($r)"
+[ "$a" = "ingen" ] || feil "utkastet gikk ikke gjennom ($a)"
+ok "7. utkast treigt, aksept imellom: mottakeren får ikke kokeboken  [B=$r, A=$a]"
+som "$A" "$(avslutt "$S")" >/dev/null
+
+# ---------- 8. Aksepten er treig, utkastet kommer imellom ----------
+S=$(inviter true)
+treigt t8 "$B" "$(godta "$S" true)"
+som "$C" "$(kast_ut "$KX2")" >/dev/null
+vent_ok t8 "8"
+r=$(rolle "$KX2"); a=$(rolle "$KX2" "$A")
+[ "$r" = "owner+lib" ] || feil "aksepten (som kom først) ga ikke kokeboken ($r)"
+[ "$a" = "ingen" ] || feil "utkastet som ventet, gikk ikke gjennom ($a)"
+ok "8. aksept treig, utkast imellom: utkastet venter og går gjennom etterpå  [B=$r, A=$a]"
+som "$A" "$(avslutt "$S")" >/dev/null
+
+# ---------- 9. Invitasjonen endres treigt, mottakeren godtar den gamle imellom ----------
+S=$(inviter false)
+treigt t9 "$A" "select public.recipe_library_invite('lib-race-b@example.com', true)"
+som_feiler "$B" "$(godta "$S" false)" "ikke lenger åpen" "9"
+vent_ok t9 "9"
+r=$(rolle "$K")
+[ "$r" = "ingen" ] || feil "mottakeren fikk en rolle fra en invitasjon som var endret ($r)"
+ok "9. endring treig, aksept av den gamle imellom: aksepten avvises  [rolle=$r]"
+N=$(inviter true)   # den samme ventende invitasjonen — samme form gir samme id
+som "$A" "$(avslutt "$N")" >/dev/null
+
+# ---------- 10. Aksepten er treig, endringen kommer imellom ----------
+S=$(inviter false)
+treigt t10 "$B" "$(godta "$S" false)"
+N=$(som "$A" "select public.recipe_library_invite('lib-race-b@example.com', true) ->> 'id'")
+vent_ok t10 "10"
+r=$(rolle "$K")
+[ "$r" = "member+lib" ] || feil "aksepten som kom først, ga ikke det mottakeren så ($r)"
+[ "$N" != "$S" ] || feil "felles-invitasjonen etterpå fikk den godtatte invitasjonens id"
+ok "10. aksept treig, endring imellom: mottakeren får det hen så, og felles er en ny invitasjon  [rolle=$r]"
+som "$A" "$(avslutt "$N")" >/dev/null
+som "$A" "$(avslutt "$S")" >/dev/null

@@ -29446,7 +29446,9 @@
               if (error) throw error;
             },
             onDone: () => { refreshMembers(); scheduleCloud(0); },
-            onError: (e) => { showToast(friendlyAuthError(e)); refreshMembers(); },
+            // libraryError: et eierskap fra et felles kokebokbibliotek kan ikke
+            // nedgraderes her — beskjeden sier hvor det tas bort.
+            onError: (e) => { showToast(libraryError(e)); refreshMembers(); },
           });
         });
         row.appendChild(demote);
@@ -29733,6 +29735,8 @@
   // får en oversatt tekst.
   function libraryError(e) {
     const m = (e && e.message) || '';
+    if (libraryChanged(e)) return tr('library.errChanged');
+    if (/eierskapet kommer fra/.test(m)) return tr('library.errLibraryOwner');
     if (/felles kokebokbibliotek/.test(m)) return tr('library.errAlreadyMutual');
     if (/deler allerede/.test(m)) return tr('library.errAlreadyShared');
     if (/deg selv/.test(m)) return tr('library.errSelf');
@@ -29750,28 +29754,48 @@
       onError: (e) => { if (onError) onError(e); else showToast(libraryError(e)); scheduleCloud(0); },
     });
   }
-  function acceptLibraryInvite(s) {
+  // Invitasjonen er endret eller trukket tilbake siden den ble vist.
+  function libraryChanged(e) {
+    return /invitasjonen er endret|ikke lenger åpen|ikke åpen|finnes ikke/.test((e && e.message) || '');
+  }
+  // Godta — bare etter at mottakeren har sett hva formen betyr, og bundet til
+  // nøyaktig den formen (`p_mutual`): er invitasjonen endret i mellomtiden,
+  // avviser serveren, og listen hentes på nytt. Beskjeden om at det lyktes,
+  // kommer først når serveren har svart ja.
+  async function acceptLibraryInvite(s) {
+    const name = personName(libraryPerson(s));
+    const mutual = !!s.mutual;
+    const ok = await askConfirm({
+      title: tr(mutual ? 'library.acceptMutualTitle' : 'library.acceptMemberTitle', { name }),
+      message: tr(mutual ? 'library.acceptMutualMsg' : 'library.acceptMemberMsg', { name }),
+      okLabel: tr('invite.accept'),
+      danger: false,
+    });
+    if (!ok) return;
     suppressedInvites.add(s.id);
     updateInbox(lastMy); refreshOpenShare();
-    showToast(tr(s.mutual ? 'library.acceptedMutual' : 'library.accepted', { name: personName(libraryPerson(s)) }));
-    libraryRpc('recipe_library_accept', { p_share: s.id },
-      () => { suppressedInvites.delete(s.id); cloudBase = null; scheduleCloud(0); },
-      (e) => {
+    libraryRpc('recipe_library_accept', { p_share: s.id, p_mutual: mutual },
+      () => {
         suppressedInvites.delete(s.id);
-        updateInbox(lastMy); refreshOpenShare();
-        showToast(libraryError(e));
-      });
+        showToast(tr(mutual ? 'library.acceptedMutual' : 'library.accepted', { name }));
+        cloudBase = null; scheduleCloud(0);
+      },
+      (e) => libraryFailed(s, e));
+  }
+  // Et avvist svar: raden kommer tilbake, og er invitasjonen endret, hentes
+  // den nye med en gang i stedet for ved neste synk-runde.
+  function libraryFailed(s, e) {
+    suppressedInvites.delete(s.id);
+    updateInbox(lastMy); refreshOpenShare();
+    showToast(libraryError(e));
+    if (libraryChanged(e)) { cloudBase = null; scheduleCloud(0); }
   }
   function declineLibraryInvite(s) {
     suppressedInvites.add(s.id);
     updateInbox(lastMy); refreshOpenShare();
     libraryRpc('recipe_library_decline', { p_share: s.id },
       () => { suppressedInvites.delete(s.id); scheduleCloud(0); },
-      (e) => {
-        suppressedInvites.delete(s.id);
-        updateInbox(lastMy); refreshOpenShare();
-        showToast(libraryError(e));
-      });
+      (e) => libraryFailed(s, e));
   }
   // Avslutt (eller trekk tilbake / forlat) — med en bekreftelse som sier hva
   // som forsvinner, og at ingen oppskrifter slettes.
@@ -29796,11 +29820,7 @@
         if (!pending) showToast(tr('library.ended'));
         scheduleCloud(0);
       },
-      (e) => {
-        suppressedInvites.delete(s.id);
-        refreshOpenShare();
-        showToast(libraryError(e));
-      });
+      (e) => libraryFailed(s, e));
   }
 
   function openLibraryShare(backTo) {

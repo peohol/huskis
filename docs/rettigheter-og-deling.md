@@ -949,8 +949,12 @@ flyttes inn i en bokhylle eller omvendt.
 Oppskriftene kan dessuten deles **som et helt bibliotek**: alle kokebøkene
 en bruker har laget, også fremtidige, med én person — som MEDLEM, eller som et
 **felles bibliotek** der begge blir EIERE av hverandres kokebøker. Det er ingen
-ny rolle og ingen ny regel: serveren lager vanlige bokroller (merket med
-`library_share_id`) og tar dem tilbake ved avslutning, aldri den siste eieren.
+ny rolle og ingen ny regel: serveren gir vanlige bokroller, og den HØYESTE av
+bibliotekets rolle og den individuelle gjelder så lenge biblioteket er aktivt.
+Avslutning setter rollen tilbake til den individuelle (eller fjerner den), og
+rører ikke roller på kapitler og oppskrifter — aldri den siste eieren. Et
+eierskap et felles bibliotek gir, kan ikke nedgraderes enkeltvis; det tas bort
+ved å avslutte biblioteket.
 Hvem som kan dele: hvem som helst, sitt EGET bibliotek. Mekanikken:
 [oppskrifter.md](oppskrifter.md) → «Hele biblioteket».
 

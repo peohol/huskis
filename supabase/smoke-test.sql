@@ -150,7 +150,7 @@ begin
     'recipe_library_shares:invitee_email', 'recipe_library_shares:member_id',
     'recipe_library_shares:mutual', 'recipe_library_shares:status',
     'recipe_library_shares:created_at', 'recipe_library_shares:responded_at',
-    'memberships:library_share_id',
+    'memberships:library_share_id', 'memberships:library_base_role',
 
     -- Samskrivingsloggen (docs/notater-plan.md, «Sanntids samskriving»).
     -- Klienten skriver den ikke direkte — alt går gjennom note_crdt_*-RPC-ene
@@ -432,7 +432,7 @@ begin
     'public.recipe_chapter_dissolve(uuid, bigint, text)',
     -- Hele kokebokbiblioteket (docs/oppskrifter.md).
     'public.recipe_library_invite(text, boolean)',
-    'public.recipe_library_accept(uuid)',
+    'public.recipe_library_accept(uuid, boolean)',
     'public.recipe_library_decline(uuid)',
     'public.recipe_library_end(uuid)',
     -- Den automatiske tømmingen av søppelkassene (docs/trash.md).
@@ -784,6 +784,10 @@ begin
     end if;
   end loop;
   foreach t in array array['public.recipe_library_lock(uuid, uuid)',
+                           'public.recipe_library_lock_all(uuid[])',
+                           'public.recipe_library_books(uuid)',
+                           'public.recipe_library_lock_share(uuid, uuid)',
+                           'public.recipe_library_end_account(uuid)',
                            'public.recipe_library_grant_book(uuid, uuid, text, uuid)',
                            'public.recipe_library_apply(uuid)',
                            'public.recipe_library_take_back(uuid)',

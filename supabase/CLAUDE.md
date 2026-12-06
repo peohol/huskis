@@ -74,7 +74,9 @@ tilstanden samtidig skal ende med ett bilde, ikke to like.
 `tests/test-recipe-race.sh` gjør det for oppskriftene: en offentlig lenke som
 skulle vært død, overlever aldri et kappløp med en degradering eller flytting,
 og «Løs opp kapittelet» er alt eller ingenting også når rettighetene endres
-midt i. Legger du en lås
+midt i. `tests/test-recipe-library-race.sh` gjør det for kokebokbiblioteket,
+og sjekker begge utfallene i hvert scenario — en feil eller vranglås svelges
+aldri. Legger du en lås
 (`select … for update`, `pg_advisory_xact_lock`) et nytt sted, hører beviset
 hjemme der — ikke i en `.sql`-fil.
 

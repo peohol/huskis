@@ -57,7 +57,9 @@ tests/test-note-version-race.sh
 tests/test-recipe-race.sh
 
 # Kokebokbiblioteket: en kokebok som lages i samme øyeblikk som biblioteket
-# godtas eller avsluttes, havner alltid på riktig side.
+# godtas eller avsluttes, havner alltid på riktig side; en aksept, en
+# avslutning, et utkast av oppretteren og en endret invitasjon venter på
+# hverandre i fast rekkefølge — ingen vranglås, ingen uautorisert tildeling.
 tests/test-recipe-library-race.sh
 
 # Den automatiske tømmingen: en gjenoppretting som lyktes, skal aldri bli
