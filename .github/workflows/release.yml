@@ -31,8 +31,9 @@ name: Release
 # 2 eller 3, skjer ledd 4 aldri: produksjon fortsetter å servere den forrige
 # frontenden, som fungerer mot det (additivt) migrerte skjemaet.
 #
-# Er ingenting endret som når produksjon (f.eks. bare dokumentasjon), er
-# planen det eneste som kjører.
+# Er ingenting endret som når produksjon (f.eks. bare dokumentasjon), kjører
+# bare planen og testkallet, og testkallet hopper selv over testene. Migrering,
+# smoke-test, stempel, pushfunksjon og deploy hoppes over.
 #
 # Vercels egen git-deploy for `main` er slått AV i vercel.json
 # (`git.deploymentEnabled.main = false`). Det er DEN mekanismen som hindrer at

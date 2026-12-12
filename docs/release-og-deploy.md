@@ -90,15 +90,20 @@ Derfor:
 
 Endringer som ikke påvirker den kjørende appen — dokumentasjon, tester, SQL- og
 CI-filer som ikke publiseres — gir ingen deploy. Er ingenting endret som når
-produksjon, er planen det eneste som kjører.
+produksjon, kjører bare planen og testkallet, og testkallet hopper selv over
+testene. Migrering, smoke-test, stempel, pushfunksjon og deploy hoppes over.
 
 Hva hvert ledd gjør og hvorfor står i sammendraget for kjøringen («Releaseplan»).
 
 **Portene.** At et ledd kan hoppes over, gjør betingelsene til sikringen.
 Smoke-testen kjører bare når testene er grønne OG migreringen enten er grønn
 eller planen eksplisitt har svart `migrer == 'false'` — en tom eller uventet
-verdi stopper. Deploy og pushfunksjon venter på smoke-testen uten
-`always()`/`!cancelled()`, så de kjører aldri uten en grønn smoke-test.
+verdi stopper. Deploy, pushfunksjon og «Registrer verifisert skjema» krever
+en GRØNN smoke-test eksplisitt (`!cancelled() && needs.smoke.result ==
+'success' && …`), så de kjører aldri uten den. GitHubs implisitte
+`success()` brukes ikke, fordi den ser på hele kjeden bakover. Da ville en
+overhoppet migrering arvet gjennom smoke-jobben og stoppet hver release uten
+skjemaendring.
 `tests/release-pipeline.test.js` evaluerer betingelsene for hver kombinasjon av
 planens svar og jobbenes utfall og krever at en nødvendig migrering aldri kan
 omgås.
