@@ -81,6 +81,10 @@ grep -q 'pg_cron er ikke installert' /tmp/smoke-cron.out \
 echo "PASS: smoke-testen stopper deployen når kjøreplanen mangler (require_cron=1)"
 rm -f /tmp/smoke-cron.out
 
+# Driftsstempelet som avgjør om en release kan hoppe over migreringen
+# (supabase/drift-stempel.sql, docs/release-og-deploy.md).
+tests/test-drift-stempel.sh
+
 # ---- 2. Oppgraderingsløp: den GAMLE databasefasongen med data, migrert ----
 fresh_schema
 $PSQL -f tests/legacy-share-fixture.sql
@@ -109,4 +113,4 @@ echo "   gravsteiner, automatisk tømming av søppelkassene, idéer, notater, ar
    kontosletting, varsler,"
 echo "   web push (òg samtidighet), økter,"
 echo "   native varselenheter,"
-echo "   migrering av gamle listedelinger og deploy-smoke-testen — alle tre løp)."
+echo "   migrering av gamle listedelinger, deploy-smoke-testen og driftsstempelet — alle tre løp)."

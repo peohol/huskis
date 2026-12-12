@@ -60,6 +60,9 @@ Autoritativt for hvem som får gjøre hva: `docs/rettigheter-og-deling.md`. Kart
 over resten av dokumentasjonen: `docs/README.md`. Les bare dokumentene oppgaven
 faktisk berører.
 
+Felles prinsipper: [`peohol/app-prinsipper`](https://github.com/peohol/app-prinsipper)
+`PRINSIPPER.md` § 3 og § 8, innarbeidet fra commit `ddedc6e` (2026-12-12).
+
 ## Samarbeid med repo-eier
 
 - Repo-eieren er kliniker, ikke programvarearkitekt. Anta ingen
@@ -151,7 +154,21 @@ node tests/android-device.js   # varslene på en TILKOBLET Android-enhet (adb) �
 
 ## Verifisering
 
-Kjør den minste verifikasjonen som gir troverdig evidens for endringen:
+Testomfang og kontrollfrekvens står i forhold til sannsynligheten for og
+konsekvensen av feil (`docs/ci-og-testomfang.md`):
+
+- **Arbeidstråden** kjører målrettede tester av det endringen berører og de
+  tilgrensende brukerflytene (tabellen under) — ikke hele suiten rutinemessig.
+  En ny commit krever bare de kontrollene hvis testgrunnlag er endret.
+- **Kontrolløren** vurderer diffen uavhengig mot mål, akseptansekriterier og
+  reglene her, og tester selv der vurderingen gir et selvstendig behov — ikke
+  på nytt det som allerede er dokumentert kjørt.
+- **CI** velger omfang ut fra PR-ens samlede endringer, og kjører alt ved
+  database, tilgangskontroll og uklar påvirkning (`node
+  .github/scripts/ci-omfang.js vis origin/main`). Fasit: «Tester – samlet».
+- Ingen svekker tester, sikkerhetskrav eller kontroller for å få en PR grønn.
+
+Den minste verifikasjonen som gir troverdig evidens:
 
 | Endringen gjelder | Verifisering |
 |---|---|
@@ -166,7 +183,7 @@ Kjør den minste verifikasjonen som gir troverdig evidens for endringen:
 | Capacitor, `android/`, npm-tooling | `node tests/capacitor-android.test.js` + `node tests/build-version.test.js`, og Android debug-APK-workflowen |
 | De native varslene på en ekte enhet | `node tests/android-alarm-queue.test.js` + enhetsrunden `node tests/android-device.js` (krever en tilkoblet enhet; CI kjører den på en emulator) |
 | Sikkerhetsheadere, CSP, tredjepartsressurser | `node tests/security-headers.test.js` + `node tests/csp-enforced.test.js` |
-| Releaseprosessen (workflows, `vercel.json`, smoke-test) | `node tests/release-pipeline.test.js` + `node tests/db-contract.test.js`, og SQL-suiten hvis `smoke-test.sql` er endret |
+| Releaseprosessen og CI (workflows, `.github/scripts/`, `vercel.json`, smoke-test) | `node tests/release-pipeline.test.js` + `node tests/ci-omfang.test.js` + `node tests/db-contract.test.js`, og SQL-suiten hvis `smoke-test.sql` eller `drift-stempel.sql` er endret |
 
 Retter du en feil, skal en test fange den — ny test, eller en ny sjekk i den
 filen som allerede dekker området.

@@ -12,6 +12,10 @@
 #   tests/run-all.sh                    # alt, starter en lokal server ved behov
 #   SHARD_INDEX=1 SHARD_TOTAL=4 tests/run-all.sh    # én av fire like biter
 #   HUSKIS_URL=http://localhost:8000 tests/run-all.sh
+#   HUSKIS_TESTER="tests/a.test.js tests/b.test.js" tests/run-all.sh   # et utvalg
+#
+# CI sender et RISIKOBASERT utvalg i HUSKIS_TESTER (.github/scripts/ci-omfang.js):
+# node-testene i én jobb, nettlesertestene i shards. Uten variabelen kjøres alt.
 #
 # Sharding brukes av CI for å kjøre suiten parallelt. Filene fordeles etter
 # målt kjøretid (tests/shard.js + tests/durations.json), så shardene blir like
@@ -54,7 +58,12 @@ fi
 
 # ---- Fordel filene på shards ----
 # Kostnadsbasert fordeling etter målt kjøretid — se tests/shard.js.
-mapfile -t FILES < <(node tests/shard.js "$SHARD_INDEX" "$SHARD_TOTAL")
+# Et ugyldig utvalg (satt men tomt, ukjent fil) skal felle runden, ikke gi en
+# grønn runde uten tester — derfor sjekkes exit-koden før lista brukes.
+if ! SHARD_FILER="$(node tests/shard.js "$SHARD_INDEX" "$SHARD_TOTAL")"; then
+  echo "✗ Kunne ikke fordele testfilene (se feilen over)"; exit 1
+fi
+mapfile -t FILES < <(printf '%s' "$SHARD_FILER" | sed '/^$/d')
 
 # Flere shards enn testfiler er en gyldig (om enn unyttig) konfigurasjon — da
 # står noen tomme. Det er ikke en feil; at ALLE filene faktisk blir fordelt er

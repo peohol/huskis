@@ -40,7 +40,8 @@ kontrollen, sammenslåingen og når eieren må spørres — står i
 | [auto-update.md](auto-update.md) | build-ID, release-ID, `/version.json`, cache-headerne i `vercel.json`, automatisk reload av åpne faner | **ja** — build og auto-oppdatering |
 | [mobilapp-plan.md](mobilapp-plan.md) | Capacitor, Android/iOS, native builds, OTA og hvor mobilprosjektet står | **ja** — mobilplan, fremdrift og neste steg |
 | [sikkerhetsheadere.md](sikkerhetsheadere.md) | innholdssikkerhetspolicyen (CSP) og unntakene i den, de øvrige sikkerhetsheaderne, de låste bibliotekversjonene i `vendor/`, hvorfor testmodusen ikke finnes i produksjon | **ja** — responsheadere og CSP |
-| [release-og-deploy.md](release-og-deploy.md) | rekkefølgen fra merge til produksjon: testing på PR, migrering, smoke-test, Vercel-deploy, preview-deploys, feil/retry/rollback | **ja** — releaseprosessen |
+| [ci-og-testomfang.md](ci-og-testomfang.md) | hvor mye som testes av arbeidstråd, kontrollør og CI; hvordan CI velger kontroller ut fra endrede filer; gjenbruk etter merge; den ukentlige fulle runden | **ja** — testomfanget |
+| [release-og-deploy.md](release-og-deploy.md) | rekkefølgen fra merge til produksjon: releaseplanen, migrering (og når den hoppes over), smoke-test, Vercel-deploy, preview-deploys, feil/retry/rollback | **ja** — releaseprosessen |
 
 ## Kilder som ikke er dokumenter
 

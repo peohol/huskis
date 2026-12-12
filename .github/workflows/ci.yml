@@ -1,9 +1,20 @@
 name: Tester
 
-# Hele testsuiten — JS (node + nettleser) og SQL. Kjøres på HVER pull request,
-# og gjenbrukes av «Release» (workflow_call) som første ledd før migreringen og
-# produksjonsdeployen slippes løs. Samme kommandoer begge steder, så en grønn
-# PR betyr det samme som en grønn release.
+# Testene — JS (node + nettleser) og SQL — med et RISIKOBASERT omfang: jobben
+# «Testomfang» leser hvilke filer endringen rører og bestemmer hvilke
+# kontroller som trengs (.github/scripts/ci-omfang.js, docs/ci-og-testomfang.md).
+# Dokumentasjon gir bare hurtigsjekkene, en endring i den felles app-koden gir
+# hele nettleserrunden, skjema og tilgangskontroll gir alt. Ukjent eller
+# usikker påvirkning gir alltid MER, aldri mindre.
+#
+# Kjøres på hver pull request (omfanget av PR-ens SAMLEDE endringer mot main),
+# kalles av «Release» (workflow_call) før noe når produksjon, kan kjøres
+# fullstendig for hånd, og kjører en fullstendig regresjon på main hver uke
+# hvis noe annet enn dokumentasjon er endret siden forrige fulle runde.
+#
+# «Tester – samlet» er den ene kontrollen som alltid kjører og alltid gir et
+# svar: grønn bare når hver planlagt jobb er grønn. Den er kontrollen som kan
+# kreves i en grenbeskyttelse — de andre hoppes bevisst over når de ikke trengs.
 #
 # Ingenting her rører produksjon: JS-testene kjører mot mock-backenden
 # (`?mock=1`) og SQL-testene mot en fersk PostgreSQL i en service-container.
@@ -11,11 +22,33 @@ name: Tester
 on:
   pull_request:
   workflow_call:
+    inputs:
+      base:
+        description: 'Commit endringene måles fra (tom = fullt omfang)'
+        type: string
+        default: ''
+      full:
+        description: 'Kjør alle kontrollene'
+        type: boolean
+        default: false
+      hopp_over:
+        description: 'Ingen nye tester (samme kode er allerede testet)'
+        type: boolean
+        default: false
+      grunn:
+        description: 'Hvorfor — vises i sammendraget'
+        type: string
+        default: ''
+  # Manuell kjøring er alltid FULLSTENDIG.
   workflow_dispatch:
+  # Ukentlig fullstendig regresjon på main (mandag 04:17 norsk vintertid).
+  # Selektiv testing kan overse samspill mellom delene; denne runden fanger det.
+  schedule:
+    - cron: '17 3 * * 1'
 
 concurrency:
-  # PR-er: en ny push avbryter den forrige runden. Kall fra Release: run_id er
-  # unik, så en release aldri kan avbryte seg selv.
+  # PR-er: en ny push avbryter den forrige runden. Kall fra Release og planlagte
+  # runder: run_id er unik, så en release aldri kan avbryte seg selv.
   group: tester-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
@@ -28,23 +61,85 @@ env:
   PLAYWRIGHT_VERSION: '1.62.1'
 
 jobs:
-  js:
-    name: JS (shard ${{ matrix.shard }}/${{ strategy.job-total }})
+  plan:
+    name: Testomfang
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      # Den ukentlige runden spør etter forrige fullstendige runde.
+      actions: read
+    outputs:
+      hurtig: ${{ steps.plan.outputs.hurtig }}
+      hurtig_tester: ${{ steps.plan.outputs.hurtig_tester }}
+      nettleser: ${{ steps.plan.outputs.nettleser }}
+      nettleser_tester: ${{ steps.plan.outputs.nettleser_tester }}
+      shards: ${{ steps.plan.outputs.shards }}
+      sql: ${{ steps.plan.outputs.sql }}
+      bygg: ${{ steps.plan.outputs.bygg }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Hele historikken: omfanget regnes av PR-ens samlede endringer mot
+          # main, og av hva som er endret siden forrige fullstendige runde.
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Bestem hvilke kontroller endringen trenger
+        id: plan
+        env:
+          HENDELSE: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || inputs.base }}
+          FULL: ${{ inputs.full }}
+          HOPP_OVER: ${{ inputs.hopp_over }}
+          GRUNN: ${{ inputs.grunn }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          # Nettlesertestene deles på så mange shards at hver får om lag
+          # SHARD_MAAL_S sekunder målt kjøretid, aldri flere enn SHARDS_MAKS.
+          # Åtte er valgt ut fra målingene (tests/durations.json, ~2460 s
+          # serielt på runnerne i desember 2026): seks shards gir ~410 s hver,
+          # åtte ~310 s, og da er den dyreste enkeltfila (~200 s) fortsatt ikke
+          # gulvet. Hver shard betaler ~30–60 s oppstart.
+          SHARDS_MAKS: '8'
+          SHARD_MAAL_S: '300'
+        run: node .github/scripts/ci-omfang.js ci
+
+  hurtig:
+    name: Hurtigsjekker (node)
+    needs: plan
+    if: needs.plan.outputs.hurtig == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      # De rene node-testene: tekst, kontrakter, konfigurasjon, kryptografi.
+      # Ingen nettleser, ingen server — sekunder, ikke minutter.
+      - name: Kjør node-testene
+        env:
+          HUSKIS_TESTER: ${{ needs.plan.outputs.hurtig_tester }}
+        run: tests/run-all.sh
+
+  js:
+    name: Nettleser (shard ${{ matrix.shard }}/${{ strategy.job-total }})
+    needs: plan
+    if: needs.plan.outputs.nettleser == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        # Antallet er det eneste som styrer oppdelingen: SHARD_TOTAL leses av
-        # `strategy.job-total` lenger nede, og tests/run-all.sh fordeler filene
-        # etter målt kjøretid (tests/durations.json). Endres listen her, følger
-        # resten etter av seg selv.
-        #
-        # Seks er valgt ut fra tallene, ikke på følelsen: suiten er ~1040 s
-        # serielt, så seks balanserte shards lander på ~174 s hver. Flere shards
-        # gir stadig mindre igjen (åtte sparer ~40 s til) mens hver ny jobb
-        # betaler ~25 s oppstart og legger beslag på en samtidighetsplass.
-        shard: [1, 2, 3, 4, 5, 6]
+        # Antallet kommer fra planen: så mange shards at hver får om lag
+        # SHARD_MAAL_S sekunder, aldri flere enn SHARDS_MAKS (se jobben over).
+        # SHARD_TOTAL leses av `strategy.job-total` lenger nede, og
+        # tests/run-all.sh fordeler filene etter målt kjøretid
+        # (tests/durations.json) — matrisen og fordelingen kan ikke komme i
+        # utakt.
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     steps:
       - uses: actions/checkout@v4
 
@@ -84,8 +179,8 @@ jobs:
 
       # Taket er en bakstopper, ikke et budsjett: nedlastingen er ~150 MB.
       # 12 er valgt slik at det ALLTID står igjen et gulv til steget under —
-      # 1 (oppstart) + 3 + 12 + 4 (testreserve) = 20 av jobbens 25, altså minst
-      # 5 minutter til install-deps selv når dette steget bruker hele taket
+      # 1 (oppstart) + 3 + 12 + 7 (testreserve) = 23 av jobbens 30, altså minst
+      # 7 minutter til install-deps selv når dette steget bruker hele taket
       # sitt. Uten det gulvet kunne en cache-bom spise hele budsjettet, og
       # jobbens tak ville slått inn før noe steg rakk å si fra selv.
       - name: Installer Chromium
@@ -94,10 +189,10 @@ jobs:
         run: playwright install chromium
 
       - name: Installer systembibliotekene Chromium trenger
-        # Taket er utledet av JOBBENS budsjett, ikke av normaltilfellet: 25
-        # minutter minus det resten av jobben trenger (~1 min oppstart + ~3 min
-        # tester) gir 20. Det er en bakstopper mot en vranglås — ikke et
-        # budsjett steget skal holde seg innenfor.
+        # Taket er utledet av JOBBENS budsjett, ikke av normaltilfellet: 30
+        # minutter minus det resten av jobben trenger (~1 min oppstart + ~7 min
+        # tester) gir 22; 20 holder seg under det. Det er en bakstopper mot en
+        # vranglås — ikke et budsjett steget skal holde seg innenfor.
         #
         # Et tak satt etter normaltilfellet er aktivt skadelig, og det ble målt:
         # med 6 minutter falt shard 2 (run 32246391806), mens de fem andre
@@ -134,14 +229,14 @@ jobs:
           # Retryen må ligge rundt install-deps selv, og fristen regnes ut fra
           # hvor mye av JOBBENS budsjett som faktisk er igjen — ikke fra et
           # fast tall. Summen av stegtakene (3 + 12 + 20) overstiger med vilje
-          # jobbens 25: hvert tak er en bakstopper for SITT steg. Med en fast
+          # jobbens 30: hvert tak er en bakstopper for SITT steg. Med en fast
           # frist ville derfor jobbtaket kunne slå inn før løkka rakk å si fra
           # selv, og da er vi tilbake til den anonyme «The operation was
           # canceled» denne blokken finnes for å bli kvitt. Det er ikke en
           # teoretisk bane: ved et cache-bom har Chromium-nedlastingen kjørt
           # rett foran her.
-          JOBB_TAK_S=$((25 * 60))    # må være jobbens timeout-minutes
-          TEST_RESERVE_S=$((4 * 60)) # tregeste målte shard: 2min 38s
+          JOBB_TAK_S=$((30 * 60))    # må være jobbens timeout-minutes
+          TEST_RESERVE_S=$((7 * 60)) # tregeste shard: ~5 min målt sum, ~7 med avvik
           if [ -n "${JOBB_START:-}" ]; then
             igjen=$(( JOBB_TAK_S - ( $(date +%s) - JOBB_START ) - TEST_RESERVE_S ))
           else
@@ -164,14 +259,17 @@ jobs:
             forsok=$((forsok + 1))
           done
 
-      - name: Kjør JS-testene
+      - name: Kjør nettlesertestene
         env:
           SHARD_INDEX: ${{ matrix.shard }}
           SHARD_TOTAL: ${{ strategy.job-total }}
+          HUSKIS_TESTER: ${{ needs.plan.outputs.nettleser_tester }}
         run: tests/run-all.sh
 
   sql:
     name: SQL
+    needs: plan
+    if: needs.plan.outputs.sql == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
@@ -200,6 +298,8 @@ jobs:
 
   build:
     name: Build
+    needs: plan
+    if: needs.plan.outputs.bygg == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -210,3 +310,29 @@ jobs:
       # Samme steg som Vercel kjører. Feiler det her, feiler produksjonsbuilden
       # også — bedre å vite det før migreringen har rørt databasen.
       - run: node build.js
+
+  samlet:
+    name: Tester – samlet
+    needs: [plan, hurtig, js, sql, build]
+    # Kjører ALLTID — også når planen feilet eller en jobb ble avbrutt — og er
+    # da rød. Den er den ene kontrollen som alltid gir et svar.
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Stemmer resultatene med planen?
+        env:
+          RES_PLAN: ${{ needs.plan.result }}
+          PLAN_HURTIG: ${{ needs.plan.outputs.hurtig }}
+          PLAN_NETTLESER: ${{ needs.plan.outputs.nettleser }}
+          PLAN_SQL: ${{ needs.plan.outputs.sql }}
+          PLAN_BYGG: ${{ needs.plan.outputs.bygg }}
+          RES_HURTIG: ${{ needs.hurtig.result }}
+          RES_NETTLESER: ${{ needs.js.result }}
+          RES_SQL: ${{ needs.sql.result }}
+          RES_BYGG: ${{ needs.build.result }}
+        run: node .github/scripts/ci-omfang.js samlet

@@ -3,18 +3,37 @@ name: Release
 # ============================================================
 # Rekkefølgen som gjør databaseendringer trygge:
 #
-#   1. tester    — hele suiten (JS + SQL), samme jobber som på PR-en
-#   2. migrering — setup.sql + users-and-sharing.sql mot produksjonsdatabasen
+#   0. plan      — hva må ut? Sammenligner med det som FAKTISK er installert
+#                  i produksjon (.github/scripts/ci-omfang.js):
+#                    · databasen: fingeravtrykket av skjemafilene mot
+#                      stempelet fra siste verifiserte migrering
+#                      (supabase/drift-stempel.sql)
+#                    · pushfunksjonen: mot stempelet fra siste vellykkede
+#                      publisering
+#                    · frontenden: commit-en i https://huskis.no/version.json
+#                  Ukjent eller uleselig tilstand → alt kjøres.
+#   1. tester    — ci.yml med omfanget endringen krever, eller INGEN nye
+#                  tester når nøyaktig den samme koden alt er testet grønt i
+#                  PR-en med minst like stort omfang
+#   2. migrering — setup.sql + users-and-sharing.sql mot produksjonsdatabasen,
+#                  når skjemaet ikke allerede er installert og verifisert
 #   3. smoke     — supabase/smoke-test.sql: finnes og VIRKER alt klienten
 #                  trenger (tabeller, kolonner, funksjoner, RPC-er, RLS)?
+#                  Kjøres før ALT som når produksjon.
 #   4. deploy    — FØRST nå bygges OTA-bundelen for Android (signert, lagt i
 #                  treet), og deretter publiseres frontenden på Vercel
 #
 # Hvert ledd `needs` det forrige, så en frontend som avhenger av nye
 # databaseendringer kan ikke nå produksjon før migreringen er fullført OG
-# verifisert. Feiler ledd 2 eller 3, skjer ledd 4 aldri: produksjon fortsetter
-# å servere den forrige frontenden, som fungerer mot det (additivt) migrerte
-# skjemaet.
+# verifisert. Smoke-testen slipper bare videre når migreringen er grønn, ELLER
+# når planen eksplisitt har slått fast at skjemaet allerede er installert
+# (`migrer == 'false'`) — en manglende eller uventet verdi stopper. Feiler ledd
+# 2 eller 3, skjer ledd 4 aldri: produksjon fortsetter å servere den forrige
+# frontenden, som fungerer mot det (additivt) migrerte skjemaet.
+#
+# Er ingenting endret som når produksjon (f.eks. bare dokumentasjon), kjører
+# bare planen og testkallet, og testkallet hopper selv over testene. Migrering,
+# smoke-test, stempel, pushfunksjon og deploy hoppes over.
 #
 # Vercels egen git-deploy for `main` er slått AV i vercel.json
 # (`git.deploymentEnabled.main = false`). Det er DEN mekanismen som hindrer at
@@ -45,6 +64,9 @@ name: Release
 on:
   push:
     branches: [main]
+  # Manuell kjøring gjør ALT: fullt testomfang, migrering, pushfunksjon og
+  # deploy — uansett hva stemplene sier. Det er knappen for «kjør på nytt
+  # uansett», og den TODO.md sitt siste push-steg bruker.
   workflow_dispatch:
     inputs:
       hopp_over_deploy:
@@ -102,28 +124,124 @@ env:
   OTA_MIN_VERSION_CODE: '3'
 
 jobs:
+  # ---- 0. Plan --------------------------------------------------------
+  plan:
+    name: Releaseplan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      # Gjenbruk av PR-runden: hvilken PR ble merget, og var dens testrunde grønn?
+      actions: read
+      pull-requests: read
+    outputs:
+      migrer: ${{ steps.plan.outputs.migrer }}
+      push: ${{ steps.plan.outputs.push }}
+      deploy: ${{ steps.plan.outputs.deploy }}
+      smoke: ${{ steps.plan.outputs.smoke }}
+      test_hopp_over: ${{ steps.plan.outputs.test_hopp_over }}
+      test_full: ${{ steps.plan.outputs.test_full }}
+      test_base: ${{ steps.plan.outputs.test_base }}
+      test_grunn: ${{ steps.plan.outputs.test_grunn }}
+      fp_database: ${{ steps.plan.outputs.fp_database }}
+      fp_push: ${{ steps.plan.outputs.fp_push }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Hele historikken: endringene måles fra commit-en som kjører i
+          # produksjon, ikke fra forrige commit.
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      # Read-only: én SELECT i en read only-transaksjon. Feiler lesingen (ingen
+      # secret, ingen tabell ennå, nettverk), blir svaret «FEIL» — og planen
+      # migrerer. Usikkerhet gir alltid en migrering, aldri en snarvei.
+      - name: Les stemplene for det som er installert
+        id: stempler
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          stempler=FEIL
+          if [ -n "$SUPABASE_DB_URL" ]; then
+            if ut=$(PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=15s' \
+                    psql "$SUPABASE_DB_URL" -X -At -v ON_ERROR_STOP=1 \
+                    -c "select komponent || '|' || fingeravtrykk from huskis_drift.installert" 2>/tmp/stempel.err); then
+              stempler="$ut"
+            else
+              echo "::warning::Kunne ikke lese driftsstempelet ($(head -1 /tmp/stempel.err)) — migrerer for sikkerhets skyld."
+            fi
+          else
+            echo "::warning::SUPABASE_DB_URL mangler — planen kan ikke se hva som er installert."
+          fi
+          {
+            echo "verdi<<STEMPEL_SLUTT"
+            echo "$stempler"
+            echo "STEMPEL_SLUTT"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Bestem hva som skal ut
+        id: plan
+        env:
+          HENDELSE: ${{ github.event_name }}
+          HEAD_SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          DB_STEMPLER: ${{ steps.stempler.outputs.verdi }}
+        run: node .github/scripts/ci-omfang.js release
+
   # ---- 1. Tester ------------------------------------------------------
   tester:
     name: Tester
+    needs: plan
     uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+      actions: read
+    with:
+      base: ${{ needs.plan.outputs.test_base }}
+      full: ${{ needs.plan.outputs.test_full == 'true' }}
+      hopp_over: ${{ needs.plan.outputs.test_hopp_over == 'true' }}
+      grunn: ${{ needs.plan.outputs.test_grunn }}
 
   # ---- 2. Migrering ---------------------------------------------------
+  # Bare når planen ikke kunne bekrefte at akkurat disse skjemafilene allerede
+  # er installert og verifisert. Ellers hoppes den over — og smoke-testen
+  # under kontrollerer fortsatt databasen før noe publiseres.
   migrering:
     name: Migrering
-    needs: tester
+    needs: [plan, tester]
+    if: needs.plan.outputs.migrer == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # Kjøringen og forsøket som migrerte. Ved «Re-run failed jobs» beholder en
+    # grønn migrering utdataene fra forsøket som faktisk kjørte den.
+    outputs:
+      kjoring: ${{ steps.migrer.outputs.kjoring }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Kjør SQL-filene mot produksjonsdatabasen
+        id: migrer
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          FINGERAVTRYKK: ${{ needs.plan.outputs.fp_database }}
+          KJORING: ${{ github.run_id }}-${{ github.run_attempt }}
+          COMMIT: ${{ github.sha }}
         run: |
           if [ -z "$SUPABASE_DB_URL" ]; then
             echo "::error::Mangler secret SUPABASE_DB_URL. Legg den til under Settings → Secrets and variables → Actions."
             exit 1
           fi
+          # FØR SQL-en: slett databasestempelet og registrer denne kjøringen som
+          # den som migrerer (supabase/drift-stempel.sql). Bare den kan senere
+          # bekrefte stempelet — en eldre kjøring som kjøres på nytt, kan ikke.
+          psql "$SUPABASE_DB_URL" -X -v ON_ERROR_STOP=1 -v handling=paabegynt \
+            -v komponent=database -v fingeravtrykk="$FINGERAVTRYKK" -v commit="$COMMIT" \
+            -v kjoring="$KJORING" -f supabase/drift-stempel.sql
+          echo "kjoring=$KJORING" >> "$GITHUB_OUTPUT"
           # Migreringen kjører mot en LEVENDE database: appen poller get_my_doc
           # hvert 5. sekund, og en slik lesning kan havne i en låsesyklus med
           # DDL-en (som tar AccessExclusiveLock). Det skjedde 2026-08-01 —
@@ -154,7 +272,19 @@ jobs:
   # ---- 3. Smoke-test --------------------------------------------------
   smoke:
     name: Smoke-test
-    needs: migrering
+    needs: [plan, tester, migrering]
+    # Den ene porten alt må gjennom. Slipper bare videre når testene er grønne
+    # OG migreringen enten er grønn, eller planen har slått fast at den ikke
+    # trengs (`migrer == 'false'` — ikke «ikke true»: en tom verdi stopper).
+    # `!cancelled()` trengs fordi en overhoppet migrering ellers ville hoppet
+    # over smoke-testen også; derfor sjekkes hvert resultat eksplisitt.
+    if: >-
+      !cancelled()
+      && needs.plan.result == 'success'
+      && needs.tester.result == 'success'
+      && needs.plan.outputs.smoke == 'true'
+      && (needs.migrering.result == 'success'
+          || (needs.migrering.result == 'skipped' && needs.plan.outputs.migrer == 'false'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -178,6 +308,42 @@ jobs:
             exit 1
           fi
 
+  # ---- 3a. Registrer det verifiserte skjemaet --------------------------
+  # FØRST når migreringen OG smoke-testen er grønne, skrives fingeravtrykket av
+  # skjemafilene som stempel i databasen (supabase/drift-stempel.sql). Neste
+  # release hopper bare over migreringen hvis filene er identiske med dette.
+  # Stopper releasen før hit — feilet, avbrutt, overhoppet — står det gamle
+  # stempelet, og neste release migrerer.
+  registrer-skjema:
+    name: Registrer verifisert skjema
+    needs: [plan, migrering, smoke]
+    # Eksplisitt status på HVER avhengighet, ikke GitHubs implisitte success():
+    # den ser på hele kjeden bakover, ikke bare `needs` (actions/runner#491).
+    if: >-
+      !cancelled()
+      && needs.plan.result == 'success'
+      && needs.migrering.result == 'success'
+      && needs.smoke.result == 'success'
+      && needs.plan.outputs.migrer == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Skriv stempelet
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          FINGERAVTRYKK: ${{ needs.plan.outputs.fp_database }}
+          COMMIT: ${{ github.sha }}
+          KJORING: ${{ needs.migrering.outputs.kjoring }}
+        run: |
+          # Feiler hvis en annen kjøring har migrert etter denne — da skrives
+          # intet stempel, og neste release migrerer.
+          psql "$SUPABASE_DB_URL" -X -v ON_ERROR_STOP=1 -v handling=bekreft \
+            -v komponent=database -v fingeravtrykk="$FINGERAVTRYKK" -v commit="$COMMIT" \
+            -v kjoring="$KJORING" -f supabase/drift-stempel.sql
+          echo "✅ Skjemaet ${FINGERAVTRYKK:0:12} er registrert som installert og verifisert."
+
   # ---- 3b. Web push-senderen ------------------------------------------
   #
   # Edge-funksjonen `push-send` er SENDEREN for web push (docs/varsler.md).
@@ -192,9 +358,20 @@ jobs:
   # Uten secretene gjør jobben ingenting og er grønn: web push er ikke satt opp
   # i alle miljøer, og en release skal ikke kreve det. ER den satt opp, er en
   # feil her ekte og skal være rød.
+  #
+  # Publiseres bare når funksjonen er endret siden siste VELLYKKEDE
+  # publisering (stempelet `push-send`), eller når det ikke finnes noe stempel —
+  # en publisering som feilet, skrev aldri stempelet, og prøves derfor igjen.
   pushfunksjon:
     name: Web push-sender (Supabase Edge Function)
-    needs: smoke
+    needs: [plan, smoke]
+    # Som for deployen: eksplisitt grønn smoke-test, ikke implisitt success()
+    # — den arver en overhoppet migrering gjennom smoke-jobben.
+    if: >-
+      !cancelled()
+      && needs.plan.result == 'success'
+      && needs.smoke.result == 'success'
+      && needs.plan.outputs.push == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -205,6 +382,7 @@ jobs:
           node-version: '22'
 
       - name: Deploy push-send
+        id: push
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
@@ -233,12 +411,37 @@ jobs:
           npx --yes supabase@2.60.0 functions deploy push-send \
             --no-verify-jwt \
             --project-ref "$SUPABASE_PROJECT_REF"
+          echo "publisert=true" >> "$GITHUB_OUTPUT"
+
+      # Bare etter en FAKTISK publisering — ikke når secretene mangler og
+      # steget over hoppet av. Da prøver neste release igjen.
+      - name: Registrer den publiserte funksjonen
+        if: steps.push.outputs.publisert == 'true'
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          FINGERAVTRYKK: ${{ needs.plan.outputs.fp_push }}
+          COMMIT: ${{ github.sha }}
+          KJORING: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          psql "$SUPABASE_DB_URL" -X -v ON_ERROR_STOP=1 -v handling=installert \
+            -v komponent=push-send -v fingeravtrykk="$FINGERAVTRYKK" -v commit="$COMMIT" \
+            -v kjoring="$KJORING" -f supabase/drift-stempel.sql
 
   # ---- 4. Produksjonsdeploy -------------------------------------------
+  # Bare når den kjørende appen faktisk er endret siden commit-en som kjører
+  # i produksjon nå (eller den ikke kan leses). Betingelsen krever en GRØNN
+  # smoke-test eksplisitt: deployen kjører aldri uten den. Den implisitte
+  # success() kan ikke brukes, fordi den arver en overhoppet migrering gjennom
+  # smoke-jobben og ville stoppet hver release uten skjemaendring.
   deploy:
     name: Produksjonsdeploy (Vercel)
-    needs: smoke
-    if: ${{ github.event_name == 'push' || inputs.hopp_over_deploy != true }}
+    needs: [plan, smoke]
+    if: >-
+      !cancelled()
+      && needs.plan.result == 'success'
+      && needs.smoke.result == 'success'
+      && needs.plan.outputs.deploy == 'true'
+      && (github.event_name == 'push' || inputs.hopp_over_deploy != true)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: production

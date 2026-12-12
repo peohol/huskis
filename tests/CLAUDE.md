@@ -22,19 +22,22 @@ node tests/capacitor-android.test.js  # Capacitor-skallet: dist/ som web-assets,
 node tests/android-release.test.js    # butikkbinæren: package ID, versionCode/-Name, release-signering
 node tests/android-alarm-queue.test.js # enhetsrunden for varslene: dumpsys-lesingen + tapp-intenten
 node tests/no-legacy-domain.test.js   # repo-vid vakt mot det pensjonerte domenet
-node tests/release-pipeline.test.js   # rekkefølgen migrering → smoke → deploy
+node tests/release-pipeline.test.js   # rekkefølgen migrering → smoke → deploy, portene kjørt
+node tests/ci-omfang.test.js          # det risikobaserte omfanget for CI og release
 node tests/db-contract.test.js        # smoke-test.sql i takt med app.js
 node tests/security-headers.test.js   # CSP + sikkerhetsheaderne, låst Supabase-versjon
 node tests/i18n.test.js               # språkordboken + at ingen norsk tekst står igjen i koden
 node tests/push-crypto.test.js        # VAPID-signaturen + RFC 8291-krypteringen (web push)
 ```
 
-Hele suiten i én runde (starter en lokal server selv hvis ingen svarer) —
-nøyaktig det CI kjører:
+Hele suiten i én runde (starter en lokal server selv hvis ingen svarer) — det
+CI kjører når en endring krever alt:
 
 ```bash
 tests/run-all.sh
 SHARD_INDEX=1 SHARD_TOTAL=4 tests/run-all.sh   # slik CI deler den opp
+HUSKIS_TESTER="tests/a.test.js tests/b.test.js" tests/run-all.sh   # et utvalg
+node .github/scripts/ci-omfang.js vis origin/main   # hva CI ville kjørt for grenen
 ```
 
 ## Enhetsrunden: `android-device.js`
@@ -89,11 +92,13 @@ holder `tests/` utenfor `dist/`.
 - `HUSKIS_URL` overstyrer `http://localhost:8000` hvis serveren kjører et annet
   sted.
 - Kjør de testene endringen berører — hele mappen tar lang tid, og en full runde
-  er sjelden det som gir evidensen. CI kjører den fulle runden på hver PR.
+  er sjelden det som gir evidensen. Hva CI kjører, og hvorfor, står i
+  [`docs/ci-og-testomfang.md`](../docs/ci-og-testomfang.md).
 
 ## Sharding
 
-CI kjører suiten parallelt. `tests/shard.js` fordeler filene etter **målt
+CI kjører nettlesertestene parallelt; node-testene går i én egen jobb
+(«Hurtigsjekker»). `tests/shard.js` fordeler filene etter **målt
 kjøretid** fra `tests/durations.json`: dyreste fil først, hver i den shard-en
 som har minst arbeid så langt. Shardene blir dermed like tunge — spredningen er
 et par sekunder, mot 127 s da fordelingen var alfabetisk.
@@ -103,19 +108,21 @@ være det: plasseringen følger den løpende summen, så en ny test kan flytte
 mange filer. Det er uten betydning — ingen cache eller tilstand henger på en
 shard.
 
-Antallet shards står ett sted — `shard:`-matrisen i `.github/workflows/ci.yml`.
-`SHARD_TOTAL` utledes av `strategy.job-total`, så matrisen og fordelingen kan
-ikke komme i utakt.
+Antallet shards velges av planen («Testomfang» i `.github/workflows/ci.yml`):
+nok til at hver får om lag `SHARD_MAAL_S` sekunder målt kjøretid, aldri flere
+enn `SHARDS_MAKS`. Begge står ett sted, i ci.yml. `SHARD_TOTAL` utledes av
+`strategy.job-total`, så matrisen og fordelingen kan ikke komme i utakt.
 
 `run-all.sh` skriver kjøretid per fil til slutt, og i CI også til
 jobbsammendraget. Når fordelingen har blitt skjev, eller nye testfiler har
 ligget umålt en stund, hentes ferske tall.
 
-**Beste kilde er en CI-runde**: den kjører på runnerne fordelingen gjelder for,
-og gjør det parallelt på noen få minutter. Les shard-tabellene fra
-jobbsammendraget og oppdater `durations.json`. Uten en CI-runde å hente fra:
+**Beste kilde er CI-rundene**: de kjører på runnerne fordelingen gjelder for.
+`tests/measure.sh --ci` henter loggene fra de siste rundene på GitHub og
+skriver medianen per fil (krever `gh`). Uten CI-runder å hente fra:
 
 ```bash
+tests/measure.sh --ci     # median fra de siste CI-rundene → tests/durations.json
 tests/measure.sh          # full, ushardet runde lokalt → tests/durations.json
 ```
 

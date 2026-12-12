@@ -19,8 +19,14 @@
    absoluttverdien. En fil som mangler i durations.json får medianen av de
    målte, så en ny test behandles som en helt vanlig test til den er målt.
 
+   Hvilke filer som fordeles: alle testfilene, eller — når CI har valgt et
+   risikobasert utvalg (.github/scripts/ci-omfang.js) — bare filene i
+   HUSKIS_TESTER (mellomromsseparert). Utvalget fordeles etter de samme
+   vektene.
+
    Kjør:
      node tests/shard.js 1 4       # filene i shard 1 av 4
+     HUSKIS_TESTER="tests/a.test.js tests/b.test.js" node tests/shard.js 1 2
    ============================================================ */
 'use strict';
 const fs = require('fs');
@@ -70,6 +76,19 @@ function testfiler() {
     .sort();
 }
 
+/* Utvalget CI har bestemt, eller hele suiten. Et SATT men tomt utvalg, eller
+   en fil som ikke finnes, er en feil i planen — ikke en grønn runde uten
+   tester. */
+function utvalg(env = process.env) {
+  if (env.HUSKIS_TESTER === undefined) return testfiler();
+  const valgt = env.HUSKIS_TESTER.split(/\s+/).filter(Boolean);
+  if (!valgt.length) throw new Error('HUSKIS_TESTER er satt, men tom');
+  const alle = new Set(testfiler());
+  const ukjente = valgt.filter((f) => !alle.has(f));
+  if (ukjente.length) throw new Error('HUSKIS_TESTER nevner filer som ikke finnes: ' + ukjente.join(' '));
+  return [...new Set(valgt)].sort();
+}
+
 function vekter() {
   try {
     return JSON.parse(fs.readFileSync(path.join(ROOT, 'tests', 'durations.json'), 'utf8'));
@@ -78,7 +97,7 @@ function vekter() {
   }
 }
 
-module.exports = { fordel, testfiler, vekter };
+module.exports = { fordel, testfiler, utvalg, vekter };
 
 if (require.main === module) {
   const [index, total] = process.argv.slice(2).map(Number);
@@ -86,6 +105,8 @@ if (require.main === module) {
     console.error('Bruk: node tests/shard.js <index> <total>   (1-basert index)');
     process.exit(2);
   }
-  const mine = fordel(testfiler(), total, vekter())[(index - 1) % total].files;
+  let filer;
+  try { filer = utvalg(); } catch (e) { console.error('✗ ' + e.message); process.exit(2); }
+  const mine = fordel(filer, total, vekter())[(index - 1) % total].files;
   if (mine.length) process.stdout.write(mine.join('\n') + '\n');
 }

@@ -6,9 +6,10 @@ versjonerte migreringsfiler — en endring gjøres på riktig sted i fila, og he
 fila kjøres på nytt. `setup.sql` pensjonerer den gamle v1-modellen og er også
 idempotent.
 
-`.github/workflows/release.yml` kjører begge filene mot produksjon ved hver push
-til `main` — FØR frontenden publiseres, og med `smoke-test.sql` som port mellom
-dem. Vercels git-deploy for `main` er slått av, så migrering og deploy kan ikke
+`.github/workflows/release.yml` kjører begge filene mot produksjon etter en push
+til `main` når de er endret siden siste verifiserte migrering (stempelet i
+`drift-stempel.sql`; ukjent → migrerer) — FØR frontenden publiseres, og med
+`smoke-test.sql` som port mellom dem. Vercels git-deploy for `main` er slått av, så migrering og deploy kan ikke
 kjøre parallelt. Hele rekkefølgen, inkludert feil/retry/rollback:
 [`docs/release-og-deploy.md`](../docs/release-og-deploy.md).
 
