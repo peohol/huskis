@@ -11,8 +11,8 @@ som håndhever det.
 
 | Fil | Kjører når | Gjør |
 |---|---|---|
-| `.github/workflows/ci.yml` | hver pull request (og som ledd 1 i release) | hele testsuiten: JS (node + nettleser, delt på shards etter målt kjøretid — `tests/CLAUDE.md`), SQL (begge løp + smoke-testen) og produksjonsbuilden |
-| `.github/workflows/release.yml` | push til `main`, eller manuelt | tester → migrering → smoke-test → produksjonsdeploy |
+| `.github/workflows/ci.yml` | hver pull request, som ledd 1 i release, ukentlig på `main` og manuelt | testene med et risikobasert omfang ([`ci-og-testomfang.md`](ci-og-testomfang.md)): hurtigsjekkene (node), nettlesertestene (delt på shards etter målt kjøretid — `tests/CLAUDE.md`), SQL (alle tre løp + smoke-testen) og produksjonsbuilden |
+| `.github/workflows/release.yml` | push til `main`, eller manuelt | plan → tester → migrering → smoke-test → produksjonsdeploy, hvert ledd bare når det trengs |
 
 `ci.yml` rører ingenting utenfor sin egen runner: JS-testene kjører mot
 mock-backenden (`?mock=1`), SQL-testene mot en fersk PostgreSQL i en
@@ -30,18 +30,67 @@ utenfor migreringen og produksjonsdeployen.
 ## Rekkefølgen ved merge til `main`
 
 ```
-1. tester      ci.yml gjenbrukt via workflow_call
+0. plan        hva må ut? sammenlignet med det som ER installert (under)
                  ↓ needs
+1. tester      ci.yml via workflow_call, med planens omfang — eller ingen nye
+                 ↓ needs                 tester når samme kode alt er testet
 2. migrering   psql: supabase/setup.sql + supabase/users-and-sharing.sql
                  ↓ needs                 (begge idempotente, lock_timeout=15s,
                                           tre forsøk med økende pause)
+                                          — bare når skjemaet ikke alt er
+                                          installert og verifisert
 3. smoke       psql: supabase/smoke-test.sql
                  ↓ needs                 (read-only transaksjon mot produksjon)
+                 ├───────────────→ 3a. stempel (etter en migrering)
                  ├───────────────→ 3b. pushfunksjon (VED SIDEN AV, ikke en port)
                  ↓ needs                    supabase functions deploy push-send
 4. deploy      preflight mot Vercels API → OTA-bundle (bygget + signert)
-               → vercel deploy --prod
+               → vercel deploy --prod   — bare når appen er endret
 ```
+
+### Ledd 0: planen — hva er allerede installert?
+
+`.github/scripts/ci-omfang.js release` sammenligner commiten som skal ut med
+det som FAKTISK kjører i produksjon — ikke med forrige commit, for en release
+kan ha feilet, blitt avbrutt eller hoppet over et ledd:
+
+| Ledd | Sammenlignes med | Kjøres når |
+|---|---|---|
+| Migrering | stempelet `database` i produksjonsdatabasen: fingeravtrykket (sha256) av `setup.sql` + `users-and-sharing.sql` fra siste migrering som både ble fullført OG besto smoke-testen | fingeravtrykket av filene i commiten er et annet, eller stempelet mangler eller ikke kan leses |
+| Pushfunksjonen | stempelet `push-send`: fingeravtrykket av `supabase/functions/push-send/` fra siste vellykkede publisering | funksjonen er endret, eller stempelet mangler eller ikke kan leses |
+| Deploy | `commit` i `https://huskis.no/version.json` | noe som påvirker den kjørende appen er endret siden den commiten, eller den ikke kan leses / ikke finnes i historikken |
+| Smoke-test | — | når noe av det over kjøres |
+| Tester | se [`ci-og-testomfang.md`](ci-og-testomfang.md#etter-merge) | når noe skal ut; fullt omfang når databasen migreres |
+
+Stemplene ligger i `huskis_drift.installert`, skrevet av
+`supabase/drift-stempel.sql` — et eget skjema utenfor appens, uten tilgang for
+`anon`/`authenticated` og ikke eksponert gjennom API-et. Planen leser dem i en
+read only-transaksjon. Et stempel skrives bare ETTER en verifisert
+installasjon: `database` av jobben «Registrer verifisert skjema» når migreringen
+og smoke-testen begge er grønne, `push-send` av pushfunksjonsjobben etter en
+faktisk publisering. Derfor:
+
+- en migrering som feilet, ble avbrutt eller stoppet i smoke-testen, etterlater
+  det gamle stempelet — neste release migrerer igjen
+- en gjenoppretting av databasen fra backup tar med seg stempelet fra da, og
+  migreres på nytt
+- usikkerhet gir alltid en migrering: et stempel som ikke kan leses, regnes som
+  manglende
+
+Endringer som ikke påvirker den kjørende appen — dokumentasjon, tester, SQL- og
+CI-filer som ikke publiseres — gir ingen deploy. Er ingenting endret som når
+produksjon, er planen det eneste som kjører.
+
+Hva hvert ledd gjør og hvorfor står i sammendraget for kjøringen («Releaseplan»).
+
+**Portene.** At et ledd kan hoppes over, gjør betingelsene til sikringen.
+Smoke-testen kjører bare når testene er grønne OG migreringen enten er grønn
+eller planen eksplisitt har svart `migrer == 'false'` — en tom eller uventet
+verdi stopper. Deploy og pushfunksjon venter på smoke-testen uten
+`always()`/`!cancelled()`, så de kjører aldri uten en grønn smoke-test.
+`tests/release-pipeline.test.js` evaluerer betingelsene for hver kombinasjon av
+planens svar og jobbenes utfall og krever at en nødvendig migrering aldri kan
+omgås.
 
 Builden i ledd 4 kjører HOS Vercel, ikke på runneren — altså som da
 git-integrasjonen deployet `main`, bare startet fra denne jobben i stedet.
@@ -59,6 +108,10 @@ Den er bevisst **ikke en port for ledd 4.** Web push er en valgfri kanal som
 ingenting annet i appen avhenger av — in-app-varslene virker uansett — og en
 feilet funksjonsdeploy skal ikke holde en frontend tilbake. Rekkefølgen
 migrering → smoke → deploy er dermed uendret.
+
+Den publiseres bare når funksjonen er endret siden siste vellykkede publisering
+(stempelet `push-send`, se ledd 0); en publisering som feilet, skrev aldri
+stempelet og prøves igjen ved neste release.
 
 Uten `SUPABASE_ACCESS_TOKEN` og `SUPABASE_PROJECT_REF` hopper jobben stille over
 og er grønn: web push er ikke satt opp i alle miljøer, og en release skal ikke
@@ -94,10 +147,11 @@ release: samme `releaseId`, hver sin `buildId`
 Hvert ledd er en egen jobb med `needs` på det forrige. Stopper ledd 2 eller 3,
 kjøres ledd 4 aldri — produksjon fortsetter å servere den forrige frontenden.
 
-Migreringen kjøres på HVER release, ikke bare når SQL-filene er endret. Begge
-filene er idempotente, og en betingelse som ikke kjørte er en betingelse som kan
-være feil: det er billigere å kjøre en no-op enn å oppdage at skjemaet henger
-etter.
+Migreringen kjøres når skjemaet i commiten ikke er bekreftet installert (ledd
+0) — ikke på hver release. Bekreftelsen er stempelet i selve databasen, ikke
+git-historikken, så en betingelse som ikke kjørte kan ikke etterlate skjemaet
+bak: uten et stempel som stemmer, migreres det. Smoke-testen kjører uansett før
+alt som når produksjon.
 
 ### Hvorfor migrering og deploy aldri kjører parallelt
 
@@ -271,14 +325,14 @@ steget.
 Takene på nettstegene er derfor bakstoppere mot en vranglås i DET steget, ikke
 budsjetter stegene skal holde seg innenfor — et tak satt etter normaltilfellet
 felte en runde som ellers ville blitt grønn. Summen av dem (3 + 12 + 20) er
-med vilje større enn jobbens 25, og da må to ting holde:
+med vilje større enn jobbens 30, og da må to ting holde:
 
 - **Et gulv til `install-deps`.** Bruker Playwright- og Chromium-stegene hele
-  taket sitt (bare mulig ved cache-bom), står det fortsatt igjen 5 minutter av
+  taket sitt (bare mulig ved cache-bom), står det fortsatt igjen 7 minutter av
   jobbens budsjett etter testreserven. Uten det gulvet kunne en cache-bom spise
   budsjettet, og jobbens tak ville slått inn før noe steg rakk å si fra selv.
 - **En budsjettstyrt frist.** Retry-løkka regner ut fristen sin av hvor mye av
-  jobbens 25 minutter som FAKTISK er igjen — den leser starttiden et eget
+  jobbens 30 minutter som FAKTISK er igjen — den leser starttiden et eget
   første steg legger i `JOBB_START`. Er budsjettet allerede brukt opp, sier
   steget fra med `::error::` og navngir at det var stegene foran som brukte
   tiden, i stedet for å bli drept anonymt.
@@ -291,9 +345,10 @@ ikke kan drive fra hverandre når noen justerer ett av tallene.
 10/20 sekunders pause. `lock_timeout=15s` gjør at en DDL som blir stående og
 vente gir opp raskt i stedet for å holde på låsene sine mens køen bygger seg
 opp. Holder det ikke, stopper releasen og deployen skjer ikke.
-Databasen kan da stå halvmigrert. Fordi begge filene er idempotente, er
-responsen å kjøre releasen på nytt (Actions → «Release» → «Re-run failed
-jobs»), ikke å rette manuelt. Den forrige frontenden er fortsatt i produksjon
+Databasen kan da stå halvmigrert, og stempelet er det gamle. Fordi begge
+filene er idempotente, er responsen å kjøre releasen på nytt (Actions →
+«Release» → «Re-run failed jobs»), ikke å rette manuelt — og ellers migrerer
+neste release uansett. Den forrige frontenden er fortsatt i produksjon
 og fungerer, fordi skjemaendringer er additive
 ([`supabase/CLAUDE.md`](../supabase/CLAUDE.md)).
 
@@ -334,17 +389,22 @@ droppe den samtidig ville brutt den klienten som fortsatt kjører i folks faner.
 Å rette et skjema betyr å rulle FRAMOVER: en ny PR som endrer
 `users-and-sharing.sql` og kjører gjennom den samme kjeden.
 
-### Kun migrering, uten deploy
+### Manuell kjøring
 
-Actions → «Release» → «Run workflow» → huk av «Kjør kun migrering +
-smoke-test». Samme concurrency-gruppe, så den kan heller ikke overlappe med en
+Actions → «Release» → «Run workflow» kjører ALT, uansett hva stemplene sier:
+fullt testomfang, migrering, pushfunksjon og deploy. Det er knappen for «kjør
+på nytt uansett» — f.eks. etter at `pg_cron` er slått på (`TODO.md`), eller hvis
+noen har endret databasen utenom releasen.
+
+Huk av «Kjør kun migrering + smoke-test» for å la deployen være. Samme
+concurrency-gruppe, så en manuell kjøring kan heller ikke overlappe med en
 pågående release.
 
 ## Secrets
 
 | Secret | Hvor den hentes | Brukes av |
 |---|---|---|
-| `SUPABASE_DB_URL` | Supabase → Project Settings → Database → Connection string → URI, med passordet satt inn | migrering + smoke |
+| `SUPABASE_DB_URL` | Supabase → Project Settings → Database → Connection string → URI, med passordet satt inn | plan (leser stemplene), migrering, smoke, stemplene |
 | `VERCEL_TOKEN` | Vercel → Account Settings → Tokens. Scope kan være teamet (`peohols-projects`) ELLER bare prosjektet (`peohols-projects/huskis`) — deployjobben er bygget for at project-scope skal holde | deploy |
 | `VERCEL_ORG_ID` | `.vercel/project.json` etter `vercel link` | deploy |
 | `VERCEL_PROJECT_ID` | samme fil | deploy |

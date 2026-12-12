@@ -18,7 +18,10 @@
      5. og de forblir jevne når suiten vokser
      6. filer uten måling får medianvekt, ikke null (ellers klumper de seg),
         og durations.json har ikke rotnet bort fra suiten
-     7. ci.yml og fordelingen er i takt: SHARD_TOTAL følger matrisestørrelsen
+     7. ci.yml og fordelingen er i takt: SHARD_TOTAL følger matrisestørrelsen,
+        og antallet shards kommer fra planen innenfor taket i ci.yml
+     8. et risikobasert utvalg (HUSKIS_TESTER) fordeles helt, og et ugyldig
+        utvalg feller runden
 
    Ren node-test — ingen server, ingen nettleser.
 
@@ -155,13 +158,24 @@ for (const total of [1, 2, 3, 4, 5, 6, 8, 12, ALLE.length, ALLE.length + 5]) {
     /SHARD_TOTAL:\s*\$\{\{\s*strategy\.job-total\s*\}\}/.test(ci),
     'ellers kan matrisen og SHARD_TOTAL komme i utakt uten at noe feiler');
 
-  const matrise = ci.match(/shard:\s*\[([^\]]+)\]/);
-  const antall = matrise ? matrise[1].split(',').length : 0;
-  const indekser = matrise ? matrise[1].split(',').map((n) => Number(n.trim())) : [];
-  check('shard-matrisen er 1..N uten hull',
-    antall > 0 && indekser.every((n, i) => n === i + 1),
-    matrise ? `[${matrise[1].trim()}]` : 'fant ingen matrise');
-
+  /* Matrisen kommer fra planen («Testomfang»), som gir 1..N. N skal holde seg
+     innenfor taket i ci.yml og aldri overstige antallet filer i utvalget. */
+  check('shard-matrisen kommer fra planen',
+    /shard:\s*\$\{\{\s*fromJSON\(needs\.plan\.outputs\.shards\)\s*\}\}/.test(ci),
+    (ci.match(/^\s*shard:.*$/m) || ['fant ingen matrise'])[0].trim());
+  const maks = Number((ci.match(/SHARDS_MAKS:\s*'(\d+)'/) || [])[1]);
+  const maal = Number((ci.match(/SHARD_MAAL_S:\s*'(\d+)'/) || [])[1]);
+  check('ci.yml setter et tak og et mål for antallet shards',
+    maks >= 1 && maal >= 30, `maks=${maks}, mål=${maal}s`);
+  const { antallShards } = require(path.join(ROOT, '.github', 'scripts', 'ci-omfang.js'));
+  const nett = ALLE.filter((f) => VEKTER[f] > 0);
+  const fullt = antallShards(nett, VEKTER, maks, maal);
+  check('hele nettleserrunden deles på taket av shards', fullt === maks,
+    `${nett.length} filer, ${nett.reduce((s, f) => s + VEKTER[f], 0)} s → ${fullt} shards`);
+  check('et lite utvalg får én shard, ikke åtte oppstarter',
+    antallShards(['tests/recipes.test.js'], VEKTER, maks, maal) === 1);
+  check('aldri flere shards enn filer, aldri færre enn én',
+    antallShards(nett.slice(0, 2), VEKTER, 50, 1) === 2 && antallShards([], VEKTER, maks, maal) === 1);
   check('Playwright-versjonen er pinnet, ikke @latest',
     /PLAYWRIGHT_VERSION:\s*'[\d.]+'/.test(ci) && !/playwright@latest/.test(ci),
     (ci.match(/PLAYWRIGHT_VERSION:\s*'([\d.]+)'/) || [])[1] || 'ikke funnet');
@@ -173,6 +187,28 @@ for (const total of [1, 2, 3, 4, 5, 6, 8, 12, ALLE.length, ALLE.length + 5]) {
   check('cache-nøkkelen inneholder Playwright-versjonen',
     /key:\s*ms-playwright-\$\{\{\s*runner\.os\s*\}\}-\$\{\{\s*env\.PLAYWRIGHT_VERSION\s*\}\}/.test(ci),
     'ellers serveres feil nettleserversjon fra cachen etter en oppgradering');
+}
+
+/* ---- 8. Utvalget fra CI (HUSKIS_TESTER) ----
+   Et satt-men-tomt utvalg eller en ukjent fil er en feil i planen. Det skal
+   felle runden — ikke gi en grønn shard som ikke kjørte noe. */
+{
+  const { utvalg } = require('./shard.js');
+  check('uten HUSKIS_TESTER fordeles hele suiten', utvalg({}).length === ALLE.length);
+  check('med HUSKIS_TESTER fordeles bare utvalget',
+    JSON.stringify(utvalg({ HUSKIS_TESTER: 'tests/i18n.test.js  tests/db-contract.test.js' })) ===
+    JSON.stringify(['tests/db-contract.test.js', 'tests/i18n.test.js']));
+  let tomFeilet = false, ukjentFeilet = false;
+  try { utvalg({ HUSKIS_TESTER: '  ' }); } catch { tomFeilet = true; }
+  try { utvalg({ HUSKIS_TESTER: 'tests/finnes-ikke.test.js' }); } catch { ukjentFeilet = true; }
+  check('et satt, men tomt utvalg er en feil', tomFeilet);
+  check('en ukjent fil i utvalget er en feil', ukjentFeilet);
+  for (const total of [1, 3, 8]) {
+    const valgt = utvalg({ HUSKIS_TESTER: ALLE.slice(0, 11).join(' ') });
+    const samlet = fordel(valgt, total, VEKTER).flatMap((x) => x.files).sort();
+    check(`utvalget på ${total} shards: hver fil nøyaktig én gang`,
+      JSON.stringify(samlet) === JSON.stringify(valgt), `${samlet.length}/${valgt.length}`);
+  }
 }
 
 console.log();
