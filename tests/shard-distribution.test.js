@@ -211,6 +211,32 @@ for (const total of [1, 2, 3, 4, 5, 6, 8, 12, ALLE.length, ALLE.length + 5]) {
   }
 }
 
+/* ---- 9. tests/measure.sh ----
+   Målingen må faktisk kunne skrive tallene fordelingen bygger på. Kjøres
+   lokalt med én rask fil, mot en kopi av durations.json. */
+{
+  const { spawnSync } = require('child_process');
+  const os = require('os');
+  const ut = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'huskis-maal-')), 'durations.json');
+  fs.copyFileSync(path.join(ROOT, 'tests', 'durations.json'), ut);
+  const fil = 'tests/no-legacy-domain.test.js';
+  const r = spawnSync('bash', ['tests/measure.sh'], {
+    cwd: ROOT, encoding: 'utf8', timeout: 120000,
+    env: { ...process.env, HUSKIS_TESTER: fil, HUSKIS_DURATIONS: ut, SHARD_INDEX: '', SHARD_TOTAL: '' },
+  });
+  check('tests/measure.sh (lokalt) fullfører og skriver tallene', r.status === 0,
+    (r.stderr || '').trim().split('\n').slice(-3).join(' | '));
+  let skrevet = {};
+  try { skrevet = JSON.parse(fs.readFileSync(ut, 'utf8')); } catch {}
+  check('målt fil står i resultatet', Number.isInteger(skrevet[fil]));
+  check('filer som ikke ble målt, beholder tallet sitt',
+    Object.keys(skrevet).length === Object.keys(VEKTER).length, `${Object.keys(skrevet).length}`);
+  const feil = spawnSync('bash', ['tests/measure.sh', '--ci', 'mange'], {
+    cwd: ROOT, encoding: 'utf8', timeout: 30000, env: { ...process.env, HUSKIS_TESTER: fil },
+  });
+  check('--ci med ugyldig antall avvises før noe hentes', feil.status === 2);
+}
+
 console.log();
 console.log(`==== ${pass}/${pass + fail} PASS ====`);
 process.exit(fail ? 1 : 0);
