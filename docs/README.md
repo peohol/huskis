@@ -8,6 +8,10 @@ fremdrift og neste steg.
 Ved motstrid gjelder det dokumentet som er merket autoritativt for feltet — og
 `rettigheter-og-deling.md` går foran alle andre i rettighetsspørsmål.
 
+Hvordan en oppgave blir til en sammenslått PR — rollene, den uavhengige
+kontrollen, sammenslåingen og når eieren må spørres — står i
+[pr-kontroll.md](pr-kontroll.md).
+
 | Dokument | Les når oppgaven gjelder | Autoritativ for |
 |---|---|---|
 | [rettigheter-og-deling.md](rettigheter-og-deling.md) | hvem som får redigere, dele, låse, flytte, slette; roller (`owner`/`member`), capabilities, arvet lås + unntak, invitasjonspolicy — på BEGGE hoveddelene (notatsiden i del 14) | **ja** — fasiten for rettighetsmodellen |

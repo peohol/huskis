@@ -69,7 +69,7 @@ faktisk berører.
   teststrategi — når du kan velge en forsvarlig løsning selv.
 - Ved teknisk usikkerhet: velg som hovedregel den sikreste og mest reversible
   løsningen som passer eksisterende kode og dokumentasjon. Implementer den, og
-  beskriv relevante tekniske avveiinger i PR-beskrivelsen for kode-review.
+  beskriv relevante tekniske avveiinger i PR-beskrivelsen for kontrolløren.
 - Eskaler bare når avgjørelsen faktisk krever eieren: produktvalg, kostnad,
   ekstern konto/tilgang, en irreversibel eller destruktiv handling, eller noe
   som ikke kan avgjøres trygt fra repoet.
@@ -96,7 +96,7 @@ faktisk berører.
   tooling-detaljer. Hvis noe bør gjøres senere, opprett heller en GitHub-issue
   med prefikset `[teknisk]`; hvis det er lite og hører til gjeldende oppgave,
   gjør det nå.
-- Tekniske avveiinger hører hjemme i PR-beskrivelsen for reviewer, ikke i
+- Tekniske avveiinger hører hjemme i PR-beskrivelsen for kontrolløren, ikke i
   eieroppsummeringen.
 - Unntak: sikkerhet, personvern og risiko for datatap skal alltid synliggjøres
   for eieren med en gang.
@@ -175,8 +175,17 @@ Rapporter nøyaktig hvilke kommandoer og tester som ble kjørt, og hva de ga. Si
 eksplisitt fra om noe ikke er verifisert; ikke påstå at noe er verifisert uten
 et faktisk resultat fra økten.
 
-## PR-er
+## PR-er, kontroll og sammenslåing
 
-- Utvikle på egen gren, og send lenken til PR-en når den er opprettet.
-- Sjekk-inn-timer etter opprettet PR: maks 5 minutter — det tar sjelden lenger
-  før tester er ferdige og reviewere har sett på den.
+Autoritativt: `docs/pr-kontroll.md` — les den før du leverer en PR eller tar
+rollen som kontrollør.
+
+- Utvikle på egen gren, og send lenken til PR-en når den er opprettet. Følg CI
+  på egen PR til den er grønn (sjekk-inn maks 5 minutter).
+- Når PR-en er ferdig: marker den klar, avslutt eget PR-abonnement og meld fra
+  til kontrolltråden. Den kontrollerer uavhengig, sender funn tilbake og slår
+  sammen.
+- Ingen agent kontrollerer eller slår sammen en PR den selv har skrevet.
+- Eieren er ikke mellomledd i kontrollen: ikke be hen kontrollere, videresende
+  eller slå sammen. Hen spørres bare om det `docs/pr-kontroll.md` § 5 krever.
+- ChatGPT er eierens sparringspartner, ikke en kontrollport.
