@@ -41,7 +41,7 @@ filer kan aldri gi færre kontroller.
 | Én testfil, eller en testhjelper | testen selv / testene som bruker hjelperen |
 | SQL-testene eller `smoke-test.sql` | hurtigsjekkene, SQL-suiten |
 | Pushfunksjonen (`supabase/functions/`) | hurtigsjekkene (som kjører kryptografien og autentiseringen) |
-| Mobilskallet, `build.js`, `vercel.json` | hurtigsjekkene, bygget (Android-workflowene har egne stifiltre) |
+| Mobilskallet, `build.js`, `vercel.json` | hurtigsjekkene, bygget og de nettlesertestene som nevner fila — ikke hele nettlesersuiten: den kjører mot en lokal server uten Vercels headere og byggsteg, så den kan ikke se disse filene. Headerne dekkes av `security-headers`, bygget av `build-version` (begge hurtigsjekker). Android-workflowene har egne stifiltre |
 | **Databaseskjema og tilgangskontroll** (`setup.sql`, `users-and-sharing.sql`) | **alt** |
 | **Test- og utrullingsløpet selv** (`ci.yml`, `release.yml`, `.github/scripts/`, `run-all.sh`, `shard.js`, `drift-stempel.sql`) | **alt** |
 | **En fil ingen regel kjenner** | **alt** |

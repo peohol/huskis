@@ -803,8 +803,12 @@ try {
 
    GitHub-semantikken som modelleres:
      · en jobb uten statusfunksjon i `if` har `success() && (…)` foran
-     · success() = alle direkte `needs` ble «success» (en overhoppet eller
-       feilet avhengighet gjør den usann), cancelled() = runden er avbrutt
+     · success() = alle jobbene i kjeden BAKOVER ble «success» — ikke bare de
+       direkte `needs` (actions/runner#491): en overhoppet migrering gjør
+       success() usann for alt som ligger etter smoke-testen. Portene skal
+       virke under begge lesningene, så hver kombinasjon kjøres med begge
+       (`modell`: 'transitiv' = GitHubs, 'direkte' = den naive).
+       failure() tilsvarende; cancelled() = runden er avbrutt
      · strengsammenligning uten hensyn til store/små bokstaver; ulike typer
        sammenlignes som tall (null → 0, true → 1, 'true' → NaN) */
 function ifAv(jobb) {
@@ -859,6 +863,12 @@ const betingelse = Object.fromEntries(JOBBER.map((j) => {
   return [j, u === null ? 'success()' : harStatus ? u : `success() && (${u})`];
 }));
 const avhengigheter = Object.fromEntries(JOBBER.map((j) => [j, needsAv(relJobs[j])]));
+const forfedre = {};
+function forfedreAv(j) {
+  if (!forfedre[j]) forfedre[j] = [...new Set(avhengigheter[j].flatMap((d) => [d, ...forfedreAv(d)]))];
+  return forfedre[j];
+}
+const MODELLER = ['transitiv', 'direkte'];
 
 /* Topologisk rekkefølge — en jobb evalueres etter alle den venter på. */
 const rekkefølge = [];
@@ -871,15 +881,16 @@ const rekkefølge = [];
   }
 })();
 
-function simuler({ planUt, utfall, hendelse, hoppOverDeploy, avbrutt }) {
+function simuler({ planUt, utfall, hendelse, hoppOverDeploy, avbrutt, modell = 'transitiv' }) {
   const res = {};
   for (const j of rekkefølge) {
+    const kjede = modell === 'transitiv' ? forfedreAv(j) : avhengigheter[j];
     const ktx = {
       funksjon(f) {
         if (f === 'always') return true;
         if (f === 'cancelled') return avbrutt;
-        if (f === 'success') return !avbrutt && avhengigheter[j].every((d) => res[d] === 'success');
-        if (f === 'failure') return avhengigheter[j].some((d) => res[d] === 'failure');
+        if (f === 'success') return !avbrutt && kjede.every((d) => res[d] === 'success');
+        if (f === 'failure') return kjede.some((d) => res[d] === 'failure');
         throw new Error('ukjent funksjon ' + f);
       },
       verdi(sti) {
@@ -906,14 +917,14 @@ for (const migrer of SVAR) for (const smoke of SVAR) for (const deploy of ['true
   for (const [hendelse, hoppOverDeploy] of [['push', null], ['workflow_dispatch', false], ['workflow_dispatch', true]]) {
     for (let maske = 0; maske < utfallsRom; maske++) {
       const utfall = Object.fromEntries(kjørbare.map((j, k) => [j, (maske >> k) & 1 ? 'failure' : 'success']));
-      for (const avbrutt of [false, true]) {
+      for (const avbrutt of [false, true]) for (const modell of MODELLER) {
         const planUt = { migrer, smoke, deploy, push };
-        const r = simuler({ planUt, utfall, hendelse, hoppOverDeploy, avbrutt });
+        const r = simuler({ planUt, utfall, hendelse, hoppOverDeploy, avbrutt, modell });
         kombinasjoner++;
         const kjørte = (j) => r[j] !== 'skipped';
         const migreringOk = r.migrering === 'success' || (r.plan === 'success' && migrer === 'false');
         const portOk = r.plan === 'success' && r.tester === 'success' && r.smoke === 'success' && migreringOk;
-        const hvor = () => JSON.stringify({ planUt, utfall, hendelse, avbrutt, r });
+        const hvor = () => JSON.stringify({ modell, planUt, utfall, hendelse, avbrutt, r });
         if (kjørte('deploy') && !portOk) brudd.push('deploy uten grønn port: ' + hvor());
         if (kjørte('pushfunksjon') && !portOk) brudd.push('pushfunksjon uten grønn port: ' + hvor());
         if (kjørte('migrering') && !(r.plan === 'success' && r.tester === 'success' && migrer.toLowerCase() === 'true')) brudd.push('migrering uten grønne tester: ' + hvor());
@@ -931,7 +942,10 @@ check('portene holder i hver kombinasjon av plansvar og jobbutfall',
 /* …og de slipper faktisk gjennom det som skal ut. En port som aldri åpner
    er også feil — da når ingenting produksjon. */
 const alleGrønne = Object.fromEntries(rekkefølge.map((j) => [j, 'success']));
-const kjør = (planUt, hendelse = 'push') => simuler({ planUt, utfall: alleGrønne, hendelse, hoppOverDeploy: false, avbrutt: false });
+const checkHoved = check;
+for (const modell of MODELLER) {
+const kjør = (planUt, hendelse = 'push') => simuler({ planUt, utfall: alleGrønne, hendelse, hoppOverDeploy: false, avbrutt: false, modell });
+const check = (navn, ok, info) => checkHoved(`[${modell}] ${navn}`, ok, info);
 {
   const r = kjør({ migrer: 'true', smoke: 'true', deploy: 'true', push: 'true' });
   check('alt endret: migrering → smoke → stempel, deploy og pushfunksjon kjører',
@@ -950,7 +964,7 @@ const kjør = (planUt, hendelse = 'push') => simuler({ planUt, utfall: alleGrøn
 }
 {
   const r = simuler({ planUt: { migrer: 'true', smoke: 'true', deploy: 'true', push: 'true' },
-    utfall: Object.assign({}, alleGrønne, { migrering: 'failure' }), hendelse: 'push', hoppOverDeploy: false, avbrutt: false });
+    utfall: Object.assign({}, alleGrønne, { migrering: 'failure' }), hendelse: 'push', hoppOverDeploy: false, avbrutt: false, modell });
   check('feilet migrering: ingen smoke, ingen deploy, intet stempel',
     r.smoke === 'skipped' && r.deploy === 'skipped' && r['registrer-skjema'] === 'skipped' && r.pushfunksjon === 'skipped',
     JSON.stringify(r));
@@ -960,6 +974,13 @@ const kjør = (planUt, hendelse = 'push') => simuler({ planUt, utfall: alleGrøn
   check('planen svarte ikke på migreringen: ingenting når produksjon',
     r.smoke === 'skipped' && r.deploy === 'skipped', JSON.stringify(r));
 }
+{
+  const r = kjør({ migrer: 'false', smoke: 'true', deploy: 'false', push: 'true' });
+  check('bare pushfunksjonen endret: den publiseres etter smoke-testen, uten migrering',
+    r.migrering === 'skipped' && r.smoke === 'success' && r.pushfunksjon === 'success' && r.deploy === 'skipped',
+    JSON.stringify(r));
+}
+}
 
 /* Statisk, ved siden av: stempelet og lesingen av det. */
 const relKode = utenKommentarer(release);
@@ -968,11 +989,23 @@ check('planjobben leser stempelet i en read only-transaksjon',
 check('planjobben skriver aldri til databasen',
   !!relJobs.plan && !/drift-stempel\.sql|setup\.sql|users-and-sharing\.sql/.test(utenKommentarer(relJobs.plan)));
 const stempelJobber = JOBBER.filter((j) => /drift-stempel\.sql/.test(utenKommentarer(relJobs[j])));
-check('stempelet skrives bare av «registrer-skjema» og «pushfunksjon»',
-  JSON.stringify(stempelJobber.sort()) === JSON.stringify(['pushfunksjon', 'registrer-skjema']), stempelJobber.join(', '));
-check('«registrer-skjema» stempler databasen etter migrering OG smoke-test',
-  ['migrering', 'smoke'].every((d) => needsAv(relJobs['registrer-skjema']).includes(d)) &&
-  /komponent=database/.test(relJobs['registrer-skjema'] || ''));
+check('stempelet røres bare av migreringen, «registrer-skjema» og «pushfunksjon»',
+  JSON.stringify(stempelJobber.sort()) === JSON.stringify(['migrering', 'pushfunksjon', 'registrer-skjema']), stempelJobber.join(', '));
+{
+  const mig = utenKommentarer(relJobs.migrering || '');
+  const reg = utenKommentarer(relJobs['registrer-skjema'] || '');
+  check('migreringen registrerer seg som påbegynt FØR SQL-filene kjøres',
+    /handling=paabegynt/.test(mig) && mig.indexOf('handling=paabegynt') < mig.indexOf('supabase/setup.sql'));
+  check('migreringen er knyttet til kjøringen OG forsøket (run_id-run_attempt)',
+    /KJORING:\s*\$\{\{\s*github\.run_id\s*\}\}-\$\{\{\s*github\.run_attempt\s*\}\}/.test(mig) &&
+    /kjoring:\s*\$\{\{\s*steps\.migrer\.outputs\.kjoring\s*\}\}/.test(mig));
+  check('«registrer-skjema» BEKREFTER stempelet for kjøringen som migrerte — skriver det ikke fritt',
+    ['migrering', 'smoke'].every((d) => needsAv(relJobs['registrer-skjema']).includes(d)) &&
+    /handling=bekreft/.test(reg) && /komponent=database/.test(reg) &&
+    /KJORING:\s*\$\{\{\s*needs\.migrering\.outputs\.kjoring\s*\}\}/.test(reg) && !/handling=installert/.test(reg));
+  check('databasestempelet skrives aldri direkte (handling=installert brukes bare av pushfunksjonen)',
+    JOBBER.filter((j) => /handling=installert/.test(utenKommentarer(relJobs[j]))).join() === 'pushfunksjon');
+}
 check('pushfunksjonen stemples bare etter en faktisk publisering',
   /if:\s*steps\.push\.outputs\.publisert == 'true'/.test(relJobs.pushfunksjon || '') &&
   /komponent=push-send/.test(relJobs.pushfunksjon || '') &&

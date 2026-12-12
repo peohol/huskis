@@ -66,12 +66,23 @@ Stemplene ligger i `huskis_drift.installert`, skrevet av
 `supabase/drift-stempel.sql` — et eget skjema utenfor appens, uten tilgang for
 `anon`/`authenticated` og ikke eksponert gjennom API-et. Planen leser dem i en
 read only-transaksjon. Et stempel skrives bare ETTER en verifisert
-installasjon: `database` av jobben «Registrer verifisert skjema» når migreringen
-og smoke-testen begge er grønne, `push-send` av pushfunksjonsjobben etter en
-faktisk publisering. Derfor:
+installasjon: `push-send` av pushfunksjonsjobben etter en faktisk publisering,
+og `database` i to steg:
+
+1. Migreringsjobben sletter `database`-stempelet FØR SQL-en kjøres, og
+   registrerer kjøringen og forsøket som migrerer (`<run_id>-<run_attempt>`)
+   som påbegynt i `huskis_drift.paabegynt`.
+2. «Registrer verifisert skjema» bekrefter etter en grønn smoke-test — og det
+   lykkes bare hvis den påbegynte raden fortsatt er fra samme kjøring og
+   forsøk, med de samme filene. Har en annen kjøring migrert imellom, feiler
+   jobben, og ingen stempel skrives.
+
+Derfor:
 
 - en migrering som feilet, ble avbrutt eller stoppet i smoke-testen, etterlater
-  det gamle stempelet — neste release migrerer igjen
+  INGEN stempel — neste release migrerer igjen
+- en eldre release som kjøres på nytt etter at en nyere har migrert, kan ikke
+  stemple sine gamle filer over den nyere migreringen
 - en gjenoppretting av databasen fra backup tar med seg stempelet fra da, og
   migreres på nytt
 - usikkerhet gir alltid en migrering: et stempel som ikke kan leses, regnes som
@@ -345,10 +356,17 @@ ikke kan drive fra hverandre når noen justerer ett av tallene.
 10/20 sekunders pause. `lock_timeout=15s` gjør at en DDL som blir stående og
 vente gir opp raskt i stedet for å holde på låsene sine mens køen bygger seg
 opp. Holder det ikke, stopper releasen og deployen skjer ikke.
-Databasen kan da stå halvmigrert, og stempelet er det gamle. Fordi begge
-filene er idempotente, er responsen å kjøre releasen på nytt (Actions →
-«Release» → «Re-run failed jobs»), ikke å rette manuelt — og ellers migrerer
-neste release uansett. Den forrige frontenden er fortsatt i produksjon
+Databasen kan da stå halvmigrert, og stempelet er slettet. Fordi begge
+filene er idempotente, er responsen å kjøre releasen på nytt, ikke å rette
+manuelt — og ellers migrerer neste release uansett.
+
+**Hvilken release som kjøres på nytt.** «Re-run failed jobs» (Actions →
+«Release») er bare riktig for den NYESTE releasen på `main`. Er det kommet en
+nyere commit, start heller en ny release (Actions → «Release» → «Run
+workflow» på `main`): en gammel kjøring tar med seg gamle filer og en gammel
+plan. Stempelet tåler feilgrepet — en eldre kjøring får ikke bekreftet sin
+migrering over en nyere (ledd 0), så neste release migrerer — men den gamle
+kjøringen kan fortsatt kjøre gammel SQL eller publisere en gammel frontend. Den forrige frontenden er fortsatt i produksjon
 og fungerer, fordi skjemaendringer er additive
 ([`supabase/CLAUDE.md`](../supabase/CLAUDE.md)).
 

@@ -215,17 +215,32 @@ jobs:
     if: needs.plan.outputs.migrer == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # Kjøringen og forsøket som migrerte. Ved «Re-run failed jobs» beholder en
+    # grønn migrering utdataene fra forsøket som faktisk kjørte den.
+    outputs:
+      kjoring: ${{ steps.migrer.outputs.kjoring }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Kjør SQL-filene mot produksjonsdatabasen
+        id: migrer
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          FINGERAVTRYKK: ${{ needs.plan.outputs.fp_database }}
+          KJORING: ${{ github.run_id }}-${{ github.run_attempt }}
+          COMMIT: ${{ github.sha }}
         run: |
           if [ -z "$SUPABASE_DB_URL" ]; then
             echo "::error::Mangler secret SUPABASE_DB_URL. Legg den til under Settings → Secrets and variables → Actions."
             exit 1
           fi
+          # FØR SQL-en: slett databasestempelet og registrer denne kjøringen som
+          # den som migrerer (supabase/drift-stempel.sql). Bare den kan senere
+          # bekrefte stempelet — en eldre kjøring som kjøres på nytt, kan ikke.
+          psql "$SUPABASE_DB_URL" -X -v ON_ERROR_STOP=1 -v handling=paabegynt \
+            -v komponent=database -v fingeravtrykk="$FINGERAVTRYKK" -v commit="$COMMIT" \
+            -v kjoring="$KJORING" -f supabase/drift-stempel.sql
+          echo "kjoring=$KJORING" >> "$GITHUB_OUTPUT"
           # Migreringen kjører mot en LEVENDE database: appen poller get_my_doc
           # hvert 5. sekund, og en slik lesning kan havne i en låsesyklus med
           # DDL-en (som tar AccessExclusiveLock). Det skjedde 2026-08-01 —
@@ -301,7 +316,14 @@ jobs:
   registrer-skjema:
     name: Registrer verifisert skjema
     needs: [plan, migrering, smoke]
-    if: needs.plan.outputs.migrer == 'true'
+    # Eksplisitt status på HVER avhengighet, ikke GitHubs implisitte success():
+    # den ser på hele kjeden bakover, ikke bare `needs` (actions/runner#491).
+    if: >-
+      !cancelled()
+      && needs.plan.result == 'success'
+      && needs.migrering.result == 'success'
+      && needs.smoke.result == 'success'
+      && needs.plan.outputs.migrer == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -312,10 +334,13 @@ jobs:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
           FINGERAVTRYKK: ${{ needs.plan.outputs.fp_database }}
           COMMIT: ${{ github.sha }}
+          KJORING: ${{ needs.migrering.outputs.kjoring }}
         run: |
-          psql "$SUPABASE_DB_URL" -X -v ON_ERROR_STOP=1 \
+          # Feiler hvis en annen kjøring har migrert etter denne — da skrives
+          # intet stempel, og neste release migrerer.
+          psql "$SUPABASE_DB_URL" -X -v ON_ERROR_STOP=1 -v handling=bekreft \
             -v komponent=database -v fingeravtrykk="$FINGERAVTRYKK" -v commit="$COMMIT" \
-            -f supabase/drift-stempel.sql
+            -v kjoring="$KJORING" -f supabase/drift-stempel.sql
           echo "✅ Skjemaet ${FINGERAVTRYKK:0:12} er registrert som installert og verifisert."
 
   # ---- 3b. Web push-senderen ------------------------------------------
@@ -339,7 +364,13 @@ jobs:
   pushfunksjon:
     name: Web push-sender (Supabase Edge Function)
     needs: [plan, smoke]
-    if: needs.plan.outputs.push == 'true'
+    # Som for deployen: eksplisitt grønn smoke-test, ikke implisitt success()
+    # — den arver en overhoppet migrering gjennom smoke-jobben.
+    if: >-
+      !cancelled()
+      && needs.plan.result == 'success'
+      && needs.smoke.result == 'success'
+      && needs.plan.outputs.push == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -389,19 +420,27 @@ jobs:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
           FINGERAVTRYKK: ${{ needs.plan.outputs.fp_push }}
           COMMIT: ${{ github.sha }}
+          KJORING: ${{ github.run_id }}-${{ github.run_attempt }}
         run: |
-          psql "$SUPABASE_DB_URL" -X -v ON_ERROR_STOP=1 \
+          psql "$SUPABASE_DB_URL" -X -v ON_ERROR_STOP=1 -v handling=installert \
             -v komponent=push-send -v fingeravtrykk="$FINGERAVTRYKK" -v commit="$COMMIT" \
-            -f supabase/drift-stempel.sql
+            -v kjoring="$KJORING" -f supabase/drift-stempel.sql
 
   # ---- 4. Produksjonsdeploy -------------------------------------------
   # Bare når den kjørende appen faktisk er endret siden commit-en som kjører
-  # i produksjon nå (eller den ikke kan leses). `needs: smoke` uten
-  # `always()`/`!cancelled()`: deployen kjører ALDRI uten en grønn smoke-test.
+  # i produksjon nå (eller den ikke kan leses). Betingelsen krever en GRØNN
+  # smoke-test eksplisitt: deployen kjører aldri uten den. Den implisitte
+  # success() kan ikke brukes, fordi den arver en overhoppet migrering gjennom
+  # smoke-jobben og ville stoppet hver release uten skjemaendring.
   deploy:
     name: Produksjonsdeploy (Vercel)
     needs: [plan, smoke]
-    if: needs.plan.outputs.deploy == 'true' && (github.event_name == 'push' || inputs.hopp_over_deploy != true)
+    if: >-
+      !cancelled()
+      && needs.plan.result == 'success'
+      && needs.smoke.result == 'success'
+      && needs.plan.outputs.deploy == 'true'
+      && (github.event_name == 'push' || inputs.hopp_over_deploy != true)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: production
