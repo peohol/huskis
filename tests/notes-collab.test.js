@@ -33,6 +33,9 @@
     15. En fjern endring som kommer MIDT I EN IME-KOMPOSISJON tar verken det
         halvferdige ordet eller den andres tegn med seg
     16. Et LUKKET notat man mister tilgangen til ryddes også bort fra enheten
+    17. UTLOGGET MED KØEN STÅENDE (utløpt innlogging, fjern-utlogging, «Logg
+        ut»): køen blir liggende i kontoens post på enheten, og det som ble
+        skrevet offline når fram ved neste innlogging — ingen stille datatap
 
   Kjøres på BÅDE desktop- og mobil-viewport: editoren er pekeravhengig, og
   verktøylinjen bryter annerledes på en telefon.
@@ -578,10 +581,55 @@ async function migreringsløp(label) {
   await browser.close();
 }
 
+/* Utlogget MENS køen står. `SIGNED_OUT` kommer ikke bare fra «Logg ut»: en
+   fornyelse av innloggingen som feiler og en fjern-utlogging går samme vei.
+   Køen kan da være den eneste kopien av det som ble skrevet offline, så den
+   skal bli liggende i kontoens egen post og nå fram ved neste innlogging. */
+async function utloggingsløp(label) {
+  const browser = await chromium.launch();
+  const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 } });
+  const errs = [];
+  const { ids, db } = buildDB();
+  const A = await ctx.newPage();
+  A.on('pageerror', (e) => errs.push('A: ' + e.message));
+  const B = await ctx.newPage();
+  B.on('pageerror', (e) => errs.push('B: ' + e.message));
+  await loadAs(A, db, ids.uA, 'a@x.no', true);
+  await loadAs(B, db, ids.uB, 'b@x.no');
+  await åpne(A, ids.N);
+  await åpne(B, ids.N);
+  await runde(A, B);
+
+  await B.evaluate(() => window.HK_MOCK.setOffline(true));
+  await skrivVed(B, 0, 0, 'UTLOGGET ');
+  await B.evaluate(async () => {
+    await window.__huskis.client.auth.signOut({ scope: 'local' });
+  });
+  await B.waitForFunction(() => !window.__huskis.authUser, null, { timeout: 5000, polling: 50 });
+  const køPåDisk = (p, uid) => p.evaluate((u) =>
+    JSON.parse(localStorage.getItem('hk-note-ops:' + u) || '[]').length, uid);
+  const etterUt = { kø: await køPåDisk(B, ids.uB), loggen: await loggRader(A, ids.N) };
+  log(label + ' 26: utlogget med køen stående — køen blir liggende på enheten',
+    etterUt.kø > 0, JSON.stringify(etterUt));
+
+  // Samme konto logger inn igjen (fanen lastes på nytt — nettet er tilbake).
+  await loadAs(B, db, ids.uB, 'b@x.no');
+  await sync(B, () => JSON.parse(localStorage.getItem(
+    'hk-note-ops:' + window.__huskis.authUser.id) || '[]').length === 0);
+  await hent(A);
+  const fram = { a: await crdtTekst(A), kø: await køPåDisk(B, ids.uB) };
+  log(label + ' 27: …og det som ble skrevet offline når fram ved neste innlogging',
+    /^UTLOGGET /.test(fram.a) && /MIDT/.test(fram.a) && fram.kø === 0, JSON.stringify(fram));
+
+  log(label + ' (utlogging): ingen JS-feil', errs.length === 0, errs.slice(0, 3).join(' | '));
+  await browser.close();
+}
+
 (async () => {
   await run('desktop', { width: 1200, height: 900 }, false);
   await run('mobil', { width: 390, height: 780 }, true);
   await migreringsløp('migrering');
+  await utloggingsløp('utlogging');
   const ok = results.filter(Boolean).length;
   console.log('\n==== ' + ok + '/' + results.length + ' PASS ====');
   process.exit(ok === results.length ? 0 : 1);

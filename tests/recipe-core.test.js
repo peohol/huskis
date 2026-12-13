@@ -9,7 +9,8 @@
         og navn — og et ukjent ord etter mengden er en del av navnet.
      3. Porsjonsskalering: faktoren er valgt / opprinnelig, brøkstil svarer i
         brøk, desimaler rundes lesbart, spenn skaleres i begge ender, og en
-        mengde uten tall rører seg aldri. Det LAGREDE tallet endres ikke.
+        mengde uten tall rører seg aldri, og en mengde som finnes vises aldri
+        som «0». Det LAGREDE tallet endres ikke.
      4. Underinndelingene: ny linje på hovednivået, første underinndeling gjør
         eksisterende linjer til «Øvrige», «Øvrige» forsvinner når den er tom og
         går tilbake til hovednivået når den blir den eneste.
@@ -88,6 +89,13 @@ const pinch = { q: null, qs: 'en klype', u: '', t: 'salt' };
 log('en mengde uten tall rører seg aldri', R.formatAmount(pinch, 3, ',') === 'en klype');
 log('en ingrediens uten mengde vises uendret', R.ingredientText({ q: null, qs: '', u: '', t: 'salt etter smak' }, 2, ',') === 'salt etter smak');
 log('det lagrede tallet endres ikke av skaleringen', grams.q === 500 && half.q === 0.5);
+/* Fasit regnet for hånd: ⅛ × 1/10 = 0,0125 ≈ 0,01 og 0,5 × 1/200 = 0,0025 —
+   en mengde som finnes, skal aldri vises som «0». */
+log('⅛ ts skalert til en tidel er 0,01, ikke «0» (brøkstil)',
+  R.formatAmount({ q: 1 / 8, f: 1 }, 0.1, ',') === '0,01', R.formatAmount({ q: 1 / 8, f: 1 }, 0.1, ','));
+log('0,5 g skalert til 1/200 er 0,0025, ikke «0»',
+  R.formatAmount({ q: 0.5, f: 0 }, 1 / 200, ',') === '0,0025', R.formatAmount({ q: 0.5, f: 0 }, 1 / 200, ','));
+log('en mengde på null forblir 0', R.formatAmount({ q: 0, f: 0 }, 2, ',') === '0');
 log('en brøk som ikke er nær en pen brøk vises som desimaltall',
   R.formatAmount({ q: 1, f: 1 }, 0.29, ',') === '0,29', R.formatAmount({ q: 1, f: 1 }, 0.29, ','));
 

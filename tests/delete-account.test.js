@@ -246,6 +246,9 @@ async function run(label, vp, mobile) {
     // Lokale spor som skal ryddes med kontoen (skrives normalt av synken).
     localStorage.setItem('mine-lister-v1:' + uid, '{"universes":[]}');
     localStorage.setItem('hk-migrated:' + uid, '1');
+    // Notatenes samskrivingslager blir liggende ved utlogging, men ikke her.
+    ['hk-note-ops:', 'hk-note-crdt:', 'hk-note-draft:']
+      .forEach((k) => localStorage.setItem(k + uid, '[]'));
   }, ids.uD);
   const span = await swipeInfo(p);
   await swipe(p, span.right - span.left, kind);
@@ -287,6 +290,9 @@ async function run(label, vp, mobile) {
   log(label + ' 6: lokal cache og migreringsflagg er ryddet',
     await p.evaluate((uid) => !localStorage.getItem('mine-lister-v1:' + uid) &&
                               !localStorage.getItem('hk-migrated:' + uid), ids.uD));
+  log(label + ' 6: notatenes kø, kopier og utkast er ryddet',
+    await p.evaluate((uid) => ['hk-note-ops:', 'hk-note-crdt:', 'hk-note-draft:']
+      .every((k) => localStorage.getItem(k + uid) === null), ids.uD));
 
   /* ---------- 7) Den slettede kontoen kommer ikke inn igjen ---------- */
   await p.locator('#auth-email').fill('d@x.no');
