@@ -48,10 +48,9 @@ leses på nytt bare ved en uttrykkelig oppdatering. Vesentlige avvik:
 
 - **§ 5 Admin-UI:** Huskis har ingen administratorrolle; § 5 gjelder ikke.
 - **§ 8 Forhåndsvisninger:** Vercel lager fortsatt en preview for hver push til
-  en gren. Overgangen til previews bare ved behov er en egen oppgave (Issue
-  «Vercel-preview bare når eieren skal se en UI-endring»).
+  en gren; previews bare ved behov er en egen oppgave (#212).
 - **§ 7 Samtidige endringer:** oppskrifter har én vinner per dokument, uten
-  varsel og uten historikk (Issue «Samtidige redigeringer av samme oppskrift»).
+  varsel og uten historikk (#211).
 
 ## Brukerens arbeid og data
 
