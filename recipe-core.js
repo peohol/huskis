@@ -219,10 +219,15 @@
   // ikke «333,3333 g». Uskalerte mengder vises med inntil tre desimaler, så
   // det brukeren skrev står igjen.
   function formatDecimal(n, scaled, dec) {
-    if (!scaled) return trimNum(n, 3, dec);
-    if (n >= 100) return trimNum(Math.round(n), 0, dec);
-    if (n >= 10) return trimNum(n, 1, dec);
-    return trimNum(n, 2, dec);
+    var s;
+    if (!scaled) s = trimNum(n, 3, dec);
+    else if (n >= 100) s = trimNum(Math.round(n), 0, dec);
+    else if (n >= 10) s = trimNum(n, 1, dec);
+    else s = trimNum(n, 2, dec);
+    // En mengde som finnes, rundes aldri ned til «0»: da vises de to første
+    // gjeldende sifrene i stedet («0,0025 g»).
+    if (s === '0' && n > 0) s = trimNum(n, Math.min(20, 1 - Math.floor(Math.log10(n))), dec);
+    return s;
   }
   // Brøkstil: nærmeste åttedel eller tredjedel, når den er nær nok. Ellers et
   // desimaltall — en brøk som er feil er verre enn et tall som er riktig.
@@ -236,7 +241,7 @@
     });
     if (best.d > 0.02) return formatDecimal(n, true, dec);
     if (best.f[0] === 1) { whole += 1; return String(whole); }
-    if (!best.f[1]) return String(whole);
+    if (!best.f[1]) return whole ? String(whole) : formatDecimal(n, true, dec);
     return whole ? whole + best.f[1] : best.f[1];
   }
   function formatNumber(n, frac, scaled, dec) {

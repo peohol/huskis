@@ -153,7 +153,7 @@ check('…og fortsatt hver sin buildId', e.version.buildId !== d.version.buildId
 
 // 6) Kun appen publiseres.
 const names = fs.readdirSync(outA);
-['tests', 'docs', 'supabase', 'build.js', 'vercel.json', 'CLAUDE.md', 'TODO.md']
+['tests', 'docs', 'supabase', 'build.js', 'vercel.json', 'CLAUDE.md', 'AGENTS.md', 'TODO.md']
   .forEach((n) => check('publiserer ikke ' + n, names.indexOf(n) === -1));
 /* Byggetooling er IKKE web-assets. `dist/` er det som serveres fra huskis.no;
    npm-manifestet, lockfila, Capacitor-konfigurasjonen og de native prosjektene

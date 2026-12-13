@@ -8,7 +8,8 @@ fremdrift og neste steg.
 Ved motstrid gjelder det dokumentet som er merket autoritativt for feltet — og
 `rettigheter-og-deling.md` går foran alle andre i rettighetsspørsmål.
 
-Hvordan en oppgave blir til en sammenslått PR — rollene, den uavhengige
+Agentenes varige instrukser står i [`AGENTS.md`](../AGENTS.md). Hvordan en
+oppgave blir til en sammenslått PR — rollene, den uavhengige
 kontrollen, sammenslåingen og når eieren må spørres — står i
 [pr-kontroll.md](pr-kontroll.md).
 

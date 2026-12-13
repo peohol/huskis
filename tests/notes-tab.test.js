@@ -11,7 +11,8 @@
        av/på-brytere — og tastatur, `aria-selected` og rullende `tabIndex`
        følger med
     2. Lister-fanen er funksjonelt uendret (ingen regresjon): kort, rader og
-       nav-modalen står som før når man kommer tilbake
+       nav-modalen står som før når man kommer tilbake — og hver fane husker
+       sin egen rulleposisjon (2b)
     3. Bokhylle > Notatbok > Notat: oppretting og omdøping fra navigasjonen,
        bokhyllehodet som TREKKSPILL (modalen lukkes ikke), og «Frie notater»
        som den eksplisitte veien til bokhyllens egen plass
@@ -713,6 +714,29 @@ async function run(navn, viewport, touch) {
   const navOk = await p.evaluate(() => document.querySelectorAll('#nav-board .uni-card').length);
   await p.evaluate(() => window.__huskis.closeNavModal());
   log(navn + ': nav-modalen for områder/mapper virker som før', navOk === 1, 'områdekort: ' + navOk);
+
+  /* ---------- 2b. Hver fane husker sin egen rulleposisjon ----------
+     Fanene deler vinduets rulling. Plassen under siden gjør begge fanene
+     høye nok til å rulle, uansett hvor lite innhold fiksturen har. */
+  const rull = await p.evaluate(async () => {
+    const H = window.__huskis;
+    const vent = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 50)));
+    document.body.style.paddingBottom = '3000px';
+    window.scrollTo(0, 900); await vent();
+    H.setMainTab('notes'); await vent();
+    const notaterFørst = window.scrollY;
+    window.scrollTo(0, 400); await vent();
+    H.setMainTab('lists'); await vent();
+    const lister = window.scrollY;
+    H.setMainTab('notes'); await vent();
+    const notater = window.scrollY;
+    H.setMainTab('lists'); await vent();
+    window.scrollTo(0, 0);
+    document.body.style.paddingBottom = '';
+    return { notaterFørst, lister, notater };
+  });
+  log(navn + ': hver fane husker sin egen rulleposisjon (2b)',
+    rull.notaterFørst === 0 && rull.lister === 900 && rull.notater === 400, JSON.stringify(rull));
 
   /* ---------- 11. DnD: omrokering av notatkort ---------- */
   await p.click('#tab-notes');

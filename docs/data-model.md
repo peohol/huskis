@@ -159,6 +159,9 @@ sin mappe. `activeGroups`-minnet er alltid per enhet (synkes aldri).
 
 **Hovedbryteren (`Lister ↔ Notater ↔ Oppskrifter`) er per ENHET og synkes ikke** — den ligger i
 `localStorage['huskis-tab']`. Hvilken fane man sist så på er ikke innhold.
+Hver fane husker sin egen rulleposisjon mens appen er åpen (kun i minnet):
+fanene deler vinduets rulling, og et fanebytte setter den tilbake der man sist
+var i fanen man kommer til.
 
 Oppskriftene ligger i de samme `state.noteProjects`/`state.notes` som
 notatene, merket `kind: 'recipe'`, med oppskriftsdokumentet i `note.recipe`

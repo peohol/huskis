@@ -19954,19 +19954,24 @@
     delete all[id];
     writeJsonStore(noteSnapKey(), all);
   }
-  /* Ved utlogging skal INGEN del av forrige brukers notater bli liggende: både
-     køen og de lokale kopiene tilhører kontoen, ikke enheten. */
+  /* Ved utlogging tømmes MINNET: ingenting av forrige brukers notater skal
+     leses av den som logger inn etterpå. Enhetens lagring er derimot nøklet per
+     konto, som resten av bufferen, og blir LIGGENDE. Køen og de strandede
+     utkastene kan være den eneste kopien av noe brukeren skrev, og en utløpt
+     innlogging (`SIGNED_OUT` fra en fornyelse som feilet) eller en
+     fjern-utlogging skal ikke kunne bli et datatap — samme konto får dem igjen
+     ved neste innlogging (`cloudStart`), og radene bærer sine egne id-er, så det
+     som alt hadde nådd fram ikke legges inn to ganger. Kontosletting fjerner dem
+     (`noteCollabKeys`). */
   function clearNoteCollabStore() {
-    const opsKey = noteOpsKey(); const snapKey = noteSnapKey();
-    const draftKey = noteDraftKey();
-    noteOps = []; noteOpsBlocked = false; noteDrafts = [];
-    try { localStorage.removeItem(draftKey); } catch (e) { /* ignore */ }
+    noteOps = []; noteOpsBlocked = false; noteDrafts = []; noteDraftsUnsaved = false;
+    clearTimeout(noteOpsTimer); noteOpsTimer = null;
     // Merket over «hvilken tilstand har vi alt bedt om et bilde av» hører til
     // kontoen, ikke enheten.
     noteVersionLast = { id: null, sig: '' };
     stopNoteVersionClock();
-    try { localStorage.removeItem(opsKey); localStorage.removeItem(snapKey); } catch (e) { /* ignore */ }
   }
+  const noteCollabKeys = () => [noteOpsKey(), noteSnapKey(), noteDraftKey()];
 
   /* ---- Push: køen inn i loggen ----
      Radene sendes PER NOTAT og i én RPC, slik at en tømt offline-kø enten
@@ -24714,6 +24719,10 @@
     recipes: ['topbar-row-recipes', 'recipes-board', 'recipes-dock'],
   };
   let activeMainTab = 'lists';
+  /* Hver fane har sin egen rulleposisjon. Fanene deler vinduets rulling, så
+     uten dette kom man tilbake til Lister der man sist var i Notater. Kun i
+     minnet: ved oppstart begynner alle øverst. */
+  const mainTabScroll = Object.create(null);
 
   function readMainTab() {
     try {
@@ -24723,7 +24732,10 @@
   }
   function setMainTab(tab, opts) {
     opts = opts || {};
+    const prevTab = activeMainTab;
     activeMainTab = MAIN_TABS.indexOf(tab) > -1 ? tab : 'lists';
+    const tabChanged = activeMainTab !== prevTab;
+    if (tabChanged) mainTabScroll[prevTab] = window.scrollY || 0;
     if (!opts.silent) {
       try { localStorage.setItem(MAIN_TAB_KEY, activeMainTab); } catch (e) { /* ignore */ }
     }
@@ -24738,6 +24750,7 @@
     else if (activeMainTab === 'recipes') renderRecipes();
     else renderBoard();
     syncTopChrome();
+    if (tabChanged) window.scrollTo(0, mainTabScroll[activeMainTab] || 0);
   }
   function wireMainTabs() {
     if (!mainTabsEl) return;
@@ -25804,6 +25817,7 @@
     delSwipeIcon.classList.add('shake');
     const uid = authUser.id;
     const cache = cacheKey();
+    const noteKeys = noteCollabKeys();
     const { error } = await acli().rpc('delete_account');
     if (error) {
       // Kontoen står — vis hvorfor, og la feltet kunne sveipes på nytt.
@@ -25827,6 +25841,7 @@
     try {
       localStorage.removeItem(cache);
       localStorage.removeItem('hk-migrated:' + uid);
+      noteKeys.forEach((k) => localStorage.removeItem(k));
     } catch (e) { /* ignore */ }
   }
 
@@ -30242,8 +30257,10 @@
     // ikke stå igjen og påstå noe om en konto som ikke er logget inn lenger.
     schemaMismatchLogged.clear();
     rejectCounts.clear();
-    // Samskrivingen tilhørte den utloggede kontoen: økten stenges, og både køen
-    // og de lokale kopiene av notatinnholdet fjernes fra enhetens lagring.
+    // Samskrivingen tilhørte den utloggede kontoen: økten stenges og minnet
+    // tømmes. Køen og kopiene blir liggende i kontoens egen post på disken —
+    // med de siste tastetrykkene fra en åpen editor lest inn først.
+    try { noteLiveFlush(); } catch (e) { /* ignore */ }
     closeNoteLive();
     clearNoteCollabStore();
     syncStatus.stop();

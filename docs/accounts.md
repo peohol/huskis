@@ -230,9 +230,12 @@ indeksoppslag på økt-id-en fra tokenet. Er den `false`, går klienten samme ve
 som en vanlig utlogging — i praksis innen én synk-runde (5 s).
 
 **Fjern-utlogging er ikke datatap.** Nedriggingen er NØYAKTIG `logout()`:
-synken stoppes, minnet tømmes, og den brukerspesifikke bufferen på disken blir
-liggende. Lokale endringer som ennå ikke er synket ligger i den posten og kommer
-tilbake ved neste innlogging. Beskjeden («Du ble logget ut fra en annen enhet.»)
+synken stoppes, minnet tømmes, og de brukerspesifikke postene på disken blir
+liggende — bufferen, og notatenes samskrivingskø, lokale kopier og strandede
+utkast. Lokale endringer som ennå ikke er synket ligger der og kommer tilbake
+ved neste innlogging på samme konto. Det samme gjelder alle andre veier til
+`SIGNED_OUT` (en utløpt innlogging, vanlig «Logg ut»): bare kontosletting
+fjerner postene. Vokter: `tests/notes-collab.test.js` (utloggingsløpet). Beskjeden («Du ble logget ut fra en annen enhet.»)
 males på innloggingssiden via `authNotice`, som kontoslettingens kvittering.
 
 `session_ok` er `true` når økt-claimet mangler. En manglende opplysning er ikke
@@ -425,8 +428,9 @@ Klientsiden ligger i tre deler, alle i notat-seksjonen i `app.js`:
   lagret i enhetens lagring (`hk-note-ops:<uid>`) ved siden av en lokal kopi av
   CRDT-en (`hk-note-crdt:<uid>`). Køen rir på den SAMME synk-runden som resten
   (`cloudCycle` kaller `pushNoteOps` først), så den får pollets kadens og
-  reconnect-en gratis. Begge nøklene tømmes ved utlogging, og for ett enkelt
-  notat når tilgangen til det forsvinner.
+  reconnect-en gratis. Begge nøklene er per konto og blir liggende ved
+  utlogging (se «Fjern-utlogging er ikke datatap»); de fjernes ved
+  kontosletting, og for ett enkelt notat når tilgangen til det forsvinner.
 - **Historikken** (`note_versions`) lagres IKKE på enheten. Den hentes ved behov
   og skrives bare når enheten har nett — et øyeblikksbilde er en rad på kontoen,
   og en kø av dem ville vært enda en kopi av innholdet i enhetens lagring.
@@ -442,8 +446,8 @@ Klientsiden ligger i tre deler, alle i notat-seksjonen i `app.js`:
   først — men bare for notater uten rader i køen, for de andre kopiene er ikke
   en hurtigbuffer, men grunnlaget de ventende radene er laget mot. Går
   skrivingen fortsatt ikke, kastes ingenting, og teksten blir stående i
-  editoren. Nøkkelen tømmes ved utlogging, og for ett enkelt notat når tilgangen
-  til det forsvinner — som de to andre.
+  editoren. Nøkkelen ryddes som de to andre: ved kontosletting, og for ett
+  enkelt notat når tilgangen til det forsvinner.
 
 **Lagringsstatusen i editoren** er avledet av nettopp dette: står det rader i
 køen, sier den «Lagrer …»; kommer de ikke fram, «Lagret på denne enheten»; og

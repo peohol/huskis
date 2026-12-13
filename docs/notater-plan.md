@@ -327,8 +327,10 @@ den vanlige synk-runden, og raden fjernes først når serveren har bekreftet
 bildet. Køen har INGEN øvre grense — hver rad er den eneste kopien av noe
 brukeren har skrevet, og et tak måtte kastet den eldste — og forsøket på nytt
 bruker køradens egen id, så et bilde serveren alt har lagret ikke legges inn en
-gang til. Køen ryddes som resten av notatlagringen: ved utlogging, og for et
-notat når tilgangen til det forsvinner.
+gang til. Køen ryddes som resten av notatlagringen: ved kontosletting, og for
+et notat når tilgangen til det forsvinner. En utlogging — også en utløpt
+innlogging eller en fjern-utlogging — rører den ikke; samme konto får den igjen
+ved neste innlogging.
 
 **Og sier enhetens lagring nei, ofres hurtigbufferen for utkastet — men bare
 den delen som VIRKELIG er en hurtigbuffer.** En lokal kopi av CRDT-en er noe

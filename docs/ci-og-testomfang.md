@@ -16,7 +16,7 @@ regresjoner kontrolleres fortsatt fullt.
 
 | Hvem | Kjører | Kjører IKKE |
 |---|---|---|
-| Arbeidstråden, under utvikling | de målrettede testene for det endringen berører, og de tilgrensende brukerflytene (tabellen «Verifisering» i `CLAUDE.md`). UI-endringer prøves i ekte nettleser | hele suiten rutinemessig. En ny commit krever ikke at alle lokale kontroller gjentas når testgrunnlaget deres er uendret |
+| Arbeidstråden, under utvikling | de målrettede testene for det endringen berører, og de tilgrensende brukerflytene (tabellen under). UI-endringer prøves i ekte nettleser | hele suiten rutinemessig. En ny commit krever ikke at alle lokale kontroller gjentas når testgrunnlaget deres er uendret |
 | Kontrolløren | en uavhengig vurdering av diffen mot mål, akseptansekriterier og prosjektreglene; egne tester der vurderingen avdekker et selvstendig behov | de samme testene som allerede er dokumentert kjørt, uten en grunn |
 | CI på PR-en | omfanget planen under velger ut fra PR-ens SAMLEDE endringer | — |
 | CI etter merge | tester bare det som ikke allerede er testet for nøyaktig den samme koden | — |
@@ -25,6 +25,29 @@ regresjoner kontrolleres fortsatt fullt.
 Den fulle suiten kjøres altså ikke rutinemessig av både arbeidstråd,
 kontrollør og CI. Den kjøres av CI når endringen krever det, hver uke, og for
 hånd når noen ber om det (Actions → «Tester» → «Run workflow» er alltid full).
+
+### Arbeidstrådens minste troverdige verifikasjon
+
+| Endringen gjelder | Verifisering |
+|---|---|
+| Dokumentasjon/kommentarer | ingen nettlesertest |
+| SQL i `supabase/` | SQL-testsuiten — `supabase/CLAUDE.md` |
+| Avgrenset klientlogikk | de(n) relevante testen(e) i `tests/` |
+| Brukerrettet UI | ekte nettleser (Playwright), + skjermbilde ved visuell endring |
+| Responsiv eller pekeravhengig oppførsel | både desktop- og mobil-viewport |
+| Auth, synk eller deling | mock-backend (`?mock=1`) + den relevante flerbrukerflyten |
+| Varsler, planen framover eller de eksterne kanalene | `node tests/push-crypto.test.js` + `tests/notif-plan.test.js`, `tests/notif-channels.test.js`, `tests/notif-modal.test.js`, `tests/notif-native-devices.test.js`, `tests/android-alarm-queue.test.js` og SQL-suiten (`test-push.sql`, `test-native-notif.sql`) |
+| Deploy, caching, build-output | `node build.js` og `node tests/build-version.test.js` |
+| Capacitor, `android/`, npm-tooling | `node tests/capacitor-android.test.js` + `node tests/build-version.test.js`, og Android debug-APK-workflowen |
+| De native varslene på en ekte enhet | `node tests/android-alarm-queue.test.js` + enhetsrunden `node tests/android-device.js` (krever en tilkoblet enhet; CI kjører den på en emulator) |
+| Sikkerhetsheadere, CSP, tredjepartsressurser | `node tests/security-headers.test.js` + `node tests/csp-enforced.test.js` |
+| Releaseprosessen og CI (workflows, `.github/scripts/`, `vercel.json`, smoke-test) | `node tests/release-pipeline.test.js` + `node tests/ci-omfang.test.js` + `node tests/db-contract.test.js`, og SQL-suiten hvis `smoke-test.sql` eller `drift-stempel.sql` er endret |
+
+Regnestykker og faglige regler (porsjonsskalering og mengder, datoer, tidssoner
+og sommertid, fristinvarianten, rettighetene) testes mot en fasit regnet
+UAVHENGIG av koden — kjente eksempler eller egne regnestykker skrevet inn i
+testen, ikke koden kjørt på nytt — og med tilfellene der forutsetningen for et
+gyldig svar mangler (ingen porsjoner, ingen frist, ingen rolle).
 
 ## Planen: hvilke kontroller en endring trenger
 
