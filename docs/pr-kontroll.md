@@ -131,8 +131,10 @@ er et reelt valg etter § 5.
 Kontrolltråden slår sammen uten å be eieren om et nytt ja når alt dette holder:
 
 - PR-en er betrodd: gren i `peohol/huskis`, fra en prosjekttråd, innenfor et
-  oppdrag. Ikke utkast, ingen `do-not-merge`-etikett, avhengighetene er slått
-  sammen først.
+  oppdrag. Ikke utkast, avhengighetene er slått sammen først.
+- Ingen `do-not-merge`- eller `krever menneskelig godkjenning`-etikett. Er en av
+  dem fjernet underveis, skal grunnlaget (eierens svar, oppdraget eller
+  koordinatorens begrunnelse etter § 5) være lenket i PR-en.
 - Siste beslutning er «Godkjent» for den nåværende head-SHA-en, og ingen
   vesentlige funn (også Codex') står åpne.
 - Sjekkene på head-SHA-en er grønne.
@@ -168,17 +170,19 @@ undersøkt og avklart med koordinatoren (`AGENTS.md`, «Fullmakter og fremdrift�
 **Eierens uttrykkelige ja kreves før sammenslåing** (eller før handlingen, når
 den ikke går gjennom en PR) når endringen:
 
-- kan slette eller irreversibelt endre eksisterende brukerdata — i databasen
-  eller lokalt på brukernes enheter — eller krever dataoperasjoner direkte i
-  produksjonsdatabasen
+- kan føre til at brukerdata går tapt eller ikke kan hentes igjen — i
+  databasen eller på enhetene — ut over sletting brukeren selv gjør, eller
+  krever dataoperasjoner direkte i produksjonsdatabasen
 - endrer hvem som kan se eller endre andres data, ut over det eieren har bestilt
 - endrer sikkerhetsmodellen (innlogging, roller, RLS-modellen) eller svekker
-  sikkerhet eller personvern
+  sikkerhet eller personvern; nye tabeller, policyer og RPC-er etter dagens
+  mønster er ikke en endring av modellen
 - endrer hemmeligheter og nøkler, eller sikkerhets- og innloggingsinnstillinger
   i produksjon
 - publiserer der det kreves særskilt tillatelse, som Google Play og App Store
 - utvider agentenes fullmakter eller svekker den uavhengige kontrollen
-- er merket `krever menneskelig godkjenning`
+- har eller har hatt etiketten `krever menneskelig godkjenning`, uten at
+  eierens svar er lenket i PR-en
 
 **Ingen grunn til å vente** på eieren:
 
@@ -187,8 +191,10 @@ den ikke går gjennom en PR) når endringen:
 - sikkerhetsforbedringer innenfor dagens modell
 - ordinære migreringer: additive og idempotente, testet i SQL-suiten (også mot
   gammelt og halvmigrert skjema), tåler eldre klienter — også Android-apper som
-  ikke er oppdatert — og sletter eller omskriver ikke eksisterende brukerdata
+  ikke er oppdatert — og fører ikke til tap av eksisterende data
   ([`supabase/CLAUDE.md`](../supabase/CLAUDE.md))
+- tapsfrie utfyllinger og formatoverganger, også av lokal tilstand og synk,
+  testet mot data fra eldre versjoner
 - reversible innstillinger i Supabase eller Vercel som oppdraget trenger, og
   som ikke rører data, hemmeligheter eller tilgang — dokumentert i PR-en
 
@@ -212,7 +218,8 @@ en sperre, og hva som gjenstår, konsekvensen og hva du anbefaler.
   Skriv i PR-en hva eieren skal ta stilling til eller teste. Skal UI vurderes,
   gi lenken til Vercel-previewen for grenen; den bruker produksjonsdatabasen og
   passer bare når ingen ny migrering trengs. Etiketten fjernes når eieren har
-  svart, med lenke til svaret.
+  svart, med lenke til svaret. Koordinatoren kan fjerne en etikett som er satt
+  uten grunnlag, med begrunnelse i PR-en, men aldri en eieren har bedt om.
 - `do-not-merge` betyr at PR-en ikke skal slås sammen nå: oppdraget er utredning
   eller prototype, eller eieren har bedt om å holde den åpen. Den fjernes bare
   når eieren eller oppdraget sier det.

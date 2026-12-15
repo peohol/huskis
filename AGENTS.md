@@ -91,9 +91,7 @@ Mekanikken står i `docs/accounts.md` (synk, lagringsstatus, operasjonskø) og
   noe annet (utrede, prototype, holde PR-en åpen).
 - Ved tvil: undersøk bestillingen, vedtakene, koden og dokumentene, prøv
   løsningen og avklar med koordinatoren. Eieren spørres bare om det
-  `docs/pr-kontroll.md` § 5 lister, én gang per beslutning, med den konkrete
-  regelen, beslutningen eller sperren og en anbefaling. En avklart beslutning
-  legges ikke frem igjen uten vesentlig endrede forutsetninger.
+  `docs/pr-kontroll.md` § 5 lister, og slik § 5 beskriver.
 - **Ingen fremdrift etter to–tre forsøk** (samme test eller CI-feil, samme funn,
   samme blokkering): stopp, finn årsaken og endre fremgangsmåte. Står det fast,
   meld fra til koordinatoren med det du har prøvd — ikke prøv det samme igjen.
