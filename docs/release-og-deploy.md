@@ -200,6 +200,9 @@ En preview bygges av samme `build.js` og peker på det samme Supabase-prosjektet
 som produksjon (`config.js`), så en preview har ikke egne produksjonsdata og
 skal ikke brukes til å teste et skjema som ennå ikke er migrert. Vil du se en
 endring uten å røre ekte data, bruk mock-backenden: `?mock=1`.
+Agentene kontrollerer UI selv på den måten; eieren får en preview-lenke bare
+når en vurdering før sammenslåing faktisk kreves
+([`pr-kontroll.md`](pr-kontroll.md) § 5).
 
 Nettopp derfor er preview-deployen det ene bygget som beholder testmodusen:
 `build.js` fjerner den fra alle andre bygg, men lar den stå når Vercel setter
