@@ -138,4 +138,40 @@ Deno.test('angring som ville slettet for godt (søppelkassen tømmes straks), kr
   assert(!ok.isError && ok.undone >= 1, json(ok));
 });
 
+Deno.test('angre en gjenoppretting av en mappe: senere arbeid i en liste inni, på et hvilket som helst nivå, stopper angringen', opts, async () => {
+  const { u, c, folderId } = await oppsett('dyp');
+  const annen = await connect(u, undefined, undefined, 'Annen');
+  for (const hva of ['nytt punkt', 'endret punkt']) {
+    const l = await tool(c.access, 'create_list', { name: 'Inni ' + hva, folder_id: folderId, items: ['melk'] });
+    const melk = (await tool(c.access, 'get_content', { id: l.created.id })).items[0].id;
+    const p = await tool(c.access, 'trash_content', { ids: [folderId] });
+    await tool(c.access, 'trash_content', { ids: [folderId], confirm_token: p.confirm_token });
+    const r = await tool(c.access, 'restore_content', { ids: [folderId] });
+    assert(!r.isError, json(r));
+    const op = hva === 'nytt punkt'
+      ? { list_id: l.created.id, add: ['brød'] }
+      : { list_id: l.created.id, operations: [{ op: 'update', id: melk, text: 'lettmelk' }] };
+    const w = await tool(annen.access, 'manage_list_items', op);
+    assert(!w.isError, json(w));
+    const und = await tool(c.access, 'undo_agent_action', {});
+    eq(und.error?.code, 'undo_conflict', `${hva}: stopper: ` + json(und));
+    assert(!(await tool(c.access, 'get_content', { id: folderId })).in_trash, `${hva}: mappen står`);
+  }
+});
+
+Deno.test('delvis angring: et punkt brukeren har flyttet, er senere arbeid — lista står', opts, async () => {
+  const { u, c, folderId } = await oppsett('stokk');
+  const l = await tool(c.access, 'create_list', { name: 'Stokk', folder_id: folderId, items: ['a', 'b', 'c'] });
+  const items = (await tool(c.access, 'get_content', { id: l.created.id })).items;
+  const cId = items.find((i: any) => i.text === 'c').id;
+  const annen = await connect(u, undefined, undefined, 'Annen');
+  const mv = await tool(annen.access, 'manage_list_items', { list_id: l.created.id, operations: [{ op: 'move', id: cId, position: 'start' }] });
+  assert(!mv.isError, json(mv));
+  const und = await tool(c.access, 'undo_agent_action', { partial: true });
+  assert(!und.isError && und.conflicts.some((x: any) => x.id === cId), 'det flyttede punktet er i konflikt: ' + json(und));
+  const g = await tool(c.access, 'get_content', { id: l.created.id });
+  assert(!g.in_trash, 'lista står: ' + json(g));
+  eq(g.items.map((i: any) => i.text), ['c'], 'det flyttede punktet står synlig');
+});
+
 Deno.test({ name: 'rydd', ...opts, fn: async () => { await sql.end(); await closeDb(); } });

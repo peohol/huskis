@@ -9393,7 +9393,7 @@
     confirmTitleEl.textContent = opts.title || 'Bekreft';
     confirmMsgEl.textContent = opts.message || '';
     confirmOkBtn.textContent = opts.okLabel || 'OK';
-    confirmCancelBtn.textContent = opts.cancelLabel || 'Avbryt';
+    confirmCancelBtn.textContent = opts.cancelLabel || tr('common.cancel');
     // Grønn OK når handlingen ikke er destruktiv (danger: false), ellers rød.
     confirmOkBtn.className = 'btn btn-solid ' + (opts.danger === false ? 'btn-accent' : 'btn-red');
     confirmModalEl.hidden = false;
