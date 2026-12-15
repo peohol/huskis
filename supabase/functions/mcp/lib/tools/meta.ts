@@ -30,14 +30,15 @@ const undo: ToolDef = {
       id = r[0].id;
     }
     // Tilkoblingens fullmakter og avgrensning slik de er NÅ — ikke da handlingen ble gjort.
-    // Uten «redigere» kan bare en handling som KUN endret påminnelser angres
-    // (hver oppføring krever da «påminnelser»). Avgjøres FØR angringen, så
-    // verken avgrensningen eller søppelkassevakten rekker å røre noe annet.
+    // Uten «redigere» kan bare en handling som KUN endret påminnelser angres,
+    // og da kreves «påminnelser». Avgjøres FØR angringen, så verken
+    // avgrensningen, delvis angring eller søppelkassevakten rekker å røre
+    // noe annet eller markere handlingen som angret.
     if (!ctx.grant.perms.includes('edit')) {
       const r: Row[] = await ctx.system(() => ctx.t`select undo from public.mcp_activity
         where id = ${id} and grant_id = ${ctx.grant.id}`);
       const entries: Row[] = r[0]?.undo?.entries || [];
-      if (!entries.length || !entries.every((e) => e.op === 'reminder')) ctx.need('edit');
+      ctx.need(entries.length && entries.every((e) => e.op === 'reminder') ? 'reminders' : 'edit');
     }
     const m = await ctx.model();
     const guard = { need: (p: string) => ctx.need(p), sees: (oid: string) => !!m.get(oid) };

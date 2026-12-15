@@ -156,6 +156,21 @@ Deno.test('påminnelser: en tilkobling med bare «påminnelser» kan angre sine 
   eq((await sql`select undone_at from public.mcp_activity where id = ${act}`)[0].undone_at, null, 'ikke markert som angret');
 });
 
+Deno.test('påminnelser: uten «påminnelser» kan en påminnelse ikke angres — heller ikke delvis utenfor avgrensningen', opts, async () => {
+  const { u, tannlege } = await oppsett('pm-bare-les');
+  const p = await connect(u, ['read', 'reminders']);
+  const ny = await sett(p.access, { target_id: tannlege, relative_to: 'due' });
+  assert(!ny.isError, json(ny));
+  const act = (await sql`select id from public.mcp_activity where grant_id = ${p.grantId} order by created_at desc limit 1`)[0].id;
+  // Tilkoblingen snevres inn til bare lesing og et annet område etter at påminnelsen ble satt.
+  await sql`update public.mcp_grants set perms = ${['read']}, scope = ${sql.json([{ type: 'universe', id: crypto.randomUUID() }])} where id = ${p.grantId}`;
+  eq((await tool(p.access, 'undo_agent_action', { activity_id: act, partial: true })).error?.code, 'permission_missing', 'delvis avvist');
+  eq((await tool(p.access, 'undo_agent_action', { activity_id: act })).error?.code, 'permission_missing', 'avvist');
+  eq((await sql`select undone_at from public.mcp_activity where id = ${act}`)[0].undone_at, null, 'ikke markert som angret');
+  const full = await connect(u, ALLE);
+  eq((await tool(full.access, 'get_reminders', { target_id: tannlege })).reminders.length, 1, 'påminnelsen står');
+});
+
 Deno.test('påminnelser: «bare påminnelser» blir ikke spurt om å slette for godt ved angring av innhold', opts, async () => {
   const u = await user('pm-purge');
   const full = await connect(u, ALLE);
