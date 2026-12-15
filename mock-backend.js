@@ -55,6 +55,23 @@
      fra et nettbrudd er at serveren SVARTE. */
   var RPC_FAULTS = {};
   function failRpc(name, code, n, message) { RPC_FAULTS[name] = { code: code, n: n == null ? 1 : n, message: message }; }
+  /* SVAR SOM HENGER (`HK_MOCK.holdRpc(navn)` … `releaseRpc(navn)`): det neste
+     kallet til RPC-en UTFØRES som vanlig, men svaret leveres først når testen
+     slipper det — slik en test kan bytte konto eller slå av noe mens svaret
+     er underveis, og se at klienten ikke bruker et svar som ikke lenger gjelder. */
+  var RPC_HOLDS = {};
+  function holdRpc(name) {
+    var slipp;
+    var vent = new Promise(function (r) { slipp = r; });
+    RPC_HOLDS[name] = { vent: vent, slipp: slipp, brukt: false };
+  }
+  function releaseRpc(name) { var h = RPC_HOLDS[name]; delete RPC_HOLDS[name]; if (h) h.slipp(); }
+  function heldRpc(name) {
+    var h = RPC_HOLDS[name];
+    if (!h || h.brukt) return null;
+    h.brukt = true;
+    return h.vent;
+  }
 
   // Utfør et «server»-kall: run() kjøres ETTER forsinkelsen (som om forespørselen
   // var underveis), og resultatet leveres asynkront. Kastede feil → { error }.
@@ -1544,6 +1561,10 @@
       });
     });
   }
+  // native_fetch_off(): en avslått eller fjern-avslått enhet har ingen hentenøkkel.
+  function nativeFetchOff(row) {
+    if (!row.enabled || row.revoked_at) { row.fetch_hash = null; row.fetch_session = null; }
+  }
   function nativeNotifTouch(db, uid, p) {
     var dev = p.p_device_id, org = p.p_origin;
     if (!dev || !org) throw new Error('mangler klientkontekst');
@@ -1559,6 +1580,7 @@
       if (p.p_browser != null) row.browser = p.p_browser;
       if (p.p_platform != null) row.platform = p.p_platform;
       row.seen_at = Date.now();
+      nativeFetchOff(row);
       return { id: row.id, revoked: true, enabled: false };
     }
     // En klient som aldri har hatt varsler på trenger ingen rad (som serveren).
@@ -1574,6 +1596,7 @@
     row.seen_at = Date.now();
     // Bare et eksplisitt «slå PÅ» opphever en fjern-avslåing.
     if (p.p_explicit && vil) row.revoked_at = null;
+    nativeFetchOff(row);
     return { id: row.id, revoked: false, enabled: vil };
   }
   /* Fjern-avslåing av ÉN native klient — som pushRevoke(), men uten løkke over
@@ -1586,6 +1609,7 @@
     if (!row) return false;   // en fremmed id røper aldri at raden finnes
     row.revoked_at = row.revoked_at || Date.now();
     row.enabled = false;
+    nativeFetchOff(row);
     return true;
   }
   /* «Slå av varsler på alle andre enheter» — begge kanaltypene i én handling.
@@ -1600,6 +1624,52 @@
       if (nativeNotifRevoke(db, uid, x.id)) n++;
     });
     return n;
+  }
+
+  /* ---------------- Android henter påminnelser (seksjon 8h) ----------------
+     Speiler native_fetch_key()/native_fetch(): én hentenøkkel per
+     klientkontekst, bundet til økten som utstedte den, og bare så lenge raden
+     er på og ikke fjern-avslått. Mocken lagrer nøkkelen med et prefiks i
+     stedet for en SHA-256 — den skal speile REGLENE, ikke kryptografien.
+     `p_tz` (telefonens sone) trengs ikke her: mocken regner alle forekomster
+     i nettleserens egen lokale tid, som ER «telefonens» sone. */
+  function nativeFetchKey(db, uid, sess, p) {
+    if (!sess) return { key: null, reason: 'no_session' };
+    var row = db.native_notif_devices.find(function (x) {
+      return x.user_id === uid && nativeCtx(x, p.p_device_id, p.p_origin);
+    });
+    if (!row || !row.enabled || row.revoked_at) return { key: null, reason: 'inactive' };
+    var key = (newUuid() + newUuid()).replace(/-/g, '').slice(0, 43);
+    row.fetch_hash = 'h:' + key;
+    row.fetch_session = sess;
+    row.fetch_at = Date.now();
+    return { key: key, issuedAt: row.fetch_at };
+  }
+  function nativeFetch(db, key) {
+    var nei = function (why) { return { ok: false, reason: why }; };
+    if (!key || key.length < 32 || key.length > 128) return nei('revoked');
+    var row = db.native_notif_devices.find(function (x) { return x.fetch_hash === 'h:' + key; });
+    if (!row) return nei('revoked');
+    var lever = db.auth_sessions.some(function (x) {
+      return x.id === row.fetch_session && x.user_id === row.user_id &&
+        (x.not_after == null || Date.parse(x.not_after) > Date.now());
+    });
+    if (!lever || !row.enabled || row.revoked_at || !row.fetch_at ||
+        row.fetch_at < Date.now() - 30 * 86400000) {
+      row.fetch_hash = null; row.fetch_session = null;
+      return nei('revoked');
+    }
+    var now = Date.now();
+    if (row.fetch_seen_at && row.fetch_seen_at > now - 60000) return nei('throttled');
+    row.fetch_seen_at = now;
+    var ut = db.reminders.filter(function (r) { return r.user_id === row.user_id && !r.deleted_at; })
+      .map(function (r) {
+        var e = remEval(db, r, now);
+        if (e.reason != null) return { rid: r.id, ts: r.ts };
+        return { rid: r.id, ts: r.ts, key: e.key, type: e.type, objType: r.obj_type, objId: r.obj_id,
+                 name: e.name, value: e.value, at: e.at };
+      });
+    return { ok: true, now: now, reminders: ut };
   }
 
   function pushUnsubscribe(db, uid, endpoint) {
@@ -2192,6 +2262,12 @@
           throw new Error('new row for relation "notes" violates check constraint "notes_recipe_chk"');
         }
         if (table === 'notes' && !('recipe' in row)) row.recipe = null;
+        // `recipe_base` er et argument til en oppdatering, aldri en lagret verdi
+        // (notes_recipe_base_transient_chk).
+        if (table === 'notes' && row.recipe_base != null) {
+          throw new Error('new row for relation "notes" violates check constraint "notes_recipe_base_transient_chk"');
+        }
+        if (table === 'notes') delete row.recipe_base;
       }
       // Nye objekter arver invitasjonspolicy dynamisk → lagres som 'inherit'.
       if (!row.invite_policy && (table === 'universes' || table === 'groups'
@@ -2329,7 +2405,12 @@
         }
         var nContent = canEditContent(db, ntype, row.id, uid);
         var nReorder = canReorderInParent(db, ntype, row.id, uid);
-        if (nContent && regNewer(patch.ts, patch.org, row.ts, row.org)) {
+        /* En oppskrift skrives bare over versjonen den er flettet mot
+           (`recipe_base` i notes_before_update); uten argument gjelder LWW. */
+        var utdatert = table === 'notes' && row.kind === 'recipe' && patch.recipe_base != null
+          && patch.recipe_base !== (row.ts || 0) + ':' + (row.org || '');
+        var forrige = table === 'notes' ? { title: row.title, recipe: row.recipe, org: row.org } : null;
+        if (nContent && !utdatert && regNewer(patch.ts, patch.org, row.ts, row.org)) {
           if ('recipe' in patch && patch.recipe != null &&
               (typeof patch.recipe !== 'object' || Array.isArray(patch.recipe))) {
             throw new Error('new row for relation "notes" violates check constraint "notes_recipe_chk"');
@@ -2349,6 +2430,7 @@
           });
           row.pos_ts = patch.pos_ts; row.pos_org = patch.pos_org;
         }
+        if (forrige) recipeKeepOverwritten(db, row, forrige);
         /* SIST, på den ferdige raden — som notes_before_update: et notat i en
            notatbok ligger i notatbokens bokhylle, uansett hva klienten skrev. */
         if (table === 'notes' && row.folder_id) {
@@ -2815,6 +2897,43 @@
     noteVersionsPrune(db, id);
     return { id: nyId, created: true, pinned: merk };
   }
+  /* notes_recipe_keep: skrev en ANNEN enhet over oppskriften, legges den
+     forrige versjonen i historikken — uten forfatter, med det samme
+     fingeravtrykket som en lagring fra klienten. */
+  function recipeKeepOverwritten(db, row, forrige) {
+    if (row.kind !== 'recipe' || forrige.recipe == null || row.org === forrige.org) return;
+    if (JSON.stringify(row.recipe) === JSON.stringify(forrige.recipe) && row.title === forrige.title) return;
+    var fp = noteVersionFingerprint(forrige.title, forrige.recipe);
+    var siste = noteVersionRows(db, row.id)[0];
+    if (siste && siste.fingerprint === fp) return;
+    var tekst = recipePlainText(forrige.recipe);
+    db.note_versions.push({
+      id: newUuid(), note_id: row.id, author_id: null,
+      title: String(forrige.title || '').slice(0, 2000), doc: clone(forrige.recipe),
+      excerpt: tekst.replace(/\s+/g, ' ').slice(0, 400), chars: tekst.length,
+      fingerprint: fp, pinned: false, created_at: Date.now(),
+    });
+    noteVersionsPrune(db, row.id);
+  }
+  // recipe_plain_text: lesestrømmen — beskrivelsen, underinndelingene med
+  // linjene sine og hovednivået sist.
+  function recipePlainText(doc) {
+    var deler = [];
+    var arr = function (x) { return Array.isArray(x) ? x : []; };
+    var linje = function (l) {
+      return [l.q != null ? String(l.q) : (l.qs || ''), l.u || '', l.t || ''].filter(Boolean).join(' ');
+    };
+    if (doc && doc.desc) deler.push(doc.desc);
+    ['ing', 'step'].forEach(function (k) {
+      var sec = doc && doc[k] && typeof doc[k] === 'object' ? doc[k] : {};
+      arr(sec.subs).forEach(function (u) {
+        if (u && u.name) deler.push(u.name);
+        arr(u && u.items).forEach(function (l) { if (l && linje(l)) deler.push(linje(l)); });
+      });
+      arr(sec.items).forEach(function (l) { if (l && linje(l)) deler.push(linje(l)); });
+    });
+    return deler.join('\n');
+  }
   function noteVersionPin(db, id, uid, vid, pinned) {
     noteVersionDenied(db, id, uid, true);
     var merk = !!pinned;
@@ -3181,6 +3300,8 @@
       recipe_link_create: function (p) { return recipeLinkCreate(db, p.p_type, p.p_id, uid); },
       recipe_link_revoke: function (p) { return recipeLinkRevoke(db, p.p_type, p.p_id, uid); },
       recipe_public_get: function (p) { return recipePublicGet(db, p.p_token); },
+      native_fetch: function (p) { return nativeFetch(db, p.p_key); },
+      native_fetch_key: function (p) { var u = getSess(); return nativeFetchKey(db, uid, u && u.session_id, p); },
       recipe_chapter_dissolve: function (p) {
         return recipeChapterDissolve(db, p.p_folder, p.p_ts, p.p_org, uid);
       },
@@ -3200,8 +3321,12 @@
         var web = db.push_subscriptions.filter(function (x) {
           return x.user_id === uid && !x.disabled_at && !x.revoked_at;
         }).length;
-        return { webPush: web, androidApps: nativeNotifActive(db, uid).length, inApp: true,
-                 zone: null, closedDelivery: web > 0 };
+        var nat = nativeNotifActive(db, uid);
+        var bak = nat.filter(function (n) {
+          return n.fetch_hash && n.fetch_seen_at > Date.now() - 3600000;
+        }).length;
+        return { webPush: web, androidApps: nat.length, androidBackground: bak, inApp: true,
+                 zone: null, closedDelivery: web > 0 || bak > 0 };
       },
       // KI-assistentene (seksjon 9i).
       mcp_auth_request_get: function (p) {
@@ -3898,11 +4023,13 @@
       // .eq()/.in() kjeder filtre (.in = «kolonnen er én av disse verdiene»,
       // brukt av gravsteins-oppslaget i synken).
       var filters = {};
+      var returning = null;   // .select(kolonner) etter en update: radene slik de står etterpå
       var builder = {
         eq: function (col, val) { filters[col] = { op: 'eq', val: val }; return builder; },
         in: function (col, vals) { filters[col] = { op: 'in', val: vals || [] }; return builder; },
+        select: function (cols) { returning = String(cols || '*'); return builder; },
         then: function (resolve, reject) {
-          return serverCall(function () { return fn(filters); }).then(resolve, reject);
+          return serverCall(function () { return fn(filters, returning); }).then(resolve, reject);
         },
       };
       return builder;
@@ -4045,7 +4172,7 @@
             });
           },
           update: function (payload) {
-            return thenable(function (filters) {
+            return thenable(function (filters, returning) {
               var u = getSess(); if (!u) return { data: null, error: { message: 'ikke innlogget' } };
               return transact(function (db) {
                 var fk = catFkError(db, table, payload);
@@ -4053,7 +4180,16 @@
                 var førUpdate = trashSnapshot(db);
                 applyUpdate(db, table, u.id, clone(payload), filters);
                 stampTrashClock(db, u.id, førUpdate);
-                return { data: null, error: null };
+                if (!returning) return { data: null, error: null };
+                /* PostgREST svarer med radene ETTER triggerne — en skriving
+                   databasen beholdt sin egen versjon over, kommer tilbake med
+                   den versjonens verdier. */
+                var cols = returning === '*' ? null : returning.split(',').map(function (c) { return c.trim(); });
+                var rows = db[table].filter(function (r) { return matches(r, filters); }).map(function (r) {
+                  if (!cols) return clone(r);
+                  var o = {}; cols.forEach(function (c) { o[c] = clone(r[c]); }); return o;
+                });
+                return { data: rows, error: null };
               });
             });
           },
@@ -4115,7 +4251,11 @@
           });
         },
       },
-      rpc: function (name, params) {
+      rpc: function rpc(name, params) {
+        var holdt = heldRpc(name);
+        if (holdt) {
+          return rpc(name, params).then(function (svar) { return holdt.then(function () { return svar; }); });
+        }
         return serverCall(function () {
           var feil = RPC_FAULTS[name];
           if (feil && feil.n > 0) {
@@ -4126,6 +4266,10 @@
           // Den ENE RPC-en anon får kalle: lesingen bak en offentlig lenke.
           if (!u && name === 'recipe_public_get') {
             return { data: recipePublicGet(loadDB(), (params || {}).p_token), error: null };
+          }
+          // … og Android-appens bakgrunnshenting, som sjekker nøkkelen selv.
+          if (!u && name === 'native_fetch') {
+            return transact(function (db) { return { data: nativeFetch(db, (params || {}).p_key), error: null }; });
           }
           if (!u) return { data: null, error: { message: 'ikke innlogget' } };
           /* Databasen leses FØRST når kallet «når serveren» (etter
@@ -4172,7 +4316,7 @@
     // Nettbrudd på bestilling — se serverCall(). Brukes av
     // tests/notes-collab.test.js til å måle reconnect etter et kort brudd.
     setOffline: setOffline, isOffline: function () { return OFFLINE; },
-    failRpc: failRpc,
+    failRpc: failRpc, holdRpc: holdRpc, releaseRpc: releaseRpc,
     /* Kjøreplanens tikk (`purge_expired_trash()` hvert minutt i produksjon).
        Mocken har ingen klokke som går av seg selv, så en test som vil se den
        automatiske tømmingen, tikker selv — gjerne etter å ha flyttet

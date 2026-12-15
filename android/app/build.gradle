@@ -81,13 +81,19 @@ android {
         // native RESSURSER, som ligger i binæren og ikke i OTA-pakken — et
         // skall med de gamle kan derfor ikke melde det samme nivået.
         //
+        // 5 → 6: bakgrunnshentingen av påminnelser — `ReminderFetchJob` (en
+        // jobb i Androids JobScheduler), `HuskisBackgroundPlugin` (broen fra
+        // web-laget) og `HuskisReminderSync`. Native kode i binæren; et
+        // `versionCode 5`-skall har den ikke, og web-laget gjør da ingenting
+        // (docs/varsler.md, «Android henter påminnelser mens appen er lukket»).
+        //
         // REGELEN VIDERE: tallet økes med 1 i den endringen som produserer en
         // ny butikkopplasting, og gjenbrukes eller senkes ALDRI. Play avviser
         // en opplasting som gjenbruker et nummer, og OTA-manifestspennet
         // (OTA_MIN_VERSION_CODE i release.yml → dette tallet) utvides av seg
         // selv. `.github/workflows/android-release.yml` sjekker på hver PR at
         // tallet ikke er senket.
-        versionCode 5
+        versionCode 6
         // Butikkens visningsnavn, og ikke en produktversjon: Huskis' identitet
         // er `releaseId` (docs/auto-update.md), som utledes av commiten og
         // dessuten byttes av OTA — den kan derfor ikke bakes inn i binæren.
@@ -96,7 +102,7 @@ android {
         // fra hverandre i konsollen. Derfor: fast prefiks + versionCode, altså
         // fortsatt ETT tall. Prefikset er en etikett og økes ikke — dette er
         // ikke SemVer.
-        versionName "1.0.5"
+        versionName "1.0.6"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

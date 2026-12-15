@@ -37,7 +37,7 @@ hånd når noen ber om det (Actions → «Tester» → «Run workflow» er allti
 | Responsiv eller pekeravhengig oppførsel | både desktop- og mobil-viewport |
 | Auth, synk eller deling | mock-backend (`?mock=1`) + den relevante flerbrukerflyten |
 | Varsler, planen framover eller de eksterne kanalene | `node tests/push-crypto.test.js` + `tests/notif-plan.test.js`, `tests/notif-channels.test.js`, `tests/notif-modal.test.js`, `tests/notif-native-devices.test.js`, `tests/android-alarm-queue.test.js` og SQL-suiten (`test-push.sql`, `test-native-notif.sql`) |
-| Påminnelser (tidsregning, tidseditoren, serverplanleggingen) | `tests/reminders.test.js` + `tests/notif-plan.test.js` og SQL-suiten (`test-reminders.sql`, samme fasit i `tests/reminder-times.json`) |
+| Påminnelser (tidsregning, tidseditoren, serverplanleggingen, Android-bakgrunnshentingen) | `tests/reminders.test.js` + `tests/notif-plan.test.js`, SQL-suiten (`test-reminders.sql` og `test-native-fetch.sql`, samme fasit i `tests/reminder-times.json`) og, for `android/`, `HuskisReminderSyncTest.java` i debug-APK-workflowen |
 | Deploy, caching, build-output | `node build.js` og `node tests/build-version.test.js` |
 | Capacitor, `android/`, npm-tooling | `node tests/capacitor-android.test.js` + `node tests/build-version.test.js`, og Android debug-APK-workflowen |
 | De native varslene på en ekte enhet | `node tests/android-alarm-queue.test.js` + enhetsrunden `node tests/android-device.js` (krever en tilkoblet enhet; CI kjører den på en emulator) |

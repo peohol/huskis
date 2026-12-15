@@ -496,13 +496,27 @@ exception when duplicate_object then null; end $$;
 -- `recipe` er oppskriftens innhold — beskrivelse, porsjoner, ingredienser og
 -- fremgangsmåte — som ETT strukturert dokument. Formen er klientens
 -- (`recipe-core.js`); databasen lagrer den som jsonb og tolker den ikke. Den
--- rir på innholdsregisteret (`ts`/`org`) sammen med tittelen, akkurat som et
--- notatdokument gjorde før samskrivingen: to samtidige redigeringer av den
--- SAMME oppskriften gir én vinner per dokument. `null` for notater.
+-- rir på innholdsregisteret (`ts`/`org`) sammen med tittelen. To samtidige
+-- redigeringer FLETTES linje for linje av klienten (`mergeRecipe`), og
+-- databasen sørger for at ingen av dem skriver blindt over den andre — se
+-- `recipe_base` under og «Samtidige endringer» i docs/oppskrifter.md.
+-- `null` for notater.
+--
+-- `recipe_base` er ikke data, men et ARGUMENT til oppdateringen: stempelet
+-- (`ts:org`) til serverversjonen klienten flettet mot. `notes_before_update`
+-- sammenligner det med raden og nuller det, så kolonnen er alltid tom på en
+-- lagret rad (sjekken under håndhever det). Sender en klient den ikke — en
+-- eldre app — skrives oppskriften som før, og den overskrevne versjonen legges
+-- i historikken (`notes_recipe_keep`).
 alter table public.note_projects add column if not exists kind text not null default 'note';
 alter table public.note_folders  add column if not exists kind text not null default 'note';
 alter table public.notes         add column if not exists kind text not null default 'note';
 alter table public.notes         add column if not exists recipe jsonb;
+alter table public.notes         add column if not exists recipe_base text;
+do $$ begin
+  alter table public.notes add constraint notes_recipe_base_transient_chk
+    check (recipe_base is null);
+exception when duplicate_object then null; end $$;
 do $$ begin
   alter table public.note_projects add constraint note_projects_kind_chk
     check (kind in ('note','recipe'));
@@ -1460,6 +1474,22 @@ create index if not exists native_notif_devices_active_idx
 
 alter table public.native_notif_devices enable row level security;
 revoke all on public.native_notif_devices from public, anon, authenticated;
+
+-- BAKGRUNNSHENTINGEN (docs/varsler.md, «Android henter påminnelser mens appen
+-- er lukket»). Appen kan få ÉN hentenøkkel per klientkontekst: en tilfeldig
+-- streng som bare kan lese brukerens kommende påminnelser, gjennom
+-- native_fetch(). Serveren lagrer bare SHA-256 av den. Nøkkelen er bundet til
+-- Supabase-økten som utstedte den (`fetch_session`) og virker bare så lenge
+-- økten lever og raden er på og ikke fjern-avslått: utlogging,
+-- fjern-utlogging, «slå av varsler» og kontosletting tar den med seg. En ny
+-- utstedelse erstatter den forrige.
+alter table public.native_notif_devices add column if not exists fetch_hash text;
+alter table public.native_notif_devices add column if not exists fetch_session uuid;
+alter table public.native_notif_devices add column if not exists fetch_at bigint;
+-- Siste vellykkede henting: beviset på at bakgrunnsjobben faktisk går.
+alter table public.native_notif_devices add column if not exists fetch_seen_at bigint;
+create unique index if not exists native_notif_devices_fetch_idx
+  on public.native_notif_devices (fetch_hash) where fetch_hash is not null;
 
 -- ------------------------------------------------------------
 -- 4f. PÅMINNELSER — brukerens egne, eksplisitte varseltidspunkter
@@ -2997,7 +3027,7 @@ create or replace function public.notes_before_update()
 returns trigger language plpgsql security definer set search_path = public as $$
 declare
   uid uuid := auth.uid(); can_content boolean := true; can_reorder boolean := true;
-  v_project uuid; v_moved boolean;
+  v_project uuid; v_moved boolean; v_stale boolean;
 begin
   if new.owner_id is distinct from old.owner_id and not public.in_privileged_op() then
     raise exception 'owner_id (oppretter) kan ikke endres';
@@ -3038,7 +3068,18 @@ begin
       raise exception 'mangler tilgang til målet';
     end if;
   end if;
-  if (uid is not null and not can_content and not public.in_privileged_op())
+  /* EN OPPSKRIFT SKRIVES BARE OVER DEN VERSJONEN DEN ER FLETTET MOT
+     (docs/oppskrifter.md, «Samtidige endringer»). Klienten fletter mot det den
+     hentet, og skriver i samme runde — men har noen andre rukket å lagre
+     imellom, ville en blind skriving tatt deres endring. Da beholdes raden som
+     den er, akkurat som når LWW-vakten avviser en eldre skriving, og klienten
+     fletter på nytt mot den nye versjonen i neste runde. Uten påstand (en
+     eldre klient) gjelder LWW som før. Argumentet lagres aldri. */
+  v_stale := old.kind = 'recipe' and new.recipe_base is not null
+             and new.recipe_base is distinct from (old.ts::text || ':' || old.org);
+  new.recipe_base := null;
+  if v_stale
+     or (uid is not null and not can_content and not public.in_privileged_op())
      or not public.reg_newer(new.ts, new.org, old.ts, old.org) then
     new.title := old.title; new.body := old.body; new.recipe := old.recipe;
     new.trashed := old.trashed; new.archived := old.archived;
@@ -3103,6 +3144,70 @@ create trigger note_folders_guard before update on public.note_folders
 drop trigger if exists notes_guard on public.notes;
 create trigger notes_guard before update on public.notes
   for each row execute function public.notes_before_update();
+
+/* DEN OVERSKREVNE OPPSKRIFTEN LEGGES I HISTORIKKEN (docs/oppskrifter.md,
+   «Historikk»). Når en oppskrift skrives over av en ANNEN enhet eller klient
+   enn den som skrev forrige versjon (`org`), tas den forrige versjonen vare på
+   i `note_versions` — notatenes historikk, med oppskriftsdokumentet som bilde.
+   Det er sikkerhetsnettet for alt flettingen ikke dekker: en eldre app som
+   skriver blindt, en KI-assistent, eller to som skriver om det samme. Den
+   samme låsen og det samme fingeravtrykket som `note_version_save`, så et
+   bilde av en tilstand som alt ligger øverst, ikke blir en ny rad. */
+-- Den lesbare teksten i et oppskriftsdokument, i lesestrømmens rekkefølge
+-- (beskrivelsen, så hver seksjon: underinndelingene med linjene sine, og
+-- hovednivået sist). Bare for utdraget og tegntallet i historikken. Tåler et
+-- dokument med feil form — et bilde skal aldri kunne stoppe en skriving.
+create or replace function public.recipe_json_array(p jsonb)
+returns jsonb language sql immutable set search_path = public as $$
+  select case when jsonb_typeof(p) = 'array' then p else '[]'::jsonb end
+$$;
+create or replace function public.recipe_plain_text(p_doc jsonb)
+returns text language sql immutable set search_path = public as $$
+  with sec as (
+    select s.n, case when jsonb_typeof(s.v) = 'object' then s.v else '{}'::jsonb end as v
+      from jsonb_array_elements(jsonb_build_array(p_doc -> 'ing', p_doc -> 'step')) with ordinality s(v, n)
+  ), sub as (
+    select sec.n as s, u.n, case when jsonb_typeof(u.v) = 'object' then u.v else '{}'::jsonb end as v
+      from sec, jsonb_array_elements(public.recipe_json_array(sec.v -> 'subs')) with ordinality u(v, n)
+  ), deler as (
+    select sub.s, sub.n as u, 0::bigint as i, sub.v ->> 'name' as txt from sub
+    union all
+    select sub.s, sub.n, l.n, concat_ws(' ', coalesce(l.v ->> 'q', nullif(l.v ->> 'qs', '')),
+                                        nullif(l.v ->> 'u', ''), l.v ->> 't')
+      from sub, jsonb_array_elements(public.recipe_json_array(sub.v -> 'items')) with ordinality l(v, n)
+    union all
+    select sec.n, 2147483647, l.n, concat_ws(' ', coalesce(l.v ->> 'q', nullif(l.v ->> 'qs', '')),
+                                             nullif(l.v ->> 'u', ''), l.v ->> 't')
+      from sec, jsonb_array_elements(public.recipe_json_array(sec.v -> 'items')) with ordinality l(v, n)
+  )
+  select concat_ws(E'\n', nullif(case when jsonb_typeof(p_doc) = 'object' then p_doc ->> 'desc' end, ''),
+                   (select string_agg(txt, E'\n' order by s, u, i) from deler where coalesce(txt, '') <> ''))
+$$;
+create or replace function public.notes_recipe_keep()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare fp text; siste text; tekst text;
+begin
+  if old.kind <> 'recipe' or old.recipe is null or new.org is not distinct from old.org
+     or (new.recipe is not distinct from old.recipe and new.title is not distinct from old.title) then
+    return null;
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended('note_version:' || old.id::text, 0));
+  fp := md5(coalesce(old.title, '') || E'\n' || old.recipe::text);
+  select v.fingerprint into siste from public.note_versions v
+   where v.note_id = old.id order by v.created_at desc, v.id desc limit 1;
+  if siste is distinct from fp then
+    tekst := coalesce(public.recipe_plain_text(old.recipe), '');
+    insert into public.note_versions (id, note_id, author_id, title, doc, excerpt, chars, fingerprint)
+    values (gen_random_uuid(), old.id, null, left(coalesce(old.title, ''), 2000), old.recipe,
+            left(regexp_replace(tekst, '\s+', ' ', 'g'), 400), length(tekst), fp);
+    perform public.note_versions_prune(old.id);
+  end if;
+  return null;
+end;
+$$;
+drop trigger if exists notes_recipe_keep on public.notes;
+create trigger notes_recipe_keep after update on public.notes
+  for each row execute function public.notes_recipe_keep();
 -- Navnet er valgt slik at den kjører ETTER `notes_insert_guard` (BEFORE-
 -- triggere fyrer i navnerekkefølge): gravsteinsvakten skal få avvise en
 -- gjenoppstanden rad før vi begynner å utlede foreldre for den.
@@ -6979,9 +7084,11 @@ $$;
      webPush     nettlesere med web push på — leverer når Huskis er LUKKET,
                  også påminnelser som ble laget i dag
      androidApps Android-apper med varsler på — leverer det appen kjente til
-                 sist den var i bruk (lokale alarmer). En påminnelse laget
-                 mens appen var lukket, kommer når appen har vært i bruk
-                 igjen; se docs/varsler.md
+                 sist den var i bruk (lokale alarmer)
+     androidBackground  av dem: apper som henter nye påminnelser selv mens de
+                 er lukket, og som har gjort det den siste timen (seksjon 8h).
+                 De leverer en NY påminnelse etter opptil et kvarter, eller
+                 senere når telefonen sparer strøm; se docs/varsler.md
      inApp       varselet står alltid i varsellisten i Huskis
      zone        sonen veggtidene tolkes i
      closedDelivery  om minst én kanal leverer en NY påminnelse mens alle
@@ -6990,17 +7097,175 @@ create or replace function public.reminder_delivery_status()
 returns jsonb language plpgsql stable security definer set search_path = public as $$
 declare
   uid  uuid := auth.uid();
+  now_ms bigint := (extract(epoch from now()) * 1000)::bigint;
   web  integer;
   nat  integer;
+  bak  integer;
 begin
   if uid is null then raise exception 'ikke innlogget'; end if;
   select count(*) into web from public.push_subscriptions
    where user_id = uid and disabled_at is null and revoked_at is null;
-  select count(*) into nat from public.native_notif_active(uid);
+  select count(*), count(*) filter (where n.fetch_hash is not null
+                                      and n.fetch_seen_at > now_ms - 3600000)
+    into nat, bak from public.native_notif_active(uid) n;
   return jsonb_build_object(
-    'webPush', web, 'androidApps', nat, 'inApp', true,
+    'webPush', web, 'androidApps', nat, 'androidBackground', bak, 'inApp', true,
     'zone', public.reminder_zone(uid, null),
-    'closedDelivery', web > 0);
+    'closedDelivery', web > 0 or bak > 0);
+end;
+$$;
+
+-- ------------------------------------------------------------
+-- 8h. ANDROID HENTER PÅMINNELSER MENS APPEN ER LUKKET (docs/varsler.md)
+--
+--    Appen planlegger påminnelsene som lokale alarmer, men bare når den
+--    kjører. En påminnelse som lages fra en annen enhet eller av en
+--    KI-assistent mens appen er lukket, når telefonen gjennom en
+--    bakgrunnsjobb som spør serveren omtrent hvert kvarter.
+--
+--      native_fetch_key(device, origin) — appen (innlogget) får en ny
+--                                          hentenøkkel for sin klientkontekst
+--      native_fetch(key)                — bakgrunnsjobben (uten økt) leser
+--                                          brukerens kommende påminnelser
+--
+--    native_fetch er den ANDRE funksjonen anon får kalle (den første er
+--    recipe_public_get). Den sjekker nøkkelen selv, svarer bare med
+--    påminnelser brukeren fortsatt kan lese, og avviser alt annet uten å si
+--    hvorfor utover det jobben trenger: `revoked` = slutt å spørre.
+-- ------------------------------------------------------------
+
+create or replace function public.native_fetch_hash(p_key text)
+returns text language sql immutable set search_path = public as $$
+  select encode(sha256(convert_to(p_key, 'UTF8')), 'hex');
+$$;
+
+/* EN NY HENTENØKKEL for kallerens egen klientkontekst. Bare en rad som er PÅ
+   og ikke fjern-avslått får en, og bare fra en økt som kan navngis (claimet
+   `session_id`): nøkkelen dør med den økten. Svarer { key, issuedAt } eller
+   { key: null, reason } — appen prøver igjen ved neste statusrunde. */
+create or replace function public.native_fetch_key(p_device_id text, p_origin text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  uid    uuid   := auth.uid();
+  sess   uuid   := public.current_session_id();
+  now_ms bigint := (extract(epoch from now()) * 1000)::bigint;
+  rad    public.native_notif_devices;
+  nøkkel text;
+begin
+  if uid is null then raise exception 'ikke innlogget' using errcode = '42501'; end if;
+  if sess is null then return jsonb_build_object('key', null, 'reason', 'no_session'); end if;
+  perform public.push_lock(uid);
+  select * into rad from public.native_notif_devices
+   where user_id = uid and device_id = left(p_device_id, 60) and origin = left(p_origin, 120)
+   for update;
+  if not found or not rad.enabled or rad.revoked_at is not null then
+    return jsonb_build_object('key', null, 'reason', 'inactive');
+  end if;
+  nøkkel := translate(rtrim(encode(extensions.gen_random_bytes(32), 'base64'), '='), '+/', '-_');
+  update public.native_notif_devices
+     set fetch_hash = public.native_fetch_hash(nøkkel), fetch_session = sess,
+         fetch_at = now_ms
+   where id = rad.id;
+  return jsonb_build_object('key', nøkkel, 'issuedAt', now_ms);
+end;
+$$;
+
+/* EN AVSLÅTT ENHET HAR INGEN NØKKEL. Hver vei som slår av en native klient —
+   «slå av» her, fjern-avslåing, «alle andre enheter», en ikke-eksplisitt runde
+   på en fjern-avslått rad — gjør det ved å sette `enabled = false` eller
+   `revoked_at`. Hentenøkkelen nulles i SAMME skriving, så den ikke bare sover
+   og våkner igjen ved neste «slå på» (da må appen få en ny). Én trigger i
+   stedet for én linje i hver av dem: en ny avslåingsvei kan ikke glemme det. */
+create or replace function public.native_fetch_off()
+returns trigger language plpgsql set search_path = public as $$
+begin
+  if not new.enabled or new.revoked_at is not null then
+    new.fetch_hash := null;
+    new.fetch_session := null;
+  end if;
+  return new;
+end;
+$$;
+drop trigger if exists native_notif_devices_fetch_off on public.native_notif_devices;
+create trigger native_notif_devices_fetch_off
+  before insert or update on public.native_notif_devices
+  for each row execute function public.native_fetch_off();
+
+/* BAKGRUNNSJOBBENS LESING. Ingen økt: nøkkelen er hele autorisasjonen.
+
+   Svarer { ok: true, now, reminders: [...] } der hver levende påminnelse er
+   { rid, ts } og, når den skal ringe, forekomsten (key, type, objType, objId,
+   name, value, at) — de samme nøklene som serverens planlegging og appens
+   egen plan bruker, så en alarm jobben legger inn er den SAMME alarmen appen
+   ville lagt inn. Settet av `rid` er det jobben avlyser etter: en påminnelse
+   som er slettet, krysset av eller ikke lenger lesbar har ingen forekomst.
+   `ts` er versjonen serveren har: en påminnelse telefonen har en NYERE, ennå
+   ikke sendt versjon av (appens ventende kø), lar jobben være i fred.
+
+   Ellers { ok: false, reason }:
+     revoked      nøkkelen finnes ikke eller virker ikke lenger — slutt å spørre
+     throttled    spurt for under et minutt siden — prøv igjen senere
+     unavailable  økten kunne ikke kontrolleres — prøv igjen senere
+   Feiler LUKKET: en økt som ikke kan bekreftes gir ingen data.
+
+   `p_tz` er telefonens EGEN sone. Forekomsten regnes i den, med den samme
+   `reminder_instant()`, fordi appen regner sine alarmer i telefonens lokale
+   tid (`reminderInstant()`): kl. 09 er kl. 09 der telefonen er, også etter en
+   reise mens appen var lukket. Uten gyldig sone gjelder planens sone, som for
+   web push. Nøkkelen avhenger ikke av sonen. */
+create or replace function public.native_fetch(p_key text, p_tz text default null)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  now_ms bigint := (extract(epoch from now()) * 1000)::bigint;
+  -- Bare IANA-navn (Område/By): «GMT+02:00» og lignende er gyldige for
+  -- Postgres, men med motsatt fortegn (POSIX) — da gjelder heller planens sone.
+  sone   text := case when p_tz ~ '^[A-Za-z]+(/[A-Za-z0-9_+-]+)+$' and public.tz_valid(p_tz)
+                      then p_tz end;
+  rad    public.native_notif_devices;
+  lever  boolean;
+  ut     jsonb;
+begin
+  if p_key is null or length(p_key) < 32 or length(p_key) > 128 then
+    return jsonb_build_object('ok', false, 'reason', 'revoked');
+  end if;
+  select * into rad from public.native_notif_devices
+   where fetch_hash = public.native_fetch_hash(p_key);
+  if not found then return jsonb_build_object('ok', false, 'reason', 'revoked'); end if;
+  begin
+    select exists (select 1 from auth.sessions x
+                    where x.id = rad.fetch_session and x.user_id = rad.user_id
+                      and (x.not_after is null or x.not_after > now())) into lever;
+  exception when others then
+    return jsonb_build_object('ok', false, 'reason', 'unavailable');
+  end;
+  -- En nøkkel lever høyst 30 dager; appen fornyer den hvert døgn den er i bruk.
+  if not lever or not rad.enabled or rad.revoked_at is not null
+     or rad.fetch_at is null or rad.fetch_at < now_ms - 30::bigint * 86400000 then
+    update public.native_notif_devices
+       set fetch_hash = null, fetch_session = null
+     where id = rad.id and fetch_hash = rad.fetch_hash;
+    return jsonb_build_object('ok', false, 'reason', 'revoked');
+  end if;
+  if rad.fetch_seen_at is not null and rad.fetch_seen_at > now_ms - 60000 then
+    return jsonb_build_object('ok', false, 'reason', 'throttled');
+  end if;
+  update public.native_notif_devices set fetch_seen_at = now_ms where id = rad.id;
+  -- `past` i planens sone kan være framtid i telefonens: avgjør på nytt.
+  select coalesce(jsonb_agg(case when (e.reason is null or e.reason = 'past') and d.at > now_ms
+             then jsonb_build_object(
+             'rid', r.id, 'ts', r.ts, 'key', e.key, 'type', e.type, 'objType', r.obj_type,
+             'objId', r.obj_id, 'name', e.name, 'value', e.value, 'at', d.at)
+           else jsonb_build_object('rid', r.id, 'ts', r.ts) end order by r.id), '[]'::jsonb)
+    into ut
+    from public.reminders r
+    cross join lateral public.reminder_eval(r, now_ms) e
+    cross join lateral (select case when sone is null or e.reason is not null and e.reason <> 'past'
+                                    then e.at
+                                    else public.reminder_instant(r.anchor, e.value, r.offset_min,
+                                                                 r.clock, r.snooze_ms, sone)
+                               end as at) d
+   where r.user_id = rad.user_id and r.deleted_at is null;
+  return jsonb_build_object('ok', true, 'now', now_ms, 'reminders', ut);
 end;
 $$;
 
@@ -10249,7 +10514,8 @@ begin
     'public.mcp_grant_revoke(uuid)',
     'public.mcp_prefs_get()',
     'public.mcp_prefs_set(jsonb)',
-    'public.mcp_activity_list(integer, timestamptz)'
+    'public.mcp_activity_list(integer, timestamptz)',
+    'public.native_fetch_key(text, text)'
   ] loop
     execute format('revoke execute on function %s from public, anon', fn);
     execute format('grant execute on function %s to authenticated', fn);
@@ -10358,6 +10624,12 @@ revoke all on function public.mcp_cleanup() from public, anon, authenticated;
 -- sjekker nøkkelen selv og svarer null på alt annet (seksjon 9f).
 revoke all on function public.recipe_public_get(text) from public;
 grant execute on function public.recipe_public_get(text) to anon, authenticated;
+-- … og bakgrunnsjobbens lesing på Android (seksjon 8h): nøkkelen er hele
+-- autorisasjonen, og funksjonen sjekker den selv.
+revoke all on function public.native_fetch(text, text) from public;
+grant execute on function public.native_fetch(text, text) to anon, authenticated;
+revoke all on function public.native_fetch_hash(text) from public, anon, authenticated;
+revoke all on function public.native_fetch_off() from public, anon, authenticated;
 
 -- TRIGGERFUNKSJONENE er ikke RPC-er. Alle er `security definer` og gjør
 -- privilegerte ting (vakter, gravsteiner, kaskader) uten en egen

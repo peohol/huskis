@@ -12242,6 +12242,9 @@
   let remindServer = [];
   let remindPending = new Map();
   let remindOwner = null;          // kontoen postene over tilhører
+  let nativePendingSent = null;    // det jobben sist fikk av køen (nativeFetchPending)
+  // Broen til bakgrunnshentingen; finnes bare i en Android-app med jobben (versionCode ≥ 6).
+  function nativeBg() { return nativePlugins.HuskisBackground; }
   function remindLoad() {
     const owner = authUser ? authUser.id : null;
     if (owner === remindOwner) return;
@@ -12265,6 +12268,7 @@
     } catch (e) {
       console.warn('[huskis] Påminnelsene ble ikke lagret på enheten.', e);
     }
+    nativeFetchPending();
   }
   function remindForget(owner) {
     try { localStorage.removeItem(REMIND_STORE + owner); } catch (e) { /* ignore */ }
@@ -13927,6 +13931,54 @@
     return nativeChJob;
   }
 
+  /* ÉN ALARM SLIK TELEFONEN LAGRER DEN. Brukes av speilingen her og beskrives
+     for bakgrunnsjobben (`nativeAlarmTemplate`): en alarm jobben legger inn mens
+     appen er lukket, skal være NØYAKTIG den samme som appen selv ville lagt inn
+     — samme id, tekst, kanal og `extra` — så neste speiling ser den som
+     «allerede planlagt» i stedet for å legge den inn på nytt. */
+  function nativeAlarm(id, r) {
+    return {
+      id,
+      title: notifExternalTitle(r),
+      body: notifExternalBody(r),
+      /* ISO-strengen eksplisitt, ikke et Date-objekt: pluginen parser
+         nøyaktig `yyyy-MM-dd'T'HH:mm:ss.SSS'Z'`, og da skal formatet komme
+         herfra og ikke fra brobibliotekets serialisering. */
+      schedule: { at: new Date(r.at).toISOString(), allowWhileIdle: true },
+      isExactNotification: false,
+      /* Det STORE ikonet i varselet: merket i full farge.
+
+         `smallIcon` (statuslinjen, `ic_stat_huskis` i
+         capacitor.config.json) er en alfamaske — Android kaster fargene —
+         og står støtt alene. Men et varsel uten stort ikon viser bare den
+         maskede glyfen, og da er merket borte. Ressursen er en PNG og ikke
+         en vector drawable fordi pluginen dekoder den med
+         `BitmapFactory.decodeResource`, som ikke kan lese en vector.
+         Navnet er ressursnavnet, uten mappe og uten filtype. */
+      largeIcon: 'ic_huskis_notification',
+      /* `wall` er alarmens tiltenkte lokale veggtid. Den native
+         tidssonemottakeren leser NØYAKTIG dette feltet og regner om — se
+         `notifWallClock`. */
+      extra: { objType: r.obj_type, objId: r.obj_id, key: r.key, wall: notifWallClock(r.at) },
+      /* Kanalen EKSPLISITT på hvert varsel. Uten feltet velger pluginen sin
+         egen `default`-kanal, og da er vi tilbake til et stille varsel. */
+      channelId: NATIVE_CH_ID,
+      /* … og PRIORITETEN, for Android 7 (API 24–25, som minSdk fortsatt
+         slipper inn). Der finnes kanaler ikke i det hele tatt, så hele
+         kanalen over er uten virkning — det er notifikasjonens egen prioritet
+         som avgjør om systemet viser den som et heads-up.
+
+         Feltet heter `foreground`, og navnet er iOS-ens: der betyr det «vis
+         varselet selv om appen er i forgrunnen». PÅ ANDROID GJØR DET KUN ÉN
+         TING — `setPriority(PRIORITY_HIGH)` i stedet for `PRIORITY_DEFAULT`
+         (pluginens `LocalNotificationManager.buildNotification`). Det er
+         altså ikke en levering til: Android 8+ ser bort fra prioriteten (der
+         er det kanalens viktighet som gjelder), og produktregelen om ÉN
+         synlig varsling bæres av diffen, som avlyser den armerte alarmen i
+         det terskelen passerer med appen åpen (docs/varsler.md). */
+      foreground: true,
+    };
+  }
   const androidChannel = {
     id: 'native',
     /* Kanalen eier planen sin SELV: alarmene ligger på telefonen, ingen server
@@ -14009,6 +14061,7 @@
          En NEDRIGGING er unntaket: da tas planen ned — en kanal å vise varsler
          i er det siste den runden trenger. */
       if (!nedrigging) await ensureNativeChannel(ln);
+      else await nativeFetchStop();
       const vil = new Map();
       plan.forEach((r) => vil.set(nativeNotifId(nativeNotifSig(r)), r));
       const pending = await ln.getPending();
@@ -14041,47 +14094,8 @@
          ikke skrive merket — runden som bygger planen opp igjen er den som
          faktisk setter alarmene på kanalen. */
       const migrer = !nedrigging && nativeChannelPending();
-      const nye = [...vil.entries()].filter(([id]) => migrer || !finnes.has(id)).map(([id, r]) => ({
-        id,
-        title: notifExternalTitle(r),
-        body: notifExternalBody(r),
-        /* ISO-strengen eksplisitt, ikke et Date-objekt: pluginen parser
-           nøyaktig `yyyy-MM-dd'T'HH:mm:ss.SSS'Z'`, og da skal formatet komme
-           herfra og ikke fra brobibliotekets serialisering. */
-        schedule: { at: new Date(r.at).toISOString(), allowWhileIdle: true },
-        isExactNotification: false,
-        /* Det STORE ikonet i varselet: merket i full farge.
-
-           `smallIcon` (statuslinjen, `ic_stat_huskis` i
-           capacitor.config.json) er en alfamaske — Android kaster fargene —
-           og står støtt alene. Men et varsel uten stort ikon viser bare den
-           maskede glyfen, og da er merket borte. Ressursen er en PNG og ikke
-           en vector drawable fordi pluginen dekoder den med
-           `BitmapFactory.decodeResource`, som ikke kan lese en vector.
-           Navnet er ressursnavnet, uten mappe og uten filtype. */
-        largeIcon: 'ic_huskis_notification',
-        /* `wall` er alarmens tiltenkte lokale veggtid. Den native
-           tidssonemottakeren leser NØYAKTIG dette feltet og regner om — se
-           `notifWallClock`. */
-        extra: { objType: r.obj_type, objId: r.obj_id, key: r.key, wall: notifWallClock(r.at) },
-        /* Kanalen EKSPLISITT på hvert varsel. Uten feltet velger pluginen sin
-           egen `default`-kanal, og da er vi tilbake til et stille varsel. */
-        channelId: NATIVE_CH_ID,
-        /* … og PRIORITETEN, for Android 7 (API 24–25, som minSdk fortsatt
-           slipper inn). Der finnes kanaler ikke i det hele tatt, så hele
-           kanalen over er uten virkning — det er notifikasjonens egen prioritet
-           som avgjør om systemet viser den som et heads-up.
-
-           Feltet heter `foreground`, og navnet er iOS-ens: der betyr det «vis
-           varselet selv om appen er i forgrunnen». PÅ ANDROID GJØR DET KUN ÉN
-           TING — `setPriority(PRIORITY_HIGH)` i stedet for `PRIORITY_DEFAULT`
-           (pluginens `LocalNotificationManager.buildNotification`). Det er
-           altså ikke en levering til: Android 8+ ser bort fra prioriteten (der
-           er det kanalens viktighet som gjelder), og produktregelen om ÉN
-           synlig varsling bæres av diffen, som avlyser den armerte alarmen i
-           det terskelen passerer med appen åpen (docs/varsler.md). */
-        foreground: true,
-      }));
+      const nye = [...vil.entries()].filter(([id]) => migrer || !finnes.has(id))
+        .map(([id, r]) => nativeAlarm(id, r));
       if (nye.length) await ln.schedule({ notifications: nye });
       if (migrer) setNativeChannelDone();
       /* … og HVEM alarmene på telefonen nå tilhører. En NEDRIGGING tar planen
@@ -14092,6 +14106,7 @@
          runde som ble utstedt før et brukerbytte skriver ikke i det hele tatt —
          alarmene den la inn er forrige brukers, og nedriggingen som står i kø
          bak den skal få rydde dem. */
+      /* Bakgrunnsjobben ble tatt ned først i nedriggingen (`nativeFetchStop`). */
       if (nedrigging) setNativePlanOwner(null);
       else if (notifEpoch === epoke) setNativePlanOwner(eier);
     },
@@ -14376,6 +14391,7 @@
       notifNativeMark = merke;
       notifNativeMarkAt = Date.now();
       notifNativeRetryAt = 0;
+      syncNativeFetch(på && !(svar.data && svar.data.revoked));
       /* Fjern-avslått fra en annen enhet. Da rigges kanalen ned her — de
          planlagte alarmene avlyses og bryteren går av — og ingen automatisk
          runde kan slå dem på igjen. */
@@ -14389,6 +14405,102 @@
          tilstanden en pause den ikke har fortjent. */
       if (gjelder()) notifNativeRetryAt = Date.now() + NOTIF_RETRY_MS;
     }
+  }
+
+  /* ---------------- Android: henting mens appen er lukket ----------------
+
+     Alarmene planlegges av appen, så en påminnelse som lages fra en annen
+     enhet eller av en KI-assistent mens appen er LUKKET, ville ellers ventet
+     til appen ble åpnet. Bakgrunnsjobben i skallet (`HuskisBackground`) spør
+     derfor serveren omtrent hvert kvarter med en HENTENØKKEL og legger inn
+     det som mangler (docs/varsler.md, «Android henter påminnelser mens appen
+     er lukket»).
+
+     Nøkkelen kan bare lese brukerens kommende påminnelser, er bundet til
+     økten, og fornyes én gang i døgnet mens appen er i bruk. Den gis bare til
+     en klient med varsler PÅ, og fjernes fra telefonen når kanalen rigges ned
+     (utlogging, brukerbytte, «slå av», fjern-avslåing) — og serveren slutter
+     uansett å godta den i det økten eller varslene forsvinner.
+
+     En eldre app uten jobben har ikke pluginen; da gjør dette ingenting. */
+  const NATIVE_FETCH_RENEW_MS = DAY_MS;
+  let nativeFetchRetryAt = 0;
+  let nativeFetchChain = Promise.resolve();
+  // Det jobben trenger for å bygge den SAMME alarmen som `nativeAlarm` — uten
+  // det som er per varsel (id, tekst, tidspunkt, `extra`).
+  function nativeAlarmTemplate() {
+    const t = nativeAlarm(0, { key: '', at: 0, type: '', name: '' });
+    ['id', 'title', 'body', 'extra'].forEach((k) => { delete t[k]; });
+    return { alarm: t, labels: notifExternalLabels(), noName: tr('common.noName'),
+             lang: I18N.lang(), horizonMs: NOTIF_PLAN_HORIZON_MS, maxAlarms: NOTIF_CH_MAX };
+  }
+  /* DET TELEFONEN VET MER OM ENN SERVEREN: påminnelser som er laget, flyttet
+     eller slettet her og ennå ikke bekreftet (`remindPending`, rid → ts).
+     Jobben lar alarmene for dem være i fred til serveren har en like ny
+     versjon — ellers ville en henting mens appen er lukket avlyst en påminnelse
+     laget uten nett, satt en flyttet tilbake eller lagt inn en slettet igjen.
+     Sendes hver gang køen endres; pluginen tar bare imot den for kontoen den
+     henter for. (`nativePendingSent` står ved køen, så den finnes før første
+     `remindPersist`.) */
+  function nativeFetchPendingMap() {
+    const m = {};
+    remindPending.forEach((p, id) => { m[id] = Number(p.ts) || 0; });
+    return m;
+  }
+  function nativeFetchPending() {
+    const bg = nativeBg();
+    if (!bg || !authUser || remindOwner !== authUser.id) return;
+    const m = nativeFetchPendingMap();
+    const tekst = authUser.id + JSON.stringify(m);
+    if (tekst === nativePendingSent) return;
+    nativePendingSent = tekst;
+    Promise.resolve(bg.configure({ pending: m, userId: authUser.id }))
+      .catch(() => { nativePendingSent = null; });
+  }
+  /* Nedriggingen tar jobben ned FØRST, direkte og ikke bak kjeden: når
+     `clear()` har svart, har pluginens lås sørget for at ingen henting lenger
+     kan armere en alarm — så avlysningen som følger, er den siste. */
+  function nativeFetchStop() {
+    const bg = nativeBg();
+    nativePendingSent = null;
+    return bg ? Promise.resolve(bg.clear()).catch(() => {}) : Promise.resolve();
+  }
+  function syncNativeFetch(on) {
+    const bg = nativeBg();
+    if (!bg) return Promise.resolve();
+    const kjør = nativeFetchChain.then(async () => {
+      if (!on || !authUser) { await nativeFetchStop(); return; }
+      const st = (await bg.status()) || {};
+      const mal = nativeAlarmTemplate();
+      const fersk = st.userId === authUser.id && st.configured &&
+        Date.now() - (Number(st.issuedAt) || 0) < NATIVE_FETCH_RENEW_MS;
+      if (fersk) {
+        // Språket byttet: teksten jobben skriver må følge med.
+        if (st.lang !== mal.lang) await bg.configure({ template: mal });
+        return;
+      }
+      if (Date.now() < nativeFetchRetryAt) return;
+      const client = acli();
+      const cfg = window.SUPABASE_CONFIG || {};
+      if (!client || !cfg.url || !cfg.anonKey) return;
+      const d = clientDescriptor();
+      const eier = authUser.id;
+      const epoke = notifEpoch;
+      const { data, error } = await client.rpc('native_fetch_key',
+        { p_device_id: d.deviceId, p_origin: d.origin });
+      if (error || !data || !data.key) { nativeFetchRetryAt = Date.now() + NOTIF_RETRY_MS; return; }
+      // Byttet kontoen eller valget mens vi ventet, gjelder nøkkelen ingen.
+      if (epoke !== notifEpoch || !authUser || authUser.id !== eier) return;
+      nativeFetchRetryAt = 0;
+      remindLoad();
+      const ventende = remindOwner === eier ? nativeFetchPendingMap() : {};
+      await bg.configure({ url: cfg.url, apiKey: cfg.anonKey, key: data.key,
+                           issuedAt: data.issuedAt, userId: eier, template: mal,
+                           pending: ventende });
+      nativePendingSent = eier + JSON.stringify(ventende);
+    });
+    nativeFetchChain = kjør.then(() => {}, () => {});
+    return kjør.catch(() => {});
   }
 
   /* ÉN kanal per enhet: den native når vi kjører i appen, nettleserens ellers.
@@ -19826,7 +19938,7 @@
     const client = acli();
     if (!client) return;
     for (const d of noteDrafts.slice()) {
-      const n = findNoteById(d.note);
+      const n = findVersioned(d.note);
       // Notatet er borte for oss, eller skriveretten er det: raden kan aldri
       // leveres, og å beholde den ville vært en evig retry OG en kopi av
       // innhold vi ikke lenger har.
@@ -19842,8 +19954,8 @@
            nøyaktig idempotent. */
         res = await client.rpc('note_version_save', {
           p_note: d.note, p_id: d.id, p_title: d.title, p_doc: d.doc,
-          p_excerpt: noteDocExcerpt(d.doc, NOTE_VERSION_EXCERPT),
-          p_chars: noteDocText(d.doc).length,
+          p_excerpt: clipText(versionText(n, d.doc), NOTE_VERSION_EXCERPT),
+          p_chars: versionText(n, d.doc).length,
           p_pinned: false,
         });
       } catch (e) {
@@ -20714,14 +20826,23 @@
   let noteVersionLast = { id: null, sig: '' };
 
   const noteVersionSig = (title, doc) => JSON.stringify([title || '', doc]);
+  // Et notat eller en oppskrift: historikken er den samme for begge.
+  const findVersioned = (id) => findNoteById(id) || findRecipe(id);
+  /* Historikken bærer både notater og oppskrifter (docs/oppskrifter.md,
+     «Historikk»): et bilde er dokumentet i den formen objektet har, og
+     utdraget og tegntallet er teksten i det. */
+  const versionDoc = (n, doc) => (isRecipeObj(n) ? RECIPE.sanitizeRecipe(doc) : sanitizeNoteDoc(doc));
+  const versionText = (n, doc) => (isRecipeObj(n) ? RECIPE.recipeText(doc, recipeDec()) : noteDocText(doc));
 
   /* Notatet slik det er NÅ. Fra den åpne økten når det finnes en — CRDT-en er
      fasiten, ikke projeksjonen — ellers fra `state`, som er dét en enhet uten
      åpen editor har. Tittelen leses fra feltet mens editoren står åpen, slik
      at et bilde tatt midt i en omdøping bærer navnet man faktisk ser. */
   function noteVersionState(id) {
-    const n = findNoteById(id);
+    const n = findVersioned(id);
     if (!n) return null;
+    // En oppskrift har ingen CRDT: dokumentet i `state` er fasiten.
+    if (isRecipeObj(n)) return { title: String(n.title || ''), doc: RECIPE.sanitizeRecipe(n.recipe) };
     const åpen = noteEditorOpen() && noteOpenId === id;
     const live = noteLive && noteLive.id === id ? noteLive : null;
     if (live && åpen) noteLiveFlush();
@@ -20750,11 +20871,12 @@
      akkurat som en økt ville gjort. Har loggen ingen rader, er projeksjonen
      notatet: det er aldri sådd. */
   async function noteAuthoritativeState(id) {
+    if (isRecipeObj(findVersioned(id))) return noteVersionState(id);
     const live = noteLive && noteLive.id === id ? noteLive : null;
     if (live) return live.seedPending ? null : noteVersionState(id);
     const Y = noteYLib();
     const client = acli();
-    const n = findNoteById(id);
+    const n = findVersioned(id);
     if (!Y || !client || !n) return null;
     let res = null;
     try { res = await client.rpc('note_crdt_load', { p_note: id }); } catch (e) { return null; }
@@ -20785,7 +20907,7 @@
 
   async function captureNoteVersionOnce(id, opts) {
     if (!authUser) return null;
-    const n = findNoteById(id);
+    const n = findVersioned(id);
     // Å legge et bilde i historikken er å SKRIVE. En ren leser tar ingen, og
     // serveren ville avvist henne uansett (`can_edit_content`).
     if (!n || !noteEditable(n)) return null;
@@ -20798,7 +20920,7 @@
            brukes ved lukking: kjeden kjører etter at økten er borte, og en
            henting derfra ville manglet det som nettopp ble skrevet. */
     const st = opts.doc
-      ? { title: String(opts.title || ''), doc: sanitizeNoteDoc(opts.doc) }
+      ? { title: String(opts.title || ''), doc: versionDoc(n, opts.doc) }
       : (opts.st || await noteAuthoritativeState(id));
     if (!st) return null;
     const sig = noteVersionSig(st.title, st.doc);
@@ -20814,8 +20936,8 @@
         p_id: uid(),
         p_title: st.title,
         p_doc: st.doc,
-        p_excerpt: noteDocExcerpt(st.doc, NOTE_VERSION_EXCERPT),
-        p_chars: noteDocText(st.doc).length,
+        p_excerpt: clipText(versionText(n, st.doc), NOTE_VERSION_EXCERPT),
+        p_chars: versionText(n, st.doc).length,
         p_pinned: !!opts.pinned,
       });
       if (res && res.error) {
@@ -21428,7 +21550,7 @@
   const noteHistoryOpen = () => !!noteHistoryModal && !noteHistoryModal.hidden;
 
   function openNoteHistory(id) {
-    const n = findNoteById(id);
+    const n = findVersioned(id);
     if (!noteHistoryModal || !n) return;
     /* `view` er hvilken av de to visningene den ÅPNE raden står i — hele
        versjonen, eller endringene mot notatet slik det er nå. Den følger
@@ -21440,7 +21562,7 @@
                        view: 'full', now: null, nowSig: '', nowBusy: false, diff: null };
     if (noteHistoryHeadIcon) noteHistoryHeadIcon.innerHTML = ICONS.history;
     noteHistoryTitleEl.textContent = tr('notes.historyFor',
-      { name: quoted(noteDisplayTitle(n)) });
+      { name: quoted(isRecipeObj(n) ? recipeTitle(n) : noteDisplayTitle(n)) });
     noteHistoryModal.hidden = false;
     paintNoteHistory();
     updateModalOpenClass();
@@ -21457,7 +21579,7 @@
      trukket tilbake. Da skal ikke en liste over innholdet bli stående. */
   function closeNoteHistoryIfGone() {
     if (!noteHistoryOpen() || !noteHistoryCtx) return;
-    const n = findNoteById(noteHistoryCtx.id);
+    const n = findVersioned(noteHistoryCtx.id);
     if (!n) { closeNoteHistory(); return; }
     /* Synken kjører hvert femte sekund. Listen males derfor bare om når noe
        den FAKTISK viser har endret seg — her: om notatet kan skrives i, som
@@ -21520,7 +21642,7 @@
   function paintNoteHistory() {
     if (!noteHistoryOpen() || !noteHistoryCtx) return;
     const ctx = noteHistoryCtx;
-    const n = findNoteById(ctx.id);
+    const n = findVersioned(ctx.id);
     const kanSkrive = noteEditable(n);
     ctx.painted = kanSkrive;
     if (noteHistoryKeepBtn) noteHistoryKeepBtn.hidden = !kanSkrive;
@@ -21546,12 +21668,12 @@
     }
     if (!ctx.versions.length) {
       noteHistoryNoteEl.hidden = false;
-      noteHistoryNoteEl.textContent = tr('notes.historyEmpty');
+      noteHistoryNoteEl.textContent = tr(isRecipeObj(n) ? 'recipes.historyEmpty' : 'notes.historyEmpty');
       return;
     }
     noteHistoryNoteEl.hidden = true;
     ctx.versions.forEach((v, i) => {
-      noteHistoryListEl.appendChild(noteHistoryRow(ctx, v, i === 0, kanSkrive));
+      noteHistoryListEl.appendChild(noteHistoryRow(ctx, v, i === 0, kanSkrive, isRecipeObj(n)));
     });
     if (!tilbake) return;
     const igjen = noteHistoryListEl.querySelector('.note-history-row[data-id="' + tilbake + '"]');
@@ -21628,7 +21750,7 @@
     return ctx.diff;
   }
 
-  function noteHistoryRow(ctx, v, erNyeste, kanSkrive) {
+  function noteHistoryRow(ctx, v, erNyeste, kanSkrive, oppskrift) {
     const expanded = ctx.openId === v.id;
     const row = document.createElement('div');
     row.className = 'note-history-row' + (v.pinned ? ' is-kept' : '') + (expanded ? ' is-open' : '');
@@ -21680,7 +21802,8 @@
 
     const text = document.createElement('span');
     text.className = 'note-history-text';
-    text.textContent = v.excerpt ? quoted(v.excerpt) : tr('notes.historyNoText');
+    text.textContent = v.excerpt ? quoted(v.excerpt)
+      : tr(oppskrift ? 'recipes.historyNoText' : 'notes.historyNoText');
     head.appendChild(text);
 
     head.dataset.fkey = 'head';
@@ -21691,9 +21814,14 @@
 
     const body = document.createElement('div');
     body.className = 'note-history-body';
-    body.appendChild(noteHistoryViewSeg(ctx));
-    if (ctx.view === 'diff') noteHistoryDiffInto(body, ctx);
-    else noteHistoryFullInto(body, ctx);
+    /* En oppskrift har bare hele versjonen: sammenligningen er bygget for
+       notatets blokker, og en oppskrift leses som linjer man ser direkte. */
+    if (oppskrift) recipeHistoryFullInto(body, ctx);
+    else {
+      body.appendChild(noteHistoryViewSeg(ctx));
+      if (ctx.view === 'diff') noteHistoryDiffInto(body, ctx);
+      else noteHistoryFullInto(body, ctx);
+    }
 
     const actions = document.createElement('div');
     actions.className = 'note-history-actions';
@@ -21771,6 +21899,23 @@
     if (ctx.doc && ctx.doc.doc) { noteDocIntoEl(ark, ctx.doc.doc); noteApplyIndent(ark); }
     else ark.textContent = tr('notes.historyLoading');
     body.appendChild(ark);
+  }
+
+  // En oppskriftsversjon i den SAMME lesevisningen som oppskriftsflaten.
+  function recipeHistoryFullInto(body, ctx) {
+    const tittel = document.createElement('p');
+    tittel.className = 'note-history-doc-title';
+    tittel.textContent = (ctx.doc && ctx.doc.title) || tr('recipes.untitled');
+    body.appendChild(tittel);
+    const ark = document.createElement('div');
+    ark.className = 'recipe-sheet note-history-doc';
+    body.appendChild(ark);
+    if (!ctx.doc || !ctx.doc.doc) { ark.textContent = tr('notes.historyLoading'); return; }
+    const doc = RECIPE.sanitizeRecipe(ctx.doc.doc);
+    const tegn = (chosen) => RECIPE.renderReader(ark, doc, {
+      tr, icons: ICONS, dec: recipeDec(), chosen, onServings: tegn,
+    });
+    tegn(null);
   }
 
   /* ENDRINGENE: hele notatet slik det ser ut nå, med det som kom til, det som
@@ -21875,10 +22020,11 @@
   }
 
   async function restoreNoteVersion(id, versionId) {
-    const n = findNoteById(id);
+    const n = findVersioned(id);
     if (!n || !noteEditable(n)) return;
     const client = acli();
     if (!client) { showToast(tr('notes.historyFailed')); return; }
+    if (isRecipeObj(n)) { restoreRecipeVersion(id, versionId, client); return; }
     /* GJENOPPRETTING SKRIVER FORSKJELLEN INN I CRDT-EN, og forskjellen må være
        mot det som FAKTISK gjelder. Er økten fortsatt foreløpig, står den på et
        frø fra projeksjonen — som kan ligge etter loggen. Da ville endringen
@@ -21902,6 +22048,38 @@
       fn: () => { applyNoteVersion(id, før.title, før.doc); hideToast(); },
     } : null);
     if (noteHistoryCtx && noteHistoryCtx.id === id) loadNoteHistory();
+  }
+
+  /* En OPPSKRIFT gjenopprettes som en vanlig redigering: tittelen og
+     dokumentet skrives inn, stemples og synkes som om brukeren hadde skrevet
+     dem selv. Tilstanden FØR ligger i historikken først — går ikke det bildet
+     gjennom, gjøres ingenting — og toasten kan angre. */
+  async function restoreRecipeVersion(id, versionId, client) {
+    if (!(await captureNoteVersion(id, {}))) { showToast(tr('recipes.historyNoBefore')); return; }
+    let v = null;
+    try {
+      const res = await client.rpc('note_version_get', { p_note: id, p_id: versionId });
+      if (res && !res.error && res.data) v = res.data;
+    } catch (e) { /* under */ }
+    if (!v || !v.doc) { showToast(tr('notes.historyFailed')); return; }
+    const før = noteVersionState(id);
+    applyRecipeVersion(id, v.title, v.doc);
+    showToast(tr('notes.historyRestored'), før ? {
+      label: tr('common.undo'),
+      fn: () => { applyRecipeVersion(id, før.title, før.doc); hideToast(); },
+    } : null);
+    if (noteHistoryCtx && noteHistoryCtx.id === id) loadNoteHistory();
+  }
+  function applyRecipeVersion(id, title, doc) {
+    const n = findRecipe(id);
+    if (!n || !canEditNoteObj(n)) return;
+    if (recipeOpenId === id) flushRecipeSave();
+    n.title = String(title || '').slice(0, RECIPE.MAX.title);
+    n.recipe = RECIPE.sanitizeRecipe(doc);
+    stampContent(n);
+    save();
+    renderRecipes();
+    if (recipeOpenId === id) renderRecipeView();
   }
 
   function applyNoteVersion(id, title, doc) {
@@ -23822,6 +24000,13 @@
           label: tr('recipes.copyText'),
           fn: () => copyRecipeText(id),
         } : null,
+        // Historikk er lesing, som for et notat; å gjenopprette krever skriverett.
+        kind === 'recipe' ? {
+          icon: ICONS.history,
+          label: tr('notes.history'),
+          hint: tr('notes.historyHint'),
+          fn: () => openNoteHistory(id),
+        } : null,
         kind === 'recipeChapter' && canDissolveRecipeChapter(obj) ? {
           icon: ICONS.bubbleBurst,
           label: tr('recipes.dissolveChapter'),
@@ -23895,6 +24080,7 @@
     saveNavPref();
     recipeOpenId = id;
     recipeEditing = !!opts.edit && canEditNoteObj(n);
+    if (recipeEditing) captureNoteVersion(id, {});
     recipeView.hidden = false;
     document.body.classList.add('note-editing');
     setNoteEditorInert(true);
@@ -23911,6 +24097,7 @@
     if (!(opts && opts.force)) flushRecipeSave();
     else { clearTimeout(recipeSaveTimer); recipeSaveTimer = null; }
     const id = recipeOpenId;
+    if (recipeEditing && !(opts && opts.force)) captureNoteVersion(id, {});
     const back = recipeReturn;
     recipeOpenId = null;
     recipeReturn = null;
@@ -23951,6 +24138,10 @@
     const n = findRecipe(recipeOpenId);
     if (!n) return;
     flushRecipeSave();
+    /* Et bilde i historikken når redigeringen begynner og når den er ferdig:
+       det som sto før, og det som ble skrevet. Serveren lager ingen ny rad når
+       ingenting er endret. */
+    if (!!on !== recipeEditing && canEditNoteObj(n)) captureNoteVersion(n.id, {});
     recipeEditing = !!on && canEditNoteObj(n);
     renderRecipeView();
     (recipeEditing ? recipeTitleInput : recipeEditBtn).focus();
@@ -24978,10 +25169,10 @@
       pos: posw.pos || 0, posTs: posw.posTs || 0, posOrg: posw.posOrg || '',
     };
   }
-  function mergeNote(a, b) {
+  function mergeNote(a, b, base, ctx) {
     const content = newer(a.ts, a.org, b.ts, b.org) ? a : b;
     const posw = newer(a.posTs, a.posOrg, b.posTs, b.posOrg) ? a : b;
-    return {
+    const out = {
       id: a.id, kind: noteKindOfTree(b.kind || a.kind),
       title: content.title, doc: content.doc, recipe: content.recipe || null, trashed: !!content.trashed,
       archived: !!content.archived,
@@ -24990,6 +25181,43 @@
       folder: posw.folder || null,
       pos: posw.pos || 0, posTs: posw.posTs || 0, posOrg: posw.posOrg || '',
     };
+    if (out.kind === 'recipe') mergeRecipeContent(out, a, b, base, ctx);
+    return out;
+  }
+  /* EN OPPSKRIFT FLETTES TRE-VEIS, ikke som én verdi (docs/oppskrifter.md,
+     «Samtidige endringer»). `a` er den lokale raden, `b` serverens og `base`
+     serverens rad slik den var forrige gang vi flettet mot den. Linjene flettes
+     av `RECIPE.mergeRecipe` — den delte regelen i recipe-core.js — og
+     tittelen likedan: den siden som endret den, vinner.
+
+     Ble resultatet noe ingen av sidene hadde, er det en NY versjon, og den
+     stemples nyere enn begge: ellers ville serverens LWW-vakt avvist den som
+     gammel. Er resultatet lik den nyeste siden, beholder raden det stempelet,
+     så to enheter som fletter det samme ikke skriver det samme om og om igjen.
+
+     Tapte den LOKALE versjonen noe dokumentet ikke kan bære — et porsjonstall
+     eller et navn begge endret, eller alt når utgangspunktet er ukjent —
+     legges den i `ctx.recipeKeep`, og synk-runden tar vare på den i
+     historikken før den forsvinner fra enheten. */
+  function mergeRecipeContent(out, L, R, B, ctx) {
+    if (L.title === R.title && JSON.stringify(L.recipe) === JSON.stringify(R.recipe)) return;
+    const lWins = newer(L.ts, L.org, R.ts, R.org);
+    const winner = lWins ? L : R, loser = lWins ? R : L;
+    // En versjon som taper noe, legges i historikken (keepLosingRecipes).
+    const keep = (v) => {
+      if (ctx) ctx.recipeKeep.push({ id: L.id, title: v.title || '', recipe: v.recipe });
+    };
+    if (!B || noteKindOfTree(B.kind) !== 'recipe') { keep(loser); return; }
+    const info = RECIPE.mergeRecipeInfo(B.recipe, winner.recipe, loser.recipe);
+    const titleConflict = winner.title !== loser.title && B.title !== winner.title && B.title !== loser.title;
+    out.recipe = info.doc;
+    out.title = winner.title === loser.title || B.title !== winner.title ? winner.title : loser.title;
+    if (info.lost || titleConflict) keep(loser);
+    if (info.cut) keep(winner);   // det kuttede kan like gjerne være vinnerens
+    if (out.title !== winner.title || JSON.stringify(out.recipe) !== JSON.stringify(winner.recipe)) {
+      out.ts = Math.max(tick(), (L.ts || 0) + 1, (R.ts || 0) + 1);
+      out.org = deviceId;
+    }
   }
   /* En kobling har ingen felter å flette: begge sider er en del av
      IDENTITETEN, og id-en er den samme raden. Serverens rad vinner uendret, så
@@ -27335,7 +27563,10 @@
                         borte fra serveren, er delingen opphørt eller objektet
                         slettet; å sette den inn igjen ville gjort OSS til
                         oppretter av andres innhold. Hvem som havner i settet
-                        bestemmes av kalleren (cloudCycle) — se der. */
+                        bestemmes av kalleren (cloudCycle) — se der.
+
+     Svaret bærer i tillegg `recipeKeep`: lokale oppskriftsversjoner som tapte
+     noe i flettingen og skal i historikken før resultatet tas i bruk. */
   const NO_IDS = new Set();
   function emptyDoc() {
     return { universes: [], groups: [], cards: [], items: [], ideas: [],
@@ -27349,6 +27580,7 @@
     const merged = emptyDoc();
     const ops = [];
     const unverified = [];
+    const ctx = { recipeKeep: [] };
     const TYPES = [
       { key: 'universes', t: 'universe', merge: mergeUniverseScalar },
       { key: 'groups', t: 'group', merge: mergeGroupScalar },
@@ -27373,13 +27605,19 @@
         // vi den nå i stedet for å la fjern-raden gjenopplive den lokalt.
         if (tombs.has(id)) { if (R) ops.push({ op: 'delete', t, id }); return; }
         if (L && R) {
-          const m = merge(L, R);
+          const m = merge(L, R, B, ctx);
           merged[key].push(m);
-          if (canonical(m) !== canonical(R)) ops.push({ op: 'update', t, row: m });
+          // `base` er serverens rad slik vi så den: en oppskrift skrives bare
+          // over den versjonen den er flettet mot (`recipe_base`, se updatePayload).
+          // `local`: innholdet er det lokale, uendret — det ligger i `state`
+          // også om fletteresultatet ikke blir tatt i bruk (se cloudCycle).
+          if (canonical(m) !== canonical(R)) {
+            ops.push({ op: 'update', t, row: m, base: R, local: m.ts === L.ts && m.org === L.org });
+          }
         } else if (L && !R) {
           if (B) return;                 // fjern-slettet → dropp (ingen op)
           if (foreign.has(id)) return;   // andres rad, borte fra serveren → aldri gjenskap som vår
-          if (!unknown.has(id)) { merged[key].push(L); ops.push({ op: 'insert', t, row: L }); return; }
+          if (!unknown.has(id)) { merged[key].push(L); ops.push({ op: 'insert', t, row: L, local: true }); return; }
           merged[key].push(L);           // ukjent historikk: behold synlig, men ikke skriv
           unverified.push({ t, id });
         } else if (!L && R) {
@@ -27388,7 +27626,7 @@
         }
       });
     });
-    return { merged, ops, unverified };
+    return { merged, ops, unverified, recipeKeep: ctx.recipeKeep };
   }
 
   /* ---------------- merged (kanonisk) + metadata → nested state ----------------
@@ -27721,7 +27959,35 @@
       responsible: row.responsible || null,
       start_at: row.start || null, due_at: row.due || null });
   }
-  function updatePayload(t, row) {
+  /* Stempelet til serverversjonen en oppskrift er flettet mot. Databasen
+     skriver bare over den versjonen (`notes_before_update`): har noen andre
+     rukket å lagre imellom, beholdes deres, og neste runde fletter på nytt
+     (docs/oppskrifter.md, «Samtidige endringer»). */
+  const recipeStamp = (r) => (r.ts || 0) + ':' + (r.org || '');
+  const isRecipeOp = (o) => o.t === 'note' && !!o.row && noteKindOfTree(o.row.kind) === 'recipe';
+  /* BASEN FOR EN OPPSKRIFT er den siste versjonen denne enheten VET at
+     serveren tok imot — ikke bare den siste den hentet. Lander en skriving, men
+     ikke runden etter (nettbrudd, appen lagt bort), og en annen enhet skriver
+     videre, ville basen ellers vært versjonen FØR vår skriving: det den andre
+     slettet, så ut som noe vi la til, og kom tilbake. Raden byttes derfor inn i
+     basen straks serveren har bekreftet den (`ack`), og basen lagres — så det
+     overlever en omstart. Bekreftelsen er serverens svar: databasen kan
+     beholde sin egen versjon i stillhet (`recipe_base`, LWW), og da er det
+     DENS stempel som kommer tilbake. Bare rader som ligger i `state` (se
+     cloudCycle), ellers ville basen beskrevet noe staten ikke har. */
+  function ackRecipeWrite(o, res) {
+    if (!o.ack || !cloudBase) return;
+    if (o.op === 'update') {
+      const got = res && Array.isArray(res.data) ? res.data[0] : null;
+      if (!got || Number(got.ts) !== (o.row.ts || 0) || String(got.org || '') !== (o.row.org || '')) return;
+    }
+    const row = JSON.parse(JSON.stringify(o.row));
+    const notes = (cloudBase.notes || []).filter((n) => n.id !== row.id);
+    notes.push(row);
+    cloudBase = Object.assign({}, cloudBase, { notes });
+    persistBase(cloudBase);
+  }
+  function updatePayload(t, row, from) {
     const base = { trashed: !!row.trashed, ts: row.ts || 0, org: row.org || '',
       pos: row.pos || 0, pos_ts: row.posTs || 0, pos_org: row.posOrg || '' };
     if (t === 'universe') return Object.assign(base, { name: row.name || '', collapsed: !!row.collapsed });
@@ -27740,7 +28006,8 @@
       project_id: row.project, archived: !!row.archived });
     if (t === 'note') return Object.assign(base, { title: row.title || '', project_id: row.project,
       folder_id: row.folder || null, body: row.doc || emptyNoteDoc(), recipe: row.recipe || null,
-      archived: !!row.archived });
+      archived: !!row.archived },
+      noteKindOfTree(row.kind) === 'recipe' && from ? { recipe_base: recipeStamp(from) } : null);
     return Object.assign(base, { text: row.text || '', card_id: row.home, cat_id: row.cat || null,
       is_cat: !!row.isCat, lock_times: !!row.lockTimes, done: !!row.done, collapsed: !!row.collapsed,
       responsible: row.responsible || null,
@@ -27956,12 +28223,17 @@
           continue;
         }
         if (!reportWriteResult(o.t, res, o.row.id)) failed++;
+        else ackRecipeWrite(o, res);
       } catch (e) { noteThrow(e); /* nettverk – poll/realtime prøver igjen */ }
     }
     if (tombed) saveLocal();
     for (const o of upd) {
       try {
-        if (!reportWriteResult(o.t, await client.from(TABLE[o.t]).update(updatePayload(o.t, o.row)).eq('id', o.row.id), o.row.id)) failed++;
+        let q = client.from(TABLE[o.t]).update(updatePayload(o.t, o.row, o.base)).eq('id', o.row.id);
+        if (o.ack) q = q.select('ts,org');   // hvilken versjon står nå? (ackRecipeWrite)
+        const res = await q;
+        if (!reportWriteResult(o.t, res, o.row.id)) failed++;
+        else ackRecipeWrite(o, res);
       } catch (e) { noteThrow(e); /* nettverk */ }
     }
     for (const o of del) {
@@ -28062,6 +28334,7 @@
       if (saveTimer && cacheDirty) return true; // brukerens buffer-skriving venter
       if (opQueue.busy()) return true;          // delings-/lås-/mount-operasjon
       if (!lastMy) return true;                 // ikke ett svar fra serveren ennå
+      if (remindPending.size) return true;      // en påminnelse serveren ikke har kvittert
       return saveSeq !== syncedSeq;             // endringer uten kvittering
     }
     function state() {
@@ -28561,6 +28834,23 @@
     }
     return hits;
   }
+  /* Tar vare på oppskriftsversjoner som tapte noe i flettingen. De legges i
+     den VARIGE køen av historikkbilder (noteDrafts, se noteKeepStrandedDraft)
+     og slippes først når serveren har bekreftet bildet — et nettbrudd eller en
+     midlertidig feil koster dermed ingenting. Svaret er om alle ligger trygt i
+     enhetens lagring; sier den nei, venter runden, og resultatet tas ikke i
+     bruk. Samme versjon to ganger (en runde som ikke ble tatt i bruk, tas på
+     nytt) legges ikke i køen igjen. */
+  async function keepLosingRecipes(list) {
+    let ok = true;
+    for (const k of list) {
+      const sig = noteVersionSig(k.title, k.recipe);
+      if (noteDrafts.some((d) => d.note === k.id && noteVersionSig(d.title, d.doc) === sig)) continue;
+      if (!queueNoteDraft(k.id, { title: k.title, doc: k.recipe }, false)) ok = false;
+    }
+    if (ok) pushNoteDrafts();
+    return ok && !noteDraftsUnsaved;
+  }
   async function cloudCycle() {
     if (!authUser || !acli()) return;
     /* Demoen har byttet ut `state` med en kulisse. En runde her ville både
@@ -28653,11 +28943,23 @@
         }
       }
       const { merged, ops } = r;
+      /* En lokal oppskriftsversjon som tapte noe flettingen ikke kan bære
+         (docs/oppskrifter.md, «Samtidige endringer»), er den ENESTE kopien av
+         det den tapte. Den legges i historikken FØR fletteresultatet tas i bruk
+         og skrives; går det ikke, venter runden og prøver igjen. */
+      if (r.recipeKeep.length && !(await keepLosingRecipes(r.recipeKeep))) return;
+      if (demoActive) return;
       // Bruk fletteresultatet lokalt — men ikke avbryt aktiv redigering/draging,
       // og bare når visningen faktisk endrer seg (ellers tegner hvert poll / hver
       // runde i en push-retry-løkke board-et på nytt → hover-flimmer).
       const sig = viewSignature(merged, meta);
-      if (!isBusyEditing()) {
+      const applied = !isBusyEditing();
+      /* En bekreftet oppskriftsskriving kan bli basen (`ackRecipeWrite`) bare
+         når innholdet faktisk ligger i `state`: enten fordi fletteresultatet
+         tas i bruk nå, eller fordi raden er den lokale. Ellers ville neste
+         runde lest det `state` mangler som slettet her. */
+      ops.forEach((o) => { o.ack = isRecipeOp(o) && (applied || !!o.local); });
+      if (applied) {
         if (sig !== lastViewSig) { applyMyDoc(merged, meta); lastViewSig = sig; }
         // Basen rykker fram KUN når fletteresultatet faktisk er tatt i bruk i
         // `state`. Ellers ville basen beskrevet rader staten ikke har, og neste
@@ -32795,7 +33097,7 @@
     // at serveren har bekreftet bildet (se noteKeepStrandedDraft).
     get noteDraftsInfo() {
       return { count: noteDrafts.length,
-               texts: noteDrafts.map((d) => noteDocText(d.doc)) };
+               texts: noteDrafts.map((d) => versionText(findVersioned(d.note), d.doc)) };
     },
     get noteHistoryInfo() {
       const c = noteHistoryCtx;

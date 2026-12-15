@@ -179,6 +179,13 @@ Komprimeringen over sletter radene den folder inn, og angringen er CRDT-ens egen
 fra når en medforfatter fjerner et avsnitt. `note_versions` er det stedet: én rad
 per ØYEBLIKKSBILDE av notatet, med `note_id` som `on delete cascade`.
 
+Den samme tabellen er OPPSKRIFTENES historikk (en oppskrift er et notat med
+`kind = 'recipe'`): `doc` er da oppskriftsdokumentet. I tillegg til klientens
+bilder legger triggeren `notes_recipe_keep` (SECURITY DEFINER, AFTER UPDATE) den
+forrige versjonen inn når en ANNEN `org` skriver over en oppskrift — med det
+samme fingeravtrykket, den samme låsen og den samme uttynningen, uten
+`author_id`. Se [`oppskrifter.md`](oppskrifter.md), «Samtidige endringer».
+
 | Kolonne | Betydning |
 |---|---|
 | `id` | klientgenerert `uuid` (`on conflict do nothing`, som loggen) |
@@ -580,6 +587,7 @@ Full modell: [`rettigheter-og-deling.md`](rettigheter-og-deling.md).
 | `move_group(group, universe, cat, pos)` | ATOMISK mappeflytting: reorder / reparent / kopier-og-slett med id-mapping |
 | `recipe_chapter_dissolve(folder, ts, org)` | ATOMISK oppløsning av et kapittel: alle oppskriftene rett i kokeboken, på kapittelets plass + slett kapittelet, eller ingenting |
 | `notify_record(rows, cursor)` / `notify_set_prefs(prefs)` | varselhistorikken: logg passerte terskler idempotent (unik `(user_id, key)`) og flytt generator-markøren; de fire av/på-valgene (`varsler.md`) |
+| `native_fetch_key(device, origin)` / `native_fetch(key, tz)` | Android-appens bakgrunnshenting: en hentenøkkel (bare hashen lagres, bundet til økten) og jobbens lesing av brukerens kommende påminnelser, regnet i telefonens sone. `native_fetch` er, ved siden av `recipe_public_get`, den eneste funksjonen `anon` kan kalle — nøkkelen er hele autorisasjonen (`varsler.md`) |
 | `reminder_upsert` / `reminder_delete` / `reminder_snooze` / `reminder_list` / `reminder_delivery_status` | brukerens egne påminnelser: lagre (LWW på `ts`, gravstein), utsette, liste med neste tidspunkt og grunn, og om en leveringskanal faktisk finnes (`varsler.md`, «Påminnelser») |
 | `update memberships set pos` (egen rad) | personlig rekkefølge (toppnivå-områder + frie mapper) |
 | Realtime `postgres_changes` på tabellene | live-oppdatering (tabellene ligger i `supabase_realtime`-publikasjonen) |
