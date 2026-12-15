@@ -37,7 +37,7 @@ export async function undoActivity(t: Sql, uid: string, activityId: string,
   if (!a) throw new ToolError('not_found', 'Fant ikke handlingen i aktivitetsloggen.');
   if (a.undone_at) throw new ToolError('already_undone', 'Handlingen er allerede angret.');
   if (a.undo_of) throw new ToolError('not_undoable', 'En angring kan ikke angres herfra. Gjør endringen på nytt i stedet.');
-  if (!a.undo?.entries?.length) throw new ToolError('not_undoable', 'Denne handlingen kan ikke angres automatisk (for eksempel en flytting som laget nye kopier).');
+  if (!a.undo?.entries?.length) throw new ToolError('not_undoable', 'Denne handlingen kan ikke angres automatisk (for eksempel noe som er slettet for godt, eller en flytting som laget nye kopier).');
 
   let w!: Writer;
   const conflicts: Row[] = [];
@@ -47,8 +47,13 @@ export async function undoActivity(t: Sql, uid: string, activityId: string,
 
   // Alt arbeid skjer på savepoint-håndtaket: en feil der ruller bare det
   // tilbake, og bokføringen nedenfor gjøres på den ytre transaksjonen.
+  // Rader handlingen selv la inn — barn av dem er ikke «senere arbeid».
+  const own = new Set(entries.filter((e) => e.op === 'insert').map((e) => (e as Row).id));
+
   await t.savepoint((sp: Sql) => asUser(sp, uid, async () => {
     w = new Writer(sp, uid, 'mcp-undo');
+    // Notater FØR noe skrives: angringen legger selv nye rader i loggen.
+    const noteState = await noteLogsUntouched(w, entries);
     for (let i = 0; i < entries.length; i++) {
       if (handled.has(i)) continue;
       const e = entries[i] as Row;
@@ -68,14 +73,17 @@ export async function undoActivity(t: Sql, uid: string, activityId: string,
           const cur = await lockOrNull(sp, 'note', e.id);
           if (!cur) { conflicts.push({ id: e.id, reason: 'gone' }); continue; }
           const upd = j >= 0 ? entries[j] as Row : null;
-          if (upd && !(Number(cur.ts) === Number(upd.ts) && cur.org === upd.org)) {
-            conflicts.push({ id: e.id, name: cur.title, reason: 'changed_since' }); if (j >= 0) handled.add(j); continue;
+          if (j >= 0) handled.add(j);
+          // Flere skrivinger i samme notat i ett kall: den ELDSTE har bildet fra før kallet.
+          entries.forEach((x: Row, k) => { if (k > i && x.op === 'note_version' && x.id === e.id) handled.add(k); });
+          const first = entries.findLast((x: Row) => x.op === 'note_version' && x.id === e.id) as Row;
+          if (!noteState.get(e.id) || (upd && !(Number(cur.ts) === Number(upd.ts) && cur.org === upd.org))) {
+            conflicts.push({ id: e.id, name: cur.title, reason: 'changed_since' }); continue;
           }
-          const v = e.version ? await w.rpc('note_version_get', [e.id, e.version]) : null;
+          const v = first.version ? await w.rpc('note_version_get', [e.id, first.version]) : null;
           if (!v?.doc) { conflicts.push({ id: e.id, name: cur.title, reason: 'no_version' }); continue; }
           const loaded = await loadNote(w, e.id, cur.body);
-          await writeNote(w, cur, loaded, v.doc, { title: upd ? upd.before.title : undefined });
-          if (j >= 0) handled.add(j);
+          await writeNote(w, cur, loaded, v.doc, { title: upd && 'title' in upd.before ? upd.before.title : undefined });
           done++;
           continue;
         }
@@ -95,6 +103,10 @@ export async function undoActivity(t: Sql, uid: string, activityId: string,
           if (!cur || cur.trashed) continue;          // allerede borte
           if (!(Number(cur.ts) === Number(e.ts) && cur.org === e.org)) {
             conflicts.push({ id: e.id, name: cur.name ?? cur.title ?? cur.text, reason: 'changed_since' }); continue;
+          }
+          // Har noen lagt noe NYTT inn i det agenten laget, ville angringen tatt det med i søppelkassen.
+          if (await hasForeignChildren(sp, e.table, e.id, own)) {
+            conflicts.push({ id: e.id, name: cur.name ?? cur.title ?? cur.text, reason: 'has_new_content' }); continue;
           }
           await w.update(e.table, e.id, { trashed: true }, 'deleted', cur);
           done++;
@@ -130,6 +142,54 @@ export async function undoActivity(t: Sql, uid: string, activityId: string,
                   ${t.json({ verb: 'undo', n: done, of_tool: a.tool })}, ${t.json(objects)}, ${objects.map((o) => o.id)}::uuid[],
                   null, ${a.id})`;
   return { undone: done, conflicts, activity_id: a.id };
+}
+
+/**
+ * For hvert notat handlingen skrev i: står agentens rader i CRDT-loggen
+ * fortsatt sist? Et bilde fra før handlingen kan bare skrives tilbake når
+ * ingen andre har lagt noe i loggen etter agentens første rad — ellers ville
+ * forskjellen mot bildet slettet det senere arbeidet. Er radene borte
+ * (loggen er komprimert), kan det ikke avgjøres, og svaret er nei.
+ */
+async function noteLogsUntouched(w: Writer, entries: UndoEntry[]): Promise<Map<string, boolean>> {
+  const mine = new Map<string, Set<string>>();
+  for (const e of entries) {
+    if (e.op !== 'note_version') continue;
+    const set = mine.get(e.id) || new Set<string>();
+    for (const u of e.upds || []) set.add(u);
+    mine.set(e.id, set);
+  }
+  const out = new Map<string, boolean>();
+  for (const [id, set] of mine) {
+    let log: string[] = [];
+    try {
+      log = ((await w.rpc('note_crdt_load', [id]))?.updates || []).map((u: Row) => String(u.id));
+    } catch { /* ingen tilgang lenger: avgjøres som konflikt nedenfor */ }
+    const at = log.findIndex((u) => set.has(u));
+    out.set(id, set.size > 0 && at >= 0 && log.slice(at).every((u) => set.has(u)));
+  }
+  return out;
+}
+
+/** Barn i databasen — de samme foreldrekoblingene som søppelkassen følger. */
+const CHILDREN: Partial<Record<keyof typeof TABLE_NAME, [keyof typeof TABLE_NAME, string][]>> = {
+  universe: [['group', 'universe_id']],
+  group: [['card', 'group_id'], ['group', 'cat_id']],
+  card: [['item', 'card_id']],
+  item: [['item', 'cat_id']],
+  idea: [['idea', 'cat_id']],
+  note_project: [['note_folder', 'project_id'], ['note', 'project_id']],
+  note_folder: [['note', 'folder_id']],
+};
+
+/** Finnes det levende barn som IKKE kom fra denne handlingen? (Svaret er bare ja/nei.) */
+async function hasForeignChildren(t: Sql, table: keyof typeof TABLE_NAME, id: string, own: Set<string>): Promise<boolean> {
+  for (const [child, col] of CHILDREN[table] || []) {
+    const r = await t.unsafe(`select id from public.${TABLE_NAME[child]} where ${col} = $1 and trashed = false and id <> $1 and not (id = any($2::uuid[])) limit 1`,
+      [id, [...own]]);
+    if (r.length) return true;
+  }
+  return false;
 }
 
 async function lockOrNull(t: Sql, table: keyof typeof TABLE_NAME, id: string): Promise<Row | null> {

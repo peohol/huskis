@@ -200,18 +200,25 @@ export async function callTool(def: ToolDef, args: Row, tokenHash: string, iss: 
         }
       }
 
-      // Idempotens: et gjentatt kall gir det lagrede svaret, ikke en ny jobb.
+      // Idempotens: et gjentatt kall gjøres ikke to ganger. Med request_id gjelder
+      // nøkkelen i et døgn; uten slås et kall sammen bare med DET FORRIGE
+      // endrende kallet fra tilkoblingen, innen 60 s (kryss av – ta av – kryss av
+      // er tre handlinger). Loggen holder bare aktivitetens id, aldri innhold:
+      // svaret på et gjentatt kall bygges fra aktiviteten, som ryddes når noe
+      // slettes for godt.
       let key: string | null = null;
-      let explicit = false;
       const rid = typeof args.request_id === 'string' ? args.request_id.slice(0, 200) : '';
-      if (def.mutating && (rid || def.autoDedupe !== false)) {
-        explicit = !!rid;
+      if (def.mutating) {
         const rest = { ...args }; delete rest.request_id; delete rest.confirm_token;
         key = await sha256Hex(def.name + '\n' + (rid ? 'rid:' + rid : stableJson(rest)));
-        const prev = await t`select result from public.mcp_request_log
-                              where grant_id = ${grant.id} and key = ${key}
-                                and created_at > now() - make_interval(secs => ${explicit ? 86400 : AUTO_DEDUPE_S})`;
-        if (prev[0]) return toolResult({ ...prev[0].result, deduplicated: true });
+        const prev = rid
+          ? await t`select key, result from public.mcp_request_log
+                     where grant_id = ${grant.id} and key = ${key} and created_at > now() - interval '1 day'`
+          : def.autoDedupe === false ? []
+          : await t`select key, result from public.mcp_request_log
+                     where grant_id = ${grant.id} and created_at > now() - make_interval(secs => ${AUTO_DEDUPE_S})
+                     order by created_at desc limit 1`;
+        if (prev[0] && prev[0].key === key) return toolResult(await replay(t, grant, prev[0].result));
       }
 
       // Selve verktøyet kjøres i et SAVEPOINT og SOM brukeren. ALLE spørringene
@@ -233,10 +240,11 @@ export async function callTool(def: ToolDef, args: Row, tokenHash: string, iss: 
           return out;
         }));
       } catch (e) {
+        if (e instanceof NeedsConfirmation) return toolResult(await askConfirmation(t, grant, e));
         isError = true;
         body = { error: errorBody(e) };
       }
-      if (isError || body.status === 'confirmation_required') return toolResult(body, isError);
+      if (isError) return toolResult(body, isError);
 
       const wr = w as Writer | null;
       if (def.mutating && wr && wr.touched.size) {
@@ -251,7 +259,8 @@ export async function callTool(def: ToolDef, args: Row, tokenHash: string, iss: 
                 returning id`.then((r: Row[]) => { body.activity_id = r[0].id; });
       }
       if (key) {
-        await t`insert into public.mcp_request_log (grant_id, key, result) values (${grant.id}, ${key}, ${body})
+        const ref = { activity_id: body.activity_id ?? null };
+        await t`insert into public.mcp_request_log (grant_id, key, result) values (${grant.id}, ${key}, ${t.json(ref)})
                 on conflict (grant_id, key) do update set result = excluded.result, created_at = now()`;
       }
       return toolResult(body);
@@ -260,6 +269,33 @@ export async function callTool(def: ToolDef, args: Row, tokenHash: string, iss: 
     console.error('verktøykall feilet', def.name, e);
     return toolResult({ error: errorBody(e) }, true);
   }
+}
+
+/** Svaret på et gjentatt kall: hva aktiviteten gjorde, slik den står nå (navn på det som er slettet for godt, er borte). */
+async function replay(t: Sql, grant: Grant, ref: Row): Promise<Row> {
+  const out: Row = { deduplicated: true, message: 'Dette kallet er allerede utført; det ble ikke gjort på nytt.' };
+  if (!ref?.activity_id) return { ...out, changes: 0 };
+  const a = (await t`select id, objects from public.mcp_activity where id = ${ref.activity_id} and grant_id = ${grant.id}`)[0];
+  if (!a) return out;
+  return { ...out, activity_id: a.id, objects: (a.objects || []).map((o: Row) => ({ id: o.id, type: o.type, role: o.role })) };
+}
+
+class NeedsConfirmation extends Error {
+  constructor(public opHash: string, public preview: Row, public hadToken: boolean) { super('confirmation_required'); }
+}
+
+/** Engangsmerket for nøyaktig denne operasjonen og tilkoblingen. */
+async function askConfirmation(t: Sql, grant: Grant, c: NeedsConfirmation): Promise<Row> {
+  const r = await t`insert into public.mcp_confirmations (grant_id, op_hash) values (${grant.id}, ${c.opHash}) returning id`;
+  return {
+    status: 'confirmation_required',
+    confirm_token: r[0].id,
+    expires_in_seconds: 900,
+    message: c.hadToken
+      ? 'Bekreftelsen gjaldt ikke akkurat denne operasjonen (eller er utløpt). Vis forhåndsvisningen til brukeren på nytt.'
+      : 'Dette er en stor eller vanskelig reversibel endring. Vis forhåndsvisningen til brukeren og kall verktøyet igjen med de SAMME argumentene pluss confirm_token bare hvis brukeren sier ja.',
+    preview: c.preview,
+  };
 }
 
 const missingPerm = (perm: string) => new ToolError('permission_missing',
@@ -288,27 +324,18 @@ function makeCtx(t: Sql, def: ToolDef, grant: Grant, iss: string, args: Row): Ct
       await t.unsafe('reset role');
       try { return await fn(); } finally { await t.unsafe('set local role authenticated'); }
     },
+    // En bekreftelse som mangler, KASTES: savepointet rulles da tilbake, så
+    // ingenting verktøyet eventuelt har skrevet før spørsmålet blir stående.
     confirm: async (op, preview) => {
       const opHash = await sha256Hex(def.name + '\n' + stableJson(op));
       const token = typeof args.confirm_token === 'string' ? args.confirm_token : '';
-      return await ctx.system(async () => {
-        if (token) {
-          const r = await t`update public.mcp_confirmations set used_at = now()
-                             where id::text = ${token} and grant_id = ${grant.id} and op_hash = ${opHash}
-                               and used_at is null and expires_at > now() returning id`;
-          if (r[0]) return null;
-        }
-        const r = await t`insert into public.mcp_confirmations (grant_id, op_hash) values (${grant.id}, ${opHash}) returning id`;
-        return {
-          status: 'confirmation_required',
-          confirm_token: r[0].id,
-          expires_in_seconds: 900,
-          message: token
-            ? 'Bekreftelsen gjaldt ikke akkurat denne operasjonen (eller er utløpt). Vis forhåndsvisningen til brukeren på nytt.'
-            : 'Dette er en stor eller vanskelig reversibel endring. Vis forhåndsvisningen til brukeren og kall verktøyet igjen med de SAMME argumentene pluss confirm_token bare hvis brukeren sier ja.',
-          preview,
-        };
-      });
+      if (token) {
+        const r: Row[] = await ctx.system(() => t`update public.mcp_confirmations set used_at = now()
+                           where id::text = ${token} and grant_id = ${grant.id} and op_hash = ${opHash}
+                             and used_at is null and expires_at > now() returning id`);
+        if (r[0]) return null;
+      }
+      throw new NeedsConfirmation(opHash, preview, !!token);
     },
     summary: null,
   };

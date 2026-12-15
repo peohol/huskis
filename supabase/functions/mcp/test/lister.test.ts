@@ -70,7 +70,8 @@ Deno.test('idempotens: samme kall rett etter et tidsavbrudd gjør ikke jobben to
   const a = await tool(c.access, 'manage_list_items', { list_id: listId, add: ['ost'], request_id: 'k1' });
   const b = await tool(c.access, 'manage_list_items', { list_id: listId, add: ['ost'], request_id: 'k1' });
   eq(b.deduplicated, true, 'gjentatt svar');
-  eq(b.added, a.added, 'samme svar');
+  eq(b.activity_id, a.activity_id, 'peker på den samme handlingen');
+  eq(b.objects.map((o: any) => o.id), [a.added[0].id], 'samme objekt, uten tekst (loggen holder ikke innhold)');
   const l = await tool(c.access, 'get_content', { id: listId });
   eq(l.items.filter((i: any) => i.text === 'ost').length, 1, 'bare én ost');
 });

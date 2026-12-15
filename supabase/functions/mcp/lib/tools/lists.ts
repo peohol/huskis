@@ -5,7 +5,7 @@ import type { ExtType, Obj, Row } from '../model.ts';
 import { S } from '../shared.ts';
 import { fail } from '../util.ts';
 import {
-  checkDue, cleanName, CONFIRM, confirmExposure, exposure, ID, MAX_BATCH, mutating, need, normText, normTime, POSITION, posIn,
+  checkDue, checkPlacement, cleanName, CONFIRM, confirmRisks, deletionRisk, exposure, ID, MAX_BATCH, mutating, need, normText, normTime, POSITION, posIn,
   REQUEST_ID, resolvePref, siblings, TIME, userTz,
 } from './common.ts';
 
@@ -192,7 +192,7 @@ const manageItems: ToolDef = {
     "Gjør mange endringer i én liste i én operasjon (alt eller ingenting). Velg lista med list_id, eller list: 'shopping'/'todo' for brukerens standardlister.",
     "add: legg til punkter (tekst eller objekt med category, due, start, responsible). Dubletter: et punkt som allerede står åpent på lista legges ikke til på nytt (meldes i already_on_list); et avkrysset punkt med samme tekst tas fram igjen (reactivated). Lignende punkter (flertall/entall o.l.) legges til, men meldes i possible_duplicates — spør brukeren, ikke slå sammen selv. on_duplicate: 'add' legger til uansett.",
     "operations: { op: 'update', id, text?, done?, due?, start?, responsible?, category? } · { op: 'check' | 'uncheck', id } · { op: 'move', id, to_list_id?, category? (navn/id, null = ut av kategori), position? } · { op: 'delete', id } (til søppelkassen) · { op: 'add_category', name, position? } · { op: 'rename_category', id, name } · { op: 'dissolve_category', id } (punktene blir stående i lista, kategorien forsvinner).",
-    'Flytting til en liste som gjør punktene synlige for flere (delt innhold), krever bekreftelse (confirmation_required).',
+    'Flytting til en liste som gjør punktene synlige for flere (delt innhold), og sletting når søppelkassen tømmes raskt, mange punkter berøres eller en delt kategori forsvinner, krever bekreftelse (confirmation_required).',
   ].join('\n'),
   inputSchema: {
     type: 'object',
@@ -224,9 +224,12 @@ const manageItems: ToolDef = {
     const list = await resolveList(ctx, a);
     // Flytting til en liste flere ser, krever bekreftelse — før noe skrives.
     const m0 = await ctx.model();
-    const c = await confirmExposure(ctx, { list: list.id, operations: a.operations || [] },
-      (a.operations || []).filter((op: Row) => op.op === 'move' && op.to_list_id && op.to_list_id !== list.id)
-        .map((op: Row) => exposure(m0, 'move', need(m0, op.id, ['item', 'item_category']), need(m0, op.to_list_id, ['list']))));
+    const ops: Row[] = a.operations || [];
+    const pick = (kind: string) => ops.filter((op) => op.op === kind).map((op) => m0.get(op.id)).filter(Boolean) as Obj[];
+    const c = await confirmRisks(ctx, { list: list.id, operations: ops },
+      ops.filter((op) => op.op === 'move' && op.to_list_id && op.to_list_id !== list.id)
+        .map((op) => exposure(m0, 'move', need(m0, op.id, ['item', 'item_category']), need(m0, op.to_list_id, ['list']))),
+      deletionRisk(m0, pick('delete'), pick('dissolve_category')));
     if (c) return c;
     const report = { added: [] as Row[], already_on_list: [] as Row[], reactivated: [] as Row[], possible_duplicates: [] as Row[], changed: [] as Row[] };
     if ((a.add || []).length) ctx.need('create');
@@ -264,6 +267,7 @@ const manageItems: ToolDef = {
           if (op.category !== undefined && o.type === 'item') {
             const cat = await categoryIn(ctx, list, op.category, true);
             const mm = await ctx.model();
+            checkPlacement(mm, mm.get(o.id)!, list.id, cat);
             await ctx.w.update('item', o.id, { cat_id: cat, pos: posIn(siblings(mm, 'item', list.id, cat), 'end', o.id) });
           }
           report.changed.push({ id: o.id, text: (await ctx.model()).get(o.id)?.name });
@@ -279,8 +283,7 @@ const manageItems: ToolDef = {
             const cat = o.type === 'item_category' ? null
               : op.category === undefined ? (target.id === list.id ? o.row.cat : null) : await categoryIn(ctx, target, op.category, true);
             const mm = await ctx.model();
-            const row = o.row;
-            if (target.id !== list.id && row.due) checkDue(mm.cardDoc(target.id)!, { ...row, cat, home: target.id }, row.due);
+            checkPlacement(mm, mm.get(o.id)!, target.id, cat);
             await ctx.w.update('item', o.id, {
               card_id: target.id, cat_id: cat, pos: posIn(siblings(mm, 'item', target.id, cat), op.position ?? 'end', o.id),
             });
@@ -313,7 +316,7 @@ const manageItems: ToolDef = {
       }
     }
     const n = report.added.length + report.reactivated.length + report.changed.length;
-    ctx.summary = { verb: 'manage_list_items', n, list: list.name };
+    ctx.summary = { verb: 'manage_list_items', n, list_id: list.id };
     const out: Row = { list: (await ctx.model()).ref((await ctx.model()).get(list.id)!) };
     for (const [k, v] of Object.entries(report)) if ((v as Row[]).length) out[k] = v;
     if (!n && !report.already_on_list.length) out.message = 'Ingen endringer.';
@@ -324,6 +327,7 @@ const manageItems: ToolDef = {
 /** En kategori med punktene sine til en annen liste (nye rader i mål, de gamle til søppelkassen er IKKE nødvendig — punktene flyttes). */
 async function moveCategory(ctx: Ctx, cat: Obj, target: Obj, position: unknown) {
   const m = await ctx.model();
+  checkPlacement(m, cat, target.id, null);
   const memberIds = m.children(cat.id).map((x) => x.id);
   await ctx.w.update('item', cat.id, { card_id: target.id, cat_id: null, pos: posIn(siblings(m, 'item', target.id, null), position ?? 'end', cat.id) });
   for (const id of memberIds) await ctx.w.update('item', id, { card_id: target.id, cat_id: cat.id });
@@ -353,7 +357,7 @@ export async function dissolveCategory(ctx: Ctx, cat: Obj, table: 'item' | 'grou
 const updateList: ToolDef = {
   name: 'update_list',
   title: 'Endre en liste',
-  description: "Endrer en hel liste: navn, frist/start, låste tider for punktene (lock_times), ansvarlig, og massehandlinger: complete_all (kryss av alle åpne punkter), uncheck_all (ta fram alle avkryssede) og clear_done (legg alle avkryssede punkter i søppelkassen). Flytting av lista gjøres med organize_content.",
+  description: "Endrer en hel liste: navn, frist/start, låste tider for punktene (lock_times), ansvarlig, og massehandlinger: complete_all (kryss av alle åpne punkter), uncheck_all (ta fram alle avkryssede) og clear_done (legg alle avkryssede punkter i søppelkassen; kan kreve bekreftelse som annen sletting). Flytting av lista gjøres med organize_content.",
   inputSchema: {
     type: 'object',
     properties: {
@@ -361,7 +365,7 @@ const updateList: ToolDef = {
       lock_times: { type: 'boolean', description: 'Punktene følger listas tider.' },
       responsible: { type: ['string', 'null'] },
       complete_all: { type: 'boolean' }, uncheck_all: { type: 'boolean' }, clear_done: { type: 'boolean' },
-      request_id: REQUEST_ID,
+      confirm_token: CONFIRM, request_id: REQUEST_ID,
     },
     required: ['id'], additionalProperties: false,
   },
@@ -369,6 +373,14 @@ const updateList: ToolDef = {
   async run(ctx, a) {
     const m = await ctx.model();
     const list = need(m, a.id, ['list']);
+    if (a.clear_done) {
+      // Slettevernet avgjøres før noe skrives: hvilke punkter blir avkrysset og ryddet?
+      ctx.need('delete');
+      const willClear = m.descendants(list.id).filter((o) => o.type === 'item' && !o.dead &&
+        !a.uncheck_all && (a.complete_all || o.row.done));
+      const c = await confirmRisks(ctx, { list: list.id, clear_done: willClear.map((o) => o.id).sort() }, [], deletionRisk(m, willClear));
+      if (c) return c;
+    }
     const patch: Row = {};
     if (a.name !== undefined) patch.title = cleanName(a.name);
     if (a.responsible !== undefined) patch.responsible = await resolveResponsible(ctx, list, a.responsible);
@@ -379,12 +391,11 @@ const updateList: ToolDef = {
     if (a.complete_all) for (const o of (await items()).filter((o) => !o.row.done)) { await ctx.w.update('item', o.id, { done: true }); n++; }
     if (a.uncheck_all) for (const o of (await items()).filter((o) => o.row.done)) { await ctx.w.update('item', o.id, { done: false }); n++; }
     if (a.clear_done) {
-      ctx.need('delete');
       for (const o of (await ctx.model()).descendants(list.id).filter((o) => o.type === 'item' && !o.dead && o.row.done)) {
         await ctx.w.update('item', o.id, { trashed: true }, 'deleted'); n++;
       }
     }
-    ctx.summary = { verb: 'update_list', n: n + 1, list: list.name };
+    ctx.summary = { verb: 'update_list', n: n + 1, list_id: list.id };
     const mm = await ctx.model();
     return { list: mm.ref(mm.get(list.id)!), items_changed: n };
   },

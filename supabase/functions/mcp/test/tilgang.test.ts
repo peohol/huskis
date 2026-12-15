@@ -119,6 +119,48 @@ Deno.test('ingen vei rundt: verktøy finnes ikke for permanent sletting, SQL ell
   assert(x.isError || x.rpcError, 'ukjent verktøy avvises');
 });
 
+Deno.test('aktivitetsloggen viser bare egen tilkobling og bare det den ser nå', opts, async () => {
+  const { u, c, hjem, jobb } = await eier('aktlogg');
+  const s = await connect(u, ['read', 'create', 'edit', 'delete'], [{ type: 'universe', id: hjem.areaId }]);
+  await tool(c.access, 'manage_list_items', { list_id: jobb.listId, add: ['bonusavtale'] });
+  const add = await tool(s.access, 'manage_list_items', { list_id: hjem.listId, add: ['brød'] });
+  assert(!add.isError, json(add));
+  // Brukeren flytter lista ut av det tilkoblingen er avgrenset til.
+  const mv = await tool(c.access, 'organize_content', { operations: [{ op: 'move', id: hjem.listId, to_id: jobb.folderId }] });
+  assert(!mv.isError, json(mv));
+  const act = await tool(s.access, 'get_agent_activity');
+  assert(!act.isError && act.activity.length === 1, 'bare egen handling: ' + json(act));
+  for (const bad of ['bonusavtale', 'Hemmelig', 'Handleliste', hjem.listId]) assert(!json(act).includes(bad), `lekker «${bad}»: ` + json(act));
+});
+
+Deno.test('gjenoppretting lekker ikke navn eller id på en slettet forelder utenfor avgrensningen', opts, async () => {
+  const { u, c, hjem } = await eier('forelder');
+  const s = await connect(u, ['read', 'create', 'edit', 'delete'], [{ type: 'group', id: hjem.folderId }]);
+  await tool(s.access, 'trash_content', { ids: [hjem.listId] });
+  const p = await tool(c.access, 'trash_content', { ids: [hjem.areaId] });
+  const tr = await tool(c.access, 'trash_content', { ids: [hjem.areaId], confirm_token: p.confirm_token });
+  assert(!tr.isError, json(tr));
+  const r = await tool(s.access, 'restore_content', { ids: [hjem.listId] });
+  eq(r.error?.code, 'parent_in_trash', json(r));
+  assert(!json(r).includes('Hjem') && !json(r).includes(hjem.areaId), 'ingen navn eller id: ' + json(r));
+});
+
+Deno.test('ingen skjulte kopier: verken angredata eller idempotensloggen holder notattekst, og alt navn forsvinner ved permanent sletting', opts, async () => {
+  const { c } = await eier('kopier');
+  const shelf = await tool(c.access, 'create_container', { type: 'shelf', name: 'Privat' });
+  const n = await tool(c.access, 'create_note', { title: 'Dagbok', content: 'Superhemmelig innhold.', shelf_id: shelf.created.id, request_id: 'n1' });
+  const ed = await tool(c.access, 'edit_note', { id: n.created.id, mode: 'replace_all', content: 'Ny tekst.', request_id: 'n2' });
+  assert(!n.isError && !ed.isError, json([n, ed]));
+  const dump = async () => json(await sql`select a.summary, a.objects, a.undo, (select json_agg(r.result) from public.mcp_request_log r where r.grant_id = a.grant_id) as log
+                                          from public.mcp_activity a where a.grant_id = ${c.grantId}`);
+  const before = await dump();
+  assert(!before.includes('Superhemmelig') && !before.includes('Ny tekst'), 'ingen notattekst i loggene: ' + before);
+  // Søppelkassen tømmes: notatet slettes for godt.
+  await sql`delete from public.notes where id = ${n.created.id}`;
+  const after = await dump();
+  assert(!after.includes('Dagbok') && !after.includes(n.created.id), 'ingen spor etter notatet: ' + after);
+});
+
 Deno.test('rydd', opts, async () => {
   await sql.end();
   await closeDb();

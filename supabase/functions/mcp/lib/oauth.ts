@@ -340,7 +340,8 @@ export async function token(req: Request): Promise<Response> {
       if (r.status !== 'approved' || new Date(r.expires_at).getTime() < Date.now() || r.revoked_at) {
         return tokenError('invalid_grant', 'ukjent eller utløpt kode');
       }
-      if (f.client_id && f.client_id !== r.client_id) return tokenError('invalid_grant', 'koden tilhører en annen klient');
+      // Offentlige klienter autentiserer seg ikke: client_id er da påkrevd (RFC 6749 4.1.3).
+      if (f.client_id !== r.client_id) return tokenError('invalid_grant', f.client_id ? 'koden tilhører en annen klient' : 'client_id mangler');
       if (f.redirect_uri && f.redirect_uri !== r.redirect_uri) return tokenError('invalid_grant', 'redirect_uri stemmer ikke');
       const verifier = f.code_verifier || '';
       if (!/^[A-Za-z0-9._~-]{43,128}$/.test(verifier) || b64url(await sha256(verifier)) !== r.code_challenge) {

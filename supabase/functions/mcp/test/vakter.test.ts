@@ -113,4 +113,65 @@ Deno.test('ett kall som endrer samme punkt flere ganger, angres i sin helhet', o
   eq(await itemId(c.access, hjem.listId, 'kaffe'), kaffe, 'tilbake til «kaffe»: ' + json(u2) + json((await tool(c.access, 'get_content', { id: hjem.listId })).items));
 });
 
+const retention = (u: string, s: number) =>
+  sql`update auth.users set raw_user_meta_data = coalesce(raw_user_meta_data, '{}'::jsonb) || ${sql.json({ trash_retention: s })} where id = ${u}`;
+
+Deno.test('slettevern likt i alle verktøy: umiddelbar tømming, delte kategorier, idéer', opts, async () => {
+  const { u, c, hjem } = await oppsett('slettevern');
+  // Vanlige listepunkter i en delt liste: å stryke og rydde er selve bruken.
+  const melk = await itemId(c.access, hjem.listId, 'melk');
+  const del = await tool(c.access, 'manage_list_items', { list_id: hjem.listId, operations: [{ op: 'delete', id: melk }] });
+  assert(!del.isError && !del.status, 'punkt i delt liste uten bekreftelse: ' + json(del));
+  // En kategori i en delt liste forsvinner for alle: bekreftelse.
+  const cat = await tool(c.access, 'manage_list_items', { list_id: hjem.listId, operations: [{ op: 'add_category', name: 'Frukt' }] });
+  const catId = cat.changed[0].id;
+  const dis = await tool(c.access, 'manage_list_items', { list_id: hjem.listId, operations: [{ op: 'dissolve_category', id: catId }] });
+  eq(dis.status, 'confirmation_required', 'delt kategori: ' + json(dis));
+  const org = await tool(c.access, 'organize_content', { operations: [{ op: 'dissolve_category', id: catId }] });
+  eq(org.status, 'confirmation_required', 'samme regel i organize_content: ' + json(org));
+  // Søppelkassen tømmes umiddelbart: alle slettinger bekreftes, og ingenting skrives før ja.
+  await retention(u, 0);
+  await tool(c.access, 'manage_list_items', { list_id: hjem.listId, add: ['brød'] });
+  const brod = await itemId(c.access, hjem.listId, 'brød');
+  const d2 = await tool(c.access, 'manage_list_items', { list_id: hjem.listId, operations: [{ op: 'delete', id: brod }] });
+  eq(d2.status, 'confirmation_required', 'umiddelbar tømming: ' + json(d2));
+  assert(json(d2.preview).includes('for godt'), 'forhåndsvisningen sier at det er for godt');
+  await tool(c.access, 'manage_list_items', { list_id: hjem.listId, operations: [{ op: 'check', id: brod }] });
+  const cl = await tool(c.access, 'update_list', { id: hjem.listId, name: 'Nytt navn', clear_done: true });
+  eq(cl.status, 'confirmation_required', 'fjern avkryssede: ' + json(cl));
+  eq((await tool(c.access, 'get_content', { id: hjem.listId })).name, 'Felles handleliste', 'navnet er ikke endret før ja');
+  const idea = await tool(c.access, 'manage_ideas', { operations: [{ op: 'add', text: 'tur' }] });
+  const ideaId = idea.results[0].id;
+  eq((await tool(c.access, 'manage_ideas', { operations: [{ op: 'delete', id: ideaId }] })).status, 'confirmation_required', 'idé');
+  const tf = await tool(c.access, 'manage_ideas', { operations: [{ op: 'transfer_to_list', id: ideaId, list_id: hjem.listId }] });
+  eq(tf.status, 'confirmation_required', 'overføring uten keep sletter idéen: ' + json(tf));
+  const ok = await tool(c.access, 'manage_ideas', { operations: [{ op: 'delete', id: ideaId }], confirm_token: (await tool(c.access, 'manage_ideas', { operations: [{ op: 'delete', id: ideaId }] })).confirm_token });
+  assert(!ok.isError && !ok.status, 'slettet etter ja: ' + json(ok));
+});
+
+Deno.test('fristregelen gjelder flytting inn i kategorier og mellom lister, i alle verktøy', opts, async () => {
+  const { c, hjem, jobb } = await oppsett('fristflytt');
+  const add = await tool(c.access, 'manage_list_items', { list_id: hjem.listId, add: [{ text: 'epler', due: '2027-03-10' }], operations: [{ op: 'add_category', name: 'Frukt' }] });
+  assert(!add.isError, json(add));
+  const id = add.added[0].id;
+  const catId = add.changed[0].id;
+  const sc = await tool(c.access, 'manage_schedule', { id: catId, due: '2027-03-01' });
+  assert(!sc.isError, json(sc));
+  const u1 = await tool(c.access, 'manage_list_items', { list_id: hjem.listId, operations: [{ op: 'update', id, category: catId }] });
+  eq(u1.error?.code, 'due_conflict', 'update med kategori: ' + json(u1));
+  const u2 = await tool(c.access, 'manage_list_items', { list_id: hjem.listId, operations: [{ op: 'move', id, category: catId }] });
+  eq(u2.error?.code, 'due_conflict', 'move i samme liste: ' + json(u2));
+  const u3 = await tool(c.access, 'organize_content', { operations: [{ op: 'move', id, to_id: catId }] });
+  eq(u3.error?.code, 'due_conflict', 'organize_content: ' + json(u3));
+  // En kategori med et punkt som har senere frist enn mållista.
+  await tool(c.access, 'manage_schedule', { id: catId, due: null });
+  const inn = await tool(c.access, 'manage_list_items', { list_id: hjem.listId, add: [{ text: 'pærer', due: '2027-04-01', category: catId }] });
+  assert(!inn.isError, json(inn));
+  await tool(c.access, 'update_list', { id: jobb.listId, due: '2027-03-15' });
+  const mc = await tool(c.access, 'organize_content', { operations: [{ op: 'move', id: catId, to_id: jobb.listId }] });
+  eq(mc.error?.code, 'due_conflict', 'kategori med punkter til liste med tidligere frist: ' + json(mc));
+  const mc2 = await tool(c.access, 'manage_list_items', { list_id: hjem.listId, operations: [{ op: 'move', id: catId, to_list_id: jobb.listId }] });
+  eq(mc2.error?.code, 'due_conflict', 'samme i manage_list_items: ' + json(mc2));
+});
+
 Deno.test('rydd', opts, async () => { await closeDb(); await sql.end(); });

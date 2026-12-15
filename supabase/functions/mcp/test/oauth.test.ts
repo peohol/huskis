@@ -2,6 +2,7 @@
 // gjenbruksdeteksjon og tilbakekalling (docs/mcp.md, «Innlogging»).
 import { asUser, assert, call, connect, eq, form, ISS, sql, tool, user } from './hjelp.ts';
 import { handler } from '../lib/router.ts';
+import { b64url, sha256, sha256Hex } from '../lib/util.ts';
 import { closeDb } from '../lib/db.ts';
 
 const opts = { sanitizeOps: false, sanitizeResources: false };
@@ -100,6 +101,48 @@ Deno.test('et token fra én bruker ser aldri en annen brukers data', opts, async
   const c = await connect(a);
   const s = await tool(c.access, 'search', { query: 'hemmelighet' });
   eq(s.total, 0, 'ingen treff hos A');
+});
+
+/** Autorisasjonskode godkjent av brukeren, ennå ikke vekslet inn. */
+async function codeFor(uid: string) {
+  const redirect = 'https://klient.test/cb2';
+  const reg = await call('POST', '/mcp/oauth/register', { redirect_uris: [redirect] }, { 'x-real-ip': '10.9.0.' + Math.floor(Math.random() * 250) });
+  const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));
+  const q = new URLSearchParams({ response_type: 'code', client_id: reg.body.client_id, redirect_uri: redirect, code_challenge: b64url(await sha256(verifier)), code_challenge_method: 'S256', resource: ISS + '/mcp' });
+  const loc = (await handler(new Request(`http://x/mcp/oauth/authorize?${q}`))).headers.get('location')!;
+  const ok = await asUser(uid, (t) => t`select public.mcp_auth_approve(${new URL(loc).searchParams.get('mcp_auth')}::uuid, ${['read']}::text[], '[]'::jsonb) as r`);
+  const code = new URL(ok[0].r.redirect).searchParams.get('code')!;
+  return { code, verifier, redirect, clientId: reg.body.client_id as string };
+}
+const exchange = (c: Awaited<ReturnType<typeof codeFor>>, extra: Record<string, string> = {}) => form('/mcp/oauth/token',
+  { grant_type: 'authorization_code', code: c.code, redirect_uri: c.redirect, client_id: c.clientId, code_verifier: c.verifier, ...extra });
+
+Deno.test('kode: brukt to ganger trekker tokenene den ga; client_id er påkrevd; feil resource avvises', opts, async () => {
+  const u = await user('k');
+  const c = await codeFor(u);
+  const noClient = await form('/mcp/oauth/token', { grant_type: 'authorization_code', code: c.code, redirect_uri: c.redirect, code_verifier: c.verifier });
+  eq(noClient.body?.error, 'invalid_grant', 'uten client_id');
+  const wrongRes = await exchange(c, { resource: 'https://annen.test/mcp' });
+  eq(wrongRes.body?.error, 'invalid_target', 'feil resource ved veksling');
+  const first = await exchange(c);
+  eq(first.status, 200, 'første veksling');
+  assert(!(await tool(first.body.access_token, 'get_overview')).isError, 'tokenet virker');
+  const again = await exchange(c);
+  eq(again.body?.error, 'invalid_grant', 'andre veksling avvist');
+  eq((await tool(first.body.access_token, 'get_overview')).http, 401, 'tilgangstokenet fra koden er trukket');
+  const ref = await form('/mcp/oauth/token', { grant_type: 'refresh_token', refresh_token: first.body.refresh_token, client_id: c.clientId });
+  eq(ref.body?.error, 'invalid_grant', 'fornyelsestokenet fra koden er trukket');
+});
+
+Deno.test('token: feil publikum gir 401; fornyelsestoken er ikke et tilgangstoken og omvendt', opts, async () => {
+  const u = await user('l');
+  const c = await connect(u);
+  eq((await tool(c.refresh, 'get_overview')).http, 401, 'fornyelsestoken som bearer');
+  const swap = await form('/mcp/oauth/token', { grant_type: 'refresh_token', refresh_token: c.access, client_id: c.clientId });
+  eq(swap.body?.error, 'invalid_grant', 'tilgangstoken som fornyelsestoken');
+  assert(!(await tool(c.access, 'get_overview')).isError, 'tokenet virker før publikum endres');
+  await sql`update public.mcp_tokens set resource = 'https://annen.test/mcp' where hash = ${await sha256Hex(c.access)}`;
+  eq((await tool(c.access, 'get_overview')).http, 401, 'token for en annen ressurs');
 });
 
 Deno.test({ name: 'rydd', ...opts, fn: async () => { await sql.end(); await closeDb(); } });

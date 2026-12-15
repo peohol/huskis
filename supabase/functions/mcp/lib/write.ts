@@ -51,7 +51,7 @@ const JSON_COLS = new Set(['body', 'recipe']);
 export type UndoEntry =
   | { op: 'insert'; table: Table; id: string; ts: number; org: string }
   | { op: 'update'; table: Table; id: string; reg: 'content' | 'pos' | 'lab'; before: Row; ts: number; org: string }
-  | { op: 'note_version'; id: string; version: string | null; ts: number; org: string }
+  | { op: 'note_version'; id: string; version: string | null; upds: string[]; ts: number; org: string }
   | { op: 'link'; action: 'insert' | 'delete'; row: Row }
   | { op: 'irreversible'; reason: string };
 
@@ -133,15 +133,25 @@ export class Writer {
    * fra den SISTE skrivingen — ellers ville angringen sett sitt eget
    * mellomstempel som en konflikt. En rad kallet selv laget, angres ved å
    * legges i søppelkassen; da følger bare innholdsstempelet med.
+   *
+   * Førverdien holder bare kolonnene kallet faktisk endret (resten står
+   * uendret, og angringen skriver dem ikke), og aldri notattekst: notatet
+   * angres gjennom historikkbildet (`note_version`), så angredataene blir
+   * ikke en ekstra kopi av innholdet.
    */
-  private recordUpdate(table: Table, id: string, reg: 'content' | 'pos' | 'lab', cur: Row, ts: number) {
+  private recordUpdate(table: Table, id: string, reg: 'content' | 'pos' | 'lab', cur: Row, ts: number, patch: Row) {
     const ins = this.undo.find((e) => e.op === 'insert' && e.table === table && e.id === id) as Row | undefined;
     if (ins) { if (reg === 'content') ins.ts = ts; return; }
+    const cols = REGISTERS[table][reg].filter((c) => c in patch && !(table === 'note' && c === 'body'));
     const prev = this.undo.find((e) => e.op === 'update' && e.table === table && e.id === id && e.reg === reg) as Row | undefined;
-    if (prev) { prev.ts = ts; prev.org = this.org; return; }
+    if (prev) {
+      for (const c of cols) if (!(c in prev.before)) prev.before[c] = cur[c];
+      prev.ts = ts; prev.org = this.org;
+      return;
+    }
     const [tc, oc] = STAMP[reg];
     const before: Row = {};
-    for (const c of REGISTERS[table][reg]) before[c] = cur[c];
+    for (const c of cols) before[c] = cur[c];
     before[tc] = cur[tc]; before[oc] = cur[oc];
     this.undo.push({ op: 'update', table, id, reg, before, ts, org: this.org });
   }
@@ -162,7 +172,7 @@ export class Writer {
       stamps[r] = ts;
       for (const c of REGISTERS[table][r]) if (c in patch) set[c] = patch[c];
       set[tc] = ts; set[oc] = this.org;
-      this.recordUpdate(table, id, r, cur, ts);
+      this.recordUpdate(table, id, r, cur, ts, patch);
     }
     const cols = Object.keys(set);
     const vals = cols.map((c) => set[c]);

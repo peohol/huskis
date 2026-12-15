@@ -3,7 +3,8 @@
 // Kjør via test/kjor.sh, som setter opp databasen og miljøvariablene.
 import postgres from 'postgres';
 import { handler } from '../lib/router.ts';
-import { b64url, sha256 } from '../lib/util.ts';
+import { b64url, b64urlDecode, sha256 } from '../lib/util.ts';
+import { N, Yjs } from '../lib/shared.ts';
 
 export const ISS = 'https://huskis.test';   // app_config.app_url i testdatabasen (kjor.sh)
 export const sql = postgres(Deno.env.get('MCP_DB_URL')!, { prepare: false, max: 2, onnotice: () => {} });
@@ -70,6 +71,32 @@ export async function tool(access: string, name: string, args: unknown = {}) {
   if (r.status !== 200) return { http: r.status, ...r.body };
   if (r.body.error) return { rpcError: r.body.error };
   return { ...r.body.result.structuredContent, isError: r.body.result.isError };
+}
+
+/** «Appen» åpner notatet: laster CRDT-loggen slik en enhet gjør. */
+export async function appOpen(u: string, noteId: string) {
+  const res = await asUser(u, (t) => t`select public.note_crdt_load(${noteId}::uuid) as r,
+                                              (select body from public.notes where id = ${noteId}) as body`);
+  const updates = res[0].r?.updates || [];
+  // Tom logg: appen sår det samme deterministiske frøet som serveren ville sådd.
+  const ydoc = updates.length ? new Yjs.Doc() : N.noteYSeed(res[0].body);
+  for (const x of updates) Yjs.applyUpdate(ydoc, b64urlDecode(x.u));
+  const sv = updates.length ? Yjs.encodeStateVector(ydoc) : new Uint8Array([0]);
+  N.noteYRandomizeClient(ydoc);
+  return { ydoc, sv };
+}
+
+/**
+ * … og sender det brukeren skrev, som en vanlig enhet (diff + projeksjon).
+ * `projection: false`: bare CRDT-raden — projeksjonen kommer i et senere
+ * kall, eller taper for en nyere skriving fra en annen enhet.
+ */
+export async function appPush(u: string, noteId: string, app: { ydoc: any; sv: Uint8Array }, projection = true) {
+  const upd = Yjs.encodeStateAsUpdate(app.ydoc, app.sv);
+  await asUser(u, async (t) => {
+    await t`select public.note_crdt_push(${noteId}::uuid, ${t.json([{ id: crypto.randomUUID(), u: b64url(upd) }])})`;
+    if (projection) await t`update public.notes set body = ${t.json(N.noteYDoc(app.ydoc))}, ts = ${Date.now() + 1000}, org = 'd-app' where id = ${noteId}`;
+  });
 }
 
 export function assert(cond: unknown, msg: string): asserts cond {

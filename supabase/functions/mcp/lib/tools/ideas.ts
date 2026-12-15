@@ -5,7 +5,7 @@ import type { Obj, Row } from '../model.ts';
 import { fail } from '../util.ts';
 import { flatOfMarkdown, fromFlat, loadNote, toFlat, writeNote } from '../notes.ts';
 import {
-  cleanName, CONFIRM, confirmExposure, exposure, ID, MAX_BATCH, mutating, need, normText, POSITION, posIn, REQUEST_ID, resolvePref, siblings,
+  cleanName, CONFIRM, confirmRisks, deletionRisk, exposure, ID, MAX_BATCH, mutating, need, normText, POSITION, posIn, REQUEST_ID, resolvePref, siblings,
 } from './common.ts';
 import { addItem, dissolveCategory } from './lists.ts';
 
@@ -33,7 +33,7 @@ const manageIdeas: ToolDef = {
     "{ op: 'add', text, category? (navn/id; opprettes om den mangler), position? } · { op: 'update', id, text } · { op: 'move', id, category (null = ut av kategori), position? } · { op: 'delete', id } · { op: 'add_category', name } · { op: 'dissolve_category', id }",
     "{ op: 'transfer_to_list', id, list_id? | list: 'shopping'|'todo', keep? } — blir et listepunkt; idéen legges i søppelkassen med mindre keep er satt.",
     "{ op: 'transfer_to_note', id, note_id? (legges til sist i notatet) | notebook_id?/shelf_id? (nytt notat), keep? }",
-    'En overføring til en liste eller et notat andre ser (delt innhold), krever bekreftelse (confirmation_required).',
+    'En overføring til en liste eller et notat andre ser (delt innhold), og sletting når brukerens søppelkasse tømmes raskt eller mange idéer berøres, krever bekreftelse (confirmation_required).',
   ].join('\n'),
   inputSchema: {
     type: 'object',
@@ -73,7 +73,12 @@ const manageIdeas: ToolDef = {
         : (await resolvePref(ctx, 'note_folder', false)) || (await resolvePref(ctx, 'note_project', false));
       if (target) risky.push(exposure(m0, op.op, o, target));
     }
-    const c = await confirmExposure(ctx, a.operations, risky);
+    // Slettinger (også idéer som flyttes bort uten keep) går gjennom det felles slettevernet.
+    const pick = (f: (op: Row) => boolean) => a.operations.filter(f).map((op: Row) => m0.get(op.id)).filter(Boolean) as Obj[];
+    const deletion = deletionRisk(m0,
+      pick((op) => op.op === 'delete' || ((op.op === 'transfer_to_list' || op.op === 'transfer_to_note') && !op.keep)),
+      pick((op) => op.op === 'dissolve_category'));
+    const c = await confirmRisks(ctx, a.operations, risky, deletion);
     if (c) return c;
     const out: Row[] = [];
     for (const op of a.operations) {

@@ -8,7 +8,7 @@ import { getPrefs, mutating, need, PREF_LABEL, PREF_TYPES, REQUEST_ID } from './
 const undo: ToolDef = {
   name: 'undo_agent_action',
   title: 'Angre en agenthandling',
-  description: 'Angrer en hel handling DENNE tilkoblingen har gjort (alt det ene verktøykallet endret), innenfor tilkoblingens nåværende fullmakter og avgrensning. Uten activity_id angres den siste handlingen som kan angres. Har brukeren eller andre endret det samme siden, angres ingenting og du får en liste over konfliktene; partial: true angrer da det som går.',
+  description: 'Angrer en hel handling DENNE tilkoblingen har gjort (alt det ene verktøykallet endret), innenfor tilkoblingens nåværende fullmakter og avgrensning. Uten activity_id gjelder det den siste handlingen; kan den ikke angres (for eksempel en sletting for godt), angres ingenting. Har brukeren eller andre endret det samme siden, angres ingenting og du får en liste over konfliktene; partial: true angrer da det som går.',
   inputSchema: {
     type: 'object',
     properties: { activity_id: { type: 'string' }, partial: { type: 'boolean' }, request_id: REQUEST_ID },
@@ -22,8 +22,10 @@ const undo: ToolDef = {
     if (id !== undefined && !isUuid(id)) fail('invalid', 'Ugyldig activity_id.');
     if (!id) {
       const r: Row[] = await ctx.system(() => ctx.t`select id from public.mcp_activity
-        where grant_id = ${ctx.grant.id} and undo is not null and undone_at is null and undo_of is null
+        where grant_id = ${ctx.grant.id} and undone_at is null and undo_of is null
           and created_at > now() - interval '30 days' order by created_at desc limit 1`);
+      // Den faktisk siste handlingen — kan den ikke angres, sies det, i stedet
+      // for at en eldre handling angres i stedet.
       if (!r[0]) fail('nothing_to_undo', 'Fant ingen handling fra denne tilkoblingen som kan angres.');
       id = r[0].id;
     }

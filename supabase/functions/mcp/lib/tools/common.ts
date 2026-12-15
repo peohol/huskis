@@ -175,6 +175,21 @@ export function checkDue(card: Row, obj: Row, due: string | null) {
     { blocking: c.obj.id, blocking_due: c.obj.due });
 }
 
+/**
+ * Fristregelen ved FLYTTING: et punkt eller en kategori (med alle punktene i
+ * den) som havner i `listId`/`cat`, må holde seg innenfor fristene der — det
+ * samme `checkDue` krever når en frist settes.
+ */
+export function checkPlacement(m: Model, o: Obj, listId: string, cat: string | null) {
+  const card = m.cardDoc(listId);
+  if (!card) return;
+  const moved: Row[] = [{ ...o.row, home: listId, cat: o.type === 'item_category' ? null : cat }];
+  if (o.type === 'item_category') for (const k of m.children(o.id)) if (!k.dead) moved.push({ ...k.row, home: listId });
+  const ids = new Set(moved.map((r) => r.id));
+  const doc = { ...card, items: (card.items || []).filter((i: Row) => !ids.has(i.id)).concat(moved) };
+  for (const r of moved) if (r.due) checkDue(doc, r, r.due);
+}
+
 // ---------------------------------------------------------------- standardplasseringer
 
 export async function getPrefs(ctx: Ctx): Promise<Row> {
@@ -240,14 +255,54 @@ export function exposure(m: Model, op: string, o: Obj, target: Obj): Row | null 
     : null;
 }
 
+// ---------------------------------------------------------------- sletting
+
+/** Beholdere der en sletting tar innholdet med seg. */
+const BIG = new Set(['area', 'folder_category', 'folder', 'shelf', 'notebook', 'cookbook', 'chapter']);
+
 /**
- * Felles regel for alle verktøy som flytter eller overfører innhold: gjør det
- * innhold synlig for flere, kreves brukerens bekreftelse FØR noe skrives —
- * uansett hvilket verktøy assistenten velger.
+ * Felles slettevern for ALLE veier til søppelkassen (trash_content, sletting
+ * og «fjern avkryssede» i lister, idéer som slettes eller overføres, oppløste
+ * kategorier). Bekreftelse kreves når hele beholdere med innhold slettes, når
+ * mange objekter berøres, når brukerens søppelkasse tømmes innen en time, og
+ * når noe delt forsvinner for andre — unntatt vanlige listepunkter, der det å
+ * stryke og rydde er selve bruken av en delt liste.
+ * `dissolved`: objekter som forsvinner mens innholdet blir liggende (oppløsning).
  */
-export async function confirmExposure(ctx: Ctx, op: unknown, risky: (Row | null)[]): Promise<Row | null> {
+export function deletionRisk(m: Model, trashed: Obj[], dissolved: Obj[] = []): Row | null {
+  const objs = [...new Map([...trashed, ...dissolved].map((o) => [o.id, o])).values()];
+  if (!objs.length) return null;
+  const keep = new Set(dissolved.map((o) => o.id));
+  const inside = (o: Obj) => keep.has(o.id) ? 0 : m.descendants(o.id).filter((d) => !d.dead).length;
+  const inner = objs.reduce((n, o) => n + inside(o), 0);
+  const retention = Number(m.doc.user?.trash_retention ?? 2592000);
+  const reasons: string[] = [];
+  if (objs.some((o) => BIG.has(o.type) && inside(o) > 0)) reasons.push('Hele beholdere med innhold slettes.');
+  if (objs.length + inner > 25) reasons.push(`${objs.length + inner} objekter berøres.`);
+  if (retention < 3600) {
+    reasons.push(retention === 0
+      ? 'Brukeren har valgt at søppelkassen tømmes umiddelbart: dette slettes for godt innen ett minutt og kan ikke angres.'
+      : 'Søppelkassen tømmes etter under en time.');
+  }
+  if (objs.some((o) => o.type !== 'item' && audience(m, o) !== 'private')) reasons.push('Noe av dette er delt med andre og forsvinner også for dem.');
+  if (!reasons.length) return null;
+  return {
+    reasons,
+    objects: objs.slice(0, 50).map((o) => m.ref(o, { contains: inside(o) || undefined })),
+    retention_seconds: retention,
+  };
+}
+
+/**
+ * Én bekreftelse for alt som er risikabelt i ett kall: innhold som blir
+ * synlig for flere (`changes`) og slettinger (`deletion`). Kreves FØR noe
+ * skrives, uansett hvilket verktøy assistenten velger; merket gjelder
+ * nøyaktig `op`.
+ */
+export async function confirmRisks(ctx: Ctx, op: unknown, risky: (Row | null)[], deletion: Row | null = null): Promise<Row | null> {
   const changes = risky.filter(Boolean) as Row[];
-  return changes.length ? await ctx.confirm(op, { changes }) : null;
+  if (!changes.length && !deletion) return null;
+  return await ctx.confirm(op, { ...(changes.length ? { changes } : {}), ...(deletion || {}) });
 }
 
 // ---------------------------------------------------------------- tilgjengelige handlinger

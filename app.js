@@ -24884,14 +24884,18 @@
     read: 'ai.permShort.read', create: 'ai.permShort.create', edit: 'ai.permShort.edit',
     delete: 'ai.permShort.delete', shared: 'ai.permShort.shared', reminders: 'ai.permShort.reminders',
   };
-  // Standardplasseringene som kan velges her. Bokhylle og kokebok som
-  // reserve settes av assistenten selv (update_preferences) og vises bare.
+  // Standardplasseringene — de samme som assistenten selv kan sette
+  // (update_preferences). `tz` er tidssonen for frister uten tidssone.
   const AI_PREFS = [
     { key: 'shopping_list', label: 'ai.pref.shopping', kind: 'card' },
     { key: 'todo_list', label: 'ai.pref.todo', kind: 'card' },
     { key: 'list_folder', label: 'ai.pref.listFolder', kind: 'group' },
+    { key: 'note_project', label: 'ai.pref.noteProject', kind: 'noteProject' },
     { key: 'note_folder', label: 'ai.pref.noteFolder', kind: 'noteFolder' },
+    { key: 'recipe_book', label: 'ai.pref.recipeBook', kind: 'recipeBook' },
     { key: 'recipe_chapter', label: 'ai.pref.recipeChapter', kind: 'recipeChapter' },
+    { key: 'idea_category', label: 'ai.pref.ideaCategory', kind: 'ideaCategory' },
+    { key: 'tz', label: 'ai.pref.timeZone', kind: 'tz' },
   ];
   const AI_ACTIVITY_PAGE = 20;
   const AI_PENDING_KEY = 'huskis-mcp-auth';
@@ -25023,18 +25027,32 @@
   }
 
   /* ---- Standardplasseringene ---- */
+  // Delte mapper og notatbøker ligger i de virtuelle beholderne («Delt med
+  // meg»); de er gyldige plasseringer, selv om beholderen ikke er det.
+  const aiUniverses = () => (state.universes || []).filter((u) => live(u)).sort(posCmp);
+  const aiShelves = (kind) => kind === 'recipe' ? recipeBooks().filter(noteVisible).sort(posCmp) : visibleNoteProjects();
+  function aiTimeZones() {
+    try { return Intl.supportedValuesOf('timeZone'); } catch (e) { return ['Europe/Oslo', 'UTC']; }
+  }
   function aiPrefOptions(kind) {
     const out = [];
-    const uni = (state.universes || []).filter((u) => live(u) && !u._virtual).sort(posCmp);
     if (kind === 'card' || kind === 'group') {
-      uni.forEach((u) => groupsOf(u).filter((g) => live(g) && !g.isCat).sort(posCmp).forEach((g) => {
+      aiUniverses().forEach((u) => groupsOf(u).filter((g) => live(g) && !g.isCat).sort(posCmp).forEach((g) => {
         if (kind === 'group') { out.push({ id: g.id, label: u.name + ' › ' + g.name }); return; }
         (g.cards || []).filter(live).sort(posCmp).forEach((c) => out.push({ id: c.id, label: g.name + ' › ' + c.title }));
       }));
       return out;
     }
-    const books = kind === 'noteFolder' ? visibleNoteProjects() : recipeBooks().filter(noteVisible).sort(posCmp);
-    books.forEach((p) => liveFolders(p).forEach((f) => out.push({ id: f.id, label: p.name + ' › ' + f.name })));
+    if (kind === 'noteProject' || kind === 'recipeBook') {
+      return aiShelves(kind === 'recipeBook' ? 'recipe' : 'note').filter((p) => !p._virtual).map((p) => ({ id: p.id, label: p.name }));
+    }
+    if (kind === 'noteFolder' || kind === 'recipeChapter') {
+      aiShelves(kind === 'recipeChapter' ? 'recipe' : 'note')
+        .forEach((p) => liveFolders(p).forEach((f) => out.push({ id: f.id, label: p.name + ' › ' + f.name })));
+      return out;
+    }
+    if (kind === 'ideaCategory') return allIdeas().filter((d) => d.isCat && live(d)).sort(posCmp).map((d) => ({ id: d.id, label: d.text }));
+    if (kind === 'tz') return aiTimeZones().map((z) => ({ id: z, label: z.replace(/_/g, ' ') }));
     return out;
   }
   function paintAiPrefs() {
@@ -25068,7 +25086,7 @@
       // vises som det den er — ikke som «ingen».
       if (cur && !opts.some((o) => o.id === cur)) {
         const gone = document.createElement('option');
-        gone.value = cur; gone.textContent = tr('ai.prefGone');
+        gone.value = cur; gone.textContent = def.kind === 'tz' ? cur : tr('ai.prefGone');
         sel.appendChild(gone);
       }
       sel.value = cur || '';
@@ -25157,7 +25175,8 @@
     const meta = document.createElement('span');
     meta.className = 'device-seen';
     const at = Date.parse(a.created_at);
-    const who = a.client_label || tr('ai.unnamed');
+    // Uten tilkobling er det brukeren selv (angret fra appen).
+    const who = a.grant_id ? (a.client_label || tr('ai.unnamed')) : tr('ai.you');
     meta.textContent = a.undone_at ? tr('ai.undoneMeta', { who, when: fmtTimeRelDay(msTimeValue(at), now) })
       : tr('ai.actMeta', { who, when: fmtTimeRelDay(msTimeValue(at), now) });
     meta.title = fmtTimeFull(msTimeValue(at));
@@ -25264,11 +25283,18 @@
 
   function aiScopeChoices() {
     const out = [];
-    (state.universes || []).filter((u) => live(u) && !u._virtual).sort(posCmp)
-      .forEach((u) => out.push({ type: 'universe', id: u.id, icon: 'globe', name: u.name }));
-    visibleNoteProjects().forEach((p) => out.push({ type: 'note_project', id: p.id, icon: 'noteProject', name: p.name }));
-    recipeBooks().filter(noteVisible).sort(posCmp)
-      .forEach((p) => out.push({ type: 'note_project', id: p.id, icon: 'cookbook', name: p.name }));
+    // Et ekte område eller en bokhylle velges hel; fra «Delt med meg» velges
+    // hver delte mappe eller notatbok for seg.
+    aiUniverses().forEach((u) => {
+      if (!u._virtual) { out.push({ type: 'universe', id: u.id, icon: 'globe', name: u.name }); return; }
+      groupsOf(u).filter(live).sort(posCmp).forEach((g) => out.push({ type: 'group', id: g.id, icon: 'folder', name: g.name }));
+    });
+    [['note', 'noteProject', 'noteFolder'], ['recipe', 'cookbook', 'chapter']].forEach(([kind, shelfIcon, folderIcon]) => {
+      aiShelves(kind).forEach((p) => {
+        if (!p._virtual) { out.push({ type: 'note_project', id: p.id, icon: shelfIcon, name: p.name }); return; }
+        liveFolders(p).forEach((f) => out.push({ type: 'note_folder', id: f.id, icon: folderIcon, name: f.name }));
+      });
+    });
     out.push({ type: 'ideas', icon: 'item', name: tr('ideas.title') });
     return out;
   }
@@ -25376,6 +25402,18 @@
       b.textContent = tr(k);
       b.addEventListener('click', () => { m.scopeMode = v; paintAiGrantForm(); });
       seg.appendChild(b);
+    });
+    // Piltaster som i de andre radiogruppene; skjemaet males på nytt, så
+    // fokus settes på den nye knappen etterpå.
+    seg.addEventListener('keydown', (ev) => {
+      const step = ev.key === 'ArrowRight' || ev.key === 'ArrowDown' ? 1
+        : ev.key === 'ArrowLeft' || ev.key === 'ArrowUp' ? -1 : 0;
+      if (!step) return;
+      ev.preventDefault();
+      m.scopeMode = m.scopeMode === 'all' ? 'some' : 'all';
+      paintAiGrantForm();
+      const b = aiGrantBody.querySelector('.ai-scope-seg .seg-btn[data-scope="' + m.scopeMode + '"]');
+      if (b) b.focus();
     });
     aiGrantBody.appendChild(seg);
     paintSeg(seg, '.seg-btn', (b) => b.dataset.scope === m.scopeMode);

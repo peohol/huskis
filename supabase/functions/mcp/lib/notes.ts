@@ -73,7 +73,9 @@ export async function writeNote(w: Writer, note: Row, loaded: Loaded, next: Row,
   const patch: Row = { body: merged };
   if (opts.title != null) patch.title = opts.title;
   await w.update('note', note.id, patch);
-  w.undo.push({ op: 'note_version', id: note.id, version: versionId, ts: 0, org: w.org });
+  // Angres bare det agenten faktisk la i loggen; id-ene lar angringen se om
+  // noen andre har skrevet i notatet etterpå.
+  if (rows.length) w.undo.push({ op: 'note_version', id: note.id, version: versionId, upds: rows.map((r) => r.id), ts: 0, org: w.org });
   return { doc: merged, versionId, changed };
 }
 

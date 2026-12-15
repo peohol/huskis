@@ -6,7 +6,7 @@ import type { ExtType, Obj, Row, Table } from '../model.ts';
 import { fail } from '../util.ts';
 import { loadNote } from '../notes.ts';
 import {
-  audience, checkDue, cleanName, CONFIRM, confirmExposure, exposure, ID, MAX_BATCH, mutating, need, POSITION, posIn,
+  checkPlacement, cleanName, CONFIRM, confirmRisks, deletionRisk, exposure, ID, MAX_BATCH, mutating, need, POSITION, posIn,
   REQUEST_ID, resolvePref, siblings, TYPE_LABEL,
 } from './common.ts';
 import { dissolveCategory } from './lists.ts';
@@ -175,7 +175,7 @@ async function moveObj(ctx: Ctx, o: Obj, target: Obj, position: unknown): Promis
       if (list.type !== 'list') fail('invalid', 'Listepunkter flyttes til en liste eller en kategori i en liste.');
       if (o.type === 'item_category' && target.type === 'item_category') fail('invalid', 'Kategorier kan ikke ligge i kategorier.');
       const cat = target.type === 'item_category' ? target.id : null;
-      if (o.row.due) checkDue(m.cardDoc(list.id)!, { ...o.row, home: list.id, cat }, o.row.due);
+      checkPlacement(m, o, list.id, cat);
       await ctx.w.update('item', o.id, { card_id: list.id, cat_id: cat, pos: at('item', list.id, cat) });
       if (o.type === 'item_category') {
         for (const k of m.children(o.id, { includeDead: true })) await ctx.w.update('item', k.id, { card_id: list.id });
@@ -315,7 +315,9 @@ const organize: ToolDef = {
         }
       }
     }
-    const c = await confirmExposure(ctx, a.operations, risky);
+    const dissolved = a.operations.filter((op: Row) => op.op === 'dissolve_category')
+      .map((op: Row) => m0.get(op.id)).filter(Boolean) as Obj[];
+    const c = await confirmRisks(ctx, a.operations, risky, deletionRisk(m0, [], dissolved));
     if (c) return c;
     const results: Row[] = [];
     for (const op of a.operations) {
@@ -393,8 +395,6 @@ const organize: ToolDef = {
 
 // ---------------------------------------------------------------- søppelkassen
 
-const BIG = new Set(['area', 'folder_category', 'folder', 'shelf', 'notebook', 'cookbook', 'chapter']);
-
 const trashContent: ToolDef = {
   name: 'trash_content',
   title: 'Legg i søppelkassen',
@@ -413,21 +413,8 @@ const trashContent: ToolDef = {
     const objs = [...new Set<string>(a.ids)].map((id) => need(m, id));
     const inner = objs.reduce((n, o) => n + m.descendants(o.id).filter((d) => !d.dead).length, 0);
     const retention = Number(m.doc.user?.trash_retention ?? 2592000);
-    const big = objs.filter((o) => BIG.has(o.type) && m.descendants(o.id).some((d) => !d.dead));
-    const reasons: string[] = [];
-    if (big.length) reasons.push('Hele beholdere med innhold slettes.');
-    if (objs.length + inner > 25) reasons.push(`${objs.length + inner} objekter berøres.`);
-    if (retention < 3600) reasons.push(retention === 0 ? 'Brukeren har valgt at søppelkassen tømmes umiddelbart: dette slettes for godt innen ett minutt og kan ikke angres.' : 'Søppelkassen tømmes etter under en time.');
-    const shared = objs.filter((o) => audience(m, o) !== 'private');
-    if (shared.length) reasons.push('Noe av dette er delt med andre og forsvinner også for dem.');
-    if (reasons.length) {
-      const c = await ctx.confirm({ ids: objs.map((o) => o.id).sort() }, {
-        reasons,
-        objects: objs.map((o) => m.ref(o, { contains: m.descendants(o.id).filter((d) => !d.dead).length || undefined })),
-        retention_seconds: retention,
-      });
-      if (c) return c;
-    }
+    const c = await confirmRisks(ctx, { ids: objs.map((o) => o.id).sort() }, [], deletionRisk(m, objs));
+    if (c) return c;
     for (const o of objs) await ctx.w.update(o.table, o.id, { trashed: true }, 'deleted');
     ctx.summary = { verb: 'trash', n: objs.length };
     return {
@@ -455,7 +442,13 @@ const restoreContent: ToolDef = {
     for (const o of objs) {
       if (!o.trashed) fail('not_in_trash', `«${o.name}» ligger ikke i søppelkassen.`);
       const blocker = o.chain.map((id) => m.objs.get(id)!).find((x) => x?.trashed && !ids.has(x.id));
-      if (blocker) fail('parent_in_trash', `«${o.name}» ligger i ${TYPE_LABEL[blocker.type]} «${blocker.name}», som også er i søppelkassen. Gjenopprett den (id ${blocker.id}) først eller samtidig.`);
+      if (blocker) {
+        // Navn og id bare når tilkoblingen selv ser forelderen.
+        const seen = m.get(blocker.id);
+        fail('parent_in_trash', seen
+          ? `«${o.name}» ligger i ${TYPE_LABEL[seen.type]} «${seen.name}», som også er i søppelkassen. Gjenopprett den (id ${seen.id}) først eller samtidig.`
+          : `«${o.name}» ligger i noe som også er i søppelkassen, og som denne tilkoblingen ikke har tilgang til. Brukeren kan gjenopprette det i Huskis.`);
+      }
     }
     // Ytterst først, så de innerste aldri står under en slettet forelder.
     objs.sort((x, y) => x.chain.length - y.chain.length);

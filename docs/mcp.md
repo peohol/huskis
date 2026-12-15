@@ -64,12 +64,15 @@ Serveren er sin egen autorisasjonsserver. Utsteder (`iss`) er
   `?mcp_auth=<id>`. Appen viser samtykket til den innloggede brukeren
   (`mcp_auth_request_get` → `mcp_auth_approve`/`mcp_auth_deny`), og
   redirecten tilbake har `code`, `state` og `iss` (RFC 9207). Koden lever i
-  2 minutter og kan brukes én gang.
+  2 minutter, kan brukes én gang og krever klientens `client_id`; brukes den
+  igjen, trekkes tokenene den ga.
 - **Tokener:** ugjennomsiktige (`hka_…` tilgang, 1 time; `hkr_…` fornyelse,
   90 døgn, roteres ved bruk med gjenbruksdeteksjon og 60 s nåde for et tapt
   svar). Bare SHA-256 lagres. Tokenet slås opp ved HVERT kall, så frakobling
-  og endrede fullmakter virker på neste kall. Det er ikke et Supabase-JWT og
-  gir aldri tilgang til PostgREST eller andre funksjoner.
+  og endrede fullmakter virker på neste kall. Tokenet er bundet til ressursen
+  (`…/mcp`), og et fornyelsestoken er aldri et tilgangstoken eller omvendt.
+  Det er ikke et Supabase-JWT og gir aldri tilgang til PostgREST eller andre
+  funksjoner.
 - **Kjente klienter:** Claude (`https://claude.ai/api/mcp/auth_callback`) og
   ChatGPT (`https://chatgpt.com/connector_platform_oauth_redirect`, krever
   `authorization_response_iss_parameter_supported`). Andre klienter fungerer
@@ -147,25 +150,48 @@ veiledningen.
 
 ## Bekreftelser, idempotens og angring
 
-- **Bekreftelse:** sletting av beholdere med innhold, over 25 objekter, når
-  søppelkassen tømmes innen en time, eller når delt innhold berøres; flytting,
-  kopiering eller overføring (også listepunkter og idéer) som gjør innhold
-  synlig for flere. Regelen bor ett sted (`confirmExposure` i
-  `lib/tools/common.ts`) og gjelder uansett hvilket verktøy som brukes. Svaret er
-  `status: confirmation_required` med en forhåndsvisning og et `confirm_token`
-  (15 min, bundet til tilkoblingen, verktøyet og argumentene). Et oppdiktet
-  eller gjenbrukt token avvises.
-- **Idempotens:** `request_id` gir samme svar ved et nytt forsøk i 24 timer;
-  identiske kall innen 60 s uten `request_id` slås også sammen — unntatt
-  `undo_agent_action`, der «angre den siste» to ganger er to angringer.
+- **Bekreftelse:** flytting, kopiering eller overføring (også listepunkter og
+  idéer) som gjør innhold synlig for flere, og ALLE veier til søppelkassen
+  (`trash_content`, sletting og «fjern avkryssede» i lister, idéer som slettes
+  eller overføres uten `keep`, oppløste kategorier) når en beholder med innhold
+  slettes, over 25 objekter berøres, søppelkassen tømmes innen en time, eller
+  noe delt forsvinner for andre. Vanlige listepunkter i en delt liste er unntatt
+  den siste grunnen: å stryke og rydde er selve bruken av en delt liste. Reglene
+  bor ett sted (`deletionRisk`, `exposure` og `confirmRisks` i
+  `lib/tools/common.ts`) og vurderes FØR noe skrives; ett kall gir én samlet
+  forhåndsvisning. Svaret er `status: confirmation_required` med et
+  `confirm_token` (15 min, bundet til tilkoblingen, verktøyet og argumentene).
+  Et manglende ja ruller hele kallet tilbake, også det som ble gjort før
+  spørsmålet. Et oppdiktet eller gjenbrukt token avvises.
+- **Fristregelen** (`checkDue`/`checkPlacement`) gjelder både når en frist
+  settes og når et punkt eller en kategori med punkter flyttes — inn i en
+  kategori, til en annen liste, i alle verktøy.
+- **Idempotens:** `request_id` gir svaret på nytt i 24 timer uten å gjøre
+  jobben igjen. Uten `request_id` slås et kall sammen bare når det er
+  nøyaktig det SISTE endrende kallet fra tilkoblingen, innen 60 s (kryss av –
+  ta av – kryss av er tre handlinger); `undo_agent_action` slås aldri sammen.
+  Loggen (`mcp_request_log`) holder bare aktivitetens id: et gjentatt svar
+  (`deduplicated: true`) bygges fra aktiviteten og har ingen tekst.
 - **Aktivitet og angring:** hvert skrivende kall logges i `mcp_activity` med
-  sammendrag, objekter og angredata (30 dager), én oppføring per register og
-  rad selv om kallet skrev det flere ganger. Angring kjører som brukeren og
-  nekter å overskrive nyere endringer; da tilbys en delvis angring. Fra en
-  assistent gjelder i tillegg tilkoblingens fullmakter og avgrensning slik de
-  er NÅ: bare egne handlinger, bare objekter (og tidligere plasseringer)
-  tilkoblingen ser, og «slette» for å angre en oppretting eller sletting. Angredata
-  fjernes når objektet slettes for godt.
+  sammendrag (verb, antall, liste-id), objekter og angredata (30 dager), én
+  oppføring per register og rad selv om kallet skrev det flere ganger.
+  Angredata holder bare kolonnene kallet endret, aldri notattekst: et notat
+  angres gjennom historikkbildet fra før endringen. Angring kjører som
+  brukeren og overskriver aldri nyere arbeid: et register må fortsatt bære
+  agentens stempel, agentens rader i notatets CRDT-logg må fortsatt stå sist
+  (ellers, også når loggen er komprimert, er det en konflikt), og noe agenten
+  laget, legges ikke i søppelkassen hvis noen har lagt nytt innhold i det.
+  Ved konflikt tilbys en delvis angring. «Angre den siste» gjelder den faktisk
+  siste handlingen; kan den ikke angres (slettet for godt, kopiert til nye
+  id-er), angres ingenting. Fra en assistent gjelder i tillegg tilkoblingens
+  fullmakter og avgrensning slik de er NÅ: bare egne handlinger, bare objekter
+  (og tidligere plasseringer) tilkoblingen ser, og «slette» for å angre en
+  oppretting eller sletting. `get_agent_activity` viser bare egen tilkobling,
+  og navn bare på det tilkoblingen ser nå.
+- **Ingen skjulte kopier:** når noe slettes for godt (`mcp_forget_object`),
+  forsvinner navnet og angredataene som nevner det. Det eneste innholdet
+  angredataene kan holde, er en oppskrifts strukturerte innhold fra før en
+  redigering; det følger den samme regelen og 30-dagersgrensen.
 
 ## Sikkerhet
 
@@ -178,7 +204,9 @@ veiledningen.
 - **Takt:** 120 kall per minutt per tilkobling, 5000 endringer per døgn;
   OAuth-endepunktene har egne grenser per IP (`mcp_rate`).
 - **Ingen lekkasje:** feil for objekter utenfor fullmaktene er identiske med
-  «finnes ikke»; logger og svar inneholder aldri tokener.
+  «finnes ikke», og en feilmelding nevner aldri navn eller id på noe
+  tilkoblingen ikke ser (for eksempel en slettet forelder ved gjenoppretting);
+  logger og svar inneholder aldri tokener.
 - MCP-tabellene er låst for `anon`/`authenticated` (RLS uten policyer +
   ingen GRANT); appen bruker bare RPC-ene (`mcp_grants_*`, `mcp_prefs_*`,
   `mcp_activity_list`, `mcp_auth_*`). `mcp_cleanup()` kjører hver time.
@@ -188,7 +216,10 @@ veiledningen.
 Konto → **KI-assistenter** (`app.js`, blokken «KI-ASSISTENTER (MCP)»):
 adressen med kopiknapp og veiledning for ChatGPT og Claude, tilkoblingene
 (fullmakter, avgrensning, siste bruk, Endre, Koble fra), standardplasseringer
-og Aktivitet med Angre. Samtykket er en modal som åpnes av `?mcp_auth=` etter
+(de samme som `update_preferences`: lister, mappe, bokhylle, notatbok,
+kokebok, kapittel, idékategori og tidssone; en som er borte vises som det)
+og Aktivitet med Angre («Du» for det brukeren angret selv). Delte mapper og
+notatbøker kan velges både som standard og som avgrensning. Samtykket er en modal som åpnes av `?mcp_auth=` etter
 innlogging; å lukke den er å avslå. Mock-backenden speiler RPC-ene og angringen.
 
 ## Drift og tester

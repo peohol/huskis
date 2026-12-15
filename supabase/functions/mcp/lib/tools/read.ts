@@ -491,23 +491,31 @@ const getNoteHistory: ToolDef = {
 const getActivity: ToolDef = {
   name: 'get_agent_activity',
   title: 'Agentaktivitet',
-  description: 'Viser hva KI-assistenter har gjort i Huskis de siste 30 dagene (nyeste først), med activity_id som kan angres med undo_agent_action.',
+  description: 'Viser hva DENNE tilkoblingen har gjort i Huskis de siste 30 dagene (nyeste først), med activity_id som kan angres med undo_agent_action. Objekter utenfor tilkoblingens nåværende tilgang vises ikke.',
   inputSchema: {
     type: 'object',
-    properties: { limit: { type: 'integer', minimum: 1, maximum: 100 }, only_this_connection: { type: 'boolean' } },
+    properties: { limit: { type: 'integer', minimum: 1, maximum: 100 } },
     additionalProperties: false,
   },
   annotations: RO, perm: null, mutating: false,
   async run(ctx, a) {
-    const list = (await ctx.t`select public.mcp_activity_list(${Math.min(100, Number(a.limit) || 20)}::int, null) as l`)[0].l || [];
+    // Bare egen tilkobling, og hvert objekt gjennom lesemodellen: det en
+    // annen assistent gjorde, eller noe utenfor avgrensningen, lekker ikke hit.
+    const rows: Row[] = await ctx.system(() => ctx.t`select id, created_at, tool, summary, objects, undo is not null as undoable, undone_at
+      from public.mcp_activity where grant_id = ${ctx.grant.id} and created_at > now() - interval '30 days'
+      order by created_at desc limit ${Math.min(100, Number(a.limit) || 20)}`);
     const m = await ctx.model();
     return {
-      activity: list.filter((x: Row) => !a.only_this_connection || x.grant_id === ctx.grant.id).map((x: Row) => ({
-        activity_id: x.id, at: x.created_at, by: x.client_label, tool: x.tool, summary: x.summary,
-        objects: (x.objects || []).filter((ob: Row) => m.get(ob.id) || ob.role === 'deleted').slice(0, 20)
-          .map((ob: Row) => ({ id: ob.id, name: m.get(ob.id)?.name ?? ob.name, role: ob.role })),
-        undoable: x.undoable, undone_at: x.undone_at || undefined,
-      })),
+      activity: rows.map((x) => {
+        const s = x.summary || {};
+        return {
+          activity_id: x.id, at: x.created_at, tool: x.tool,
+          summary: { verb: s.verb, n: s.n, ...(s.list_id && m.get(s.list_id) ? { list_id: s.list_id } : {}) },
+          objects: (x.objects || []).filter((ob: Row) => m.get(ob.id)).slice(0, 20)
+            .map((ob: Row) => ({ id: ob.id, name: m.get(ob.id)!.name, role: ob.role })),
+          undoable: x.undoable && !x.undone_at, undone_at: x.undone_at || undefined,
+        };
+      }),
     };
   },
 };
