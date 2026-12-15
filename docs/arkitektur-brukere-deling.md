@@ -77,6 +77,7 @@ for et objekt to brukere har sammen:
 | `notification_prefs` | de fire varselvalgene + generator-markøren | RLS `user_id = auth.uid()` |
 | `push_subscriptions` | ett abonnement per nettleserkontekst, med gjenkjennelig metadata | RLS på egne rader; skrives kun av RPC-ene |
 | `push_deliveries` | utboksen for web push | **låst** — ingen policy, ingen grant |
+| `reminders` | brukerens egne påminnelser på lesbart innhold ([`varsler.md`](varsler.md), «Påminnelser») | **låst** — ingen grant; kun `reminder_*`-RPC-ene |
 | `device_sessions` | gjenkjennelig metadata om `auth.sessions` | **låst** — ingen policy, ingen grant |
 
 `ideas` skiller seg fra de andre her ved at den er INNHOLD: den er med i
@@ -306,8 +307,11 @@ to uavhengige HTTP-kall til en del av kontrakten. Utledningen gir det samme
 svaret uansett rekkefølge, og er nøyaktig den samme regelen klienten leser med
 (`pruneNoteParents`).
 
-De to låste tabellene har ingen klientvei i det hele tatt: `push_deliveries`
-røres kun av senderens funksjoner (`service_role`), og `device_sessions` kun av
+De låste tabellene har ingen direkte klientvei: `push_deliveries`
+røres kun av senderens funksjoner (`service_role`) og planleggeren
+(`reminder_plan`), `reminders` kun av `reminder_upsert`/`_delete`/`_snooze`/
+`_list`/`_delivery_status`, som setter `user_id` fra `auth.uid()` og krever
+`can_read` på objektet, og `device_sessions` kun av
 `session_touch()`/`list_my_devices()`/`revoke_my_session()`, som alle setter
 `user_id` fra `auth.uid()` selv. En direkte vei til den siste ville latt en
 klient navngi en økt hen ikke eier.
@@ -409,10 +413,11 @@ PostgREST — og ikke hva som «kunne vært nyttig»:
 | `memberships` | SELECT, UPDATE | roller lages/slettes av RPC-ene og opprettelses-triggerne; UPDATE er kun den personlige `pos` |
 | `share_invites` | SELECT | alt går via `create`/`accept`/`decline`/`revoke_share_invite` |
 | `tombstones` | SELECT | skrives kun av `write_tombstone()`-triggerne |
-| `notifications` | SELECT, UPDATE(`read_at`), DELETE | rader lages kun av `notify_record()`; DELETE er «Tøm varsler» |
+| `notifications` | SELECT, UPDATE(`read_at`), DELETE | rader lages av `notify_record()` (standardvarslene) og av serverens `reminder_plan()` (påminnelsene); DELETE er «Tøm varsler» |
 | `notification_prefs` | SELECT | skrives kun av `notify_set_prefs()` og `notify_record()` (markøren) |
 | `push_subscriptions` | SELECT, DELETE | rader lages/fornyes av `push_subscribe()`; DELETE er «slå av i denne nettleseren» |
-| `push_deliveries` | – | låst tabell: kun `push_claim()`/`push_report()` (`service_role`) |
+| `push_deliveries` | – | låst tabell: kun `push_claim()`/`push_report()` (`service_role`) og `reminder_plan()` |
+| `reminders` | – | låst tabell: kun `reminder_*`-RPC-ene |
 | `device_sessions` | – | låst tabell: kun `session_touch()`/`list_my_devices()`/`revoke_my_session()` |
 
 SELECT på `memberships` og `share_invites` trengs også av
@@ -574,7 +579,7 @@ Full modell: [`rettigheter-og-deling.md`](rettigheter-og-deling.md).
 | Kall | Rolle |
 |---|---|
 | `supabase.auth.signUp/signInWithPassword/…` | registrering/innlogging (bekreftelses-e-post håndteres av Supabase) |
-| `get_my_doc()` | hele brukerens datasett som ETT flatt jsonb-doc: universes/groups/cards/items + noteProjects/noteFolders/notes — begge med `role`, `free`, `personalPos`, `shared` og `caps` (`ownerKey` kun på områder) — + idéer + koblinger + invitasjoner + varsler/varselvalg |
+| `get_my_doc()` | hele brukerens datasett som ETT flatt jsonb-doc: universes/groups/cards/items + noteProjects/noteFolders/notes — begge med `role`, `free`, `personalPos`, `shared` og `caps` (`ownerKey` kun på områder) — + idéer + koblinger + invitasjoner + varsler/varselvalg + påminnelser (`reminders`, og de planlagte påminnelsesradene under en egen nøkkel, `remind_notifications`) |
 | vanlige `insert/update/delete` på tabellene | CRUD med RLS + server-side LWW; klienten stempler `ts/org`-registrene som i dag |
 | `import_doc(doc)` | engangs-migrering av lokalt/legacy doc til egne data (deterministiske id-er per bruker, idempotent) |
 | `create_share_invite(type, id, email, role)` / `accept_share_invite(invite)` / `decline_share_invite` / `revoke_share_invite` | delingsflyt, medlem eller eierskap; aksept krever ingen plassering |
@@ -582,6 +587,7 @@ Full modell: [`rettigheter-og-deling.md`](rettigheter-og-deling.md).
 | `move_group(group, universe, cat, pos)` | ATOMISK mappeflytting: reorder / reparent / kopier-og-slett med id-mapping |
 | `recipe_chapter_dissolve(folder, ts, org)` | ATOMISK oppløsning av et kapittel: alle oppskriftene rett i kokeboken, på kapittelets plass + slett kapittelet, eller ingenting |
 | `notify_record(rows, cursor)` / `notify_set_prefs(prefs)` | varselhistorikken: logg passerte terskler idempotent (unik `(user_id, key)`) og flytt generator-markøren; de fire av/på-valgene (`varsler.md`) |
+| `reminder_upsert` / `reminder_delete` / `reminder_snooze` / `reminder_list` / `reminder_delivery_status` | brukerens egne påminnelser: lagre (LWW på `ts`, gravstein), utsette, liste med neste tidspunkt og grunn, og om en leveringskanal faktisk finnes (`varsler.md`, «Påminnelser») |
 | `update memberships set pos` (egen rad) | personlig rekkefølge (toppnivå-områder + frie mapper) |
 | Realtime `postgres_changes` på tabellene | live-oppdatering (tabellene ligger i `supabase_realtime`-publikasjonen) |
 

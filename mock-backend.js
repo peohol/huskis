@@ -49,6 +49,12 @@
      Realtime dør med det samme: en kanal uten forbindelse leverer ingenting. */
   var OFFLINE = false;
   function setOffline(v) { OFFLINE = !!v; }
+  /* SERVERFEIL PÅ BESTILLING (`HK_MOCK.failRpc(navn, kode, antall)`): de neste
+     `antall` kallene til RPC-en svarer med en feil med PostgREST-/SQL-koden,
+     som et utløpt token (`PGRST301`) eller et tidsavbrudd (`57014`). Forskjellen
+     fra et nettbrudd er at serveren SVARTE. */
+  var RPC_FAULTS = {};
+  function failRpc(name, code, n, message) { RPC_FAULTS[name] = { code: code, n: n == null ? 1 : n, message: message }; }
 
   // Utfør et «server»-kall: run() kjøres ETTER forsinkelsen (som om forespørselen
   // var underveis), og resultatet leveres asynkront. Kastede feil → { error }.
@@ -112,6 +118,8 @@
         // Android-appens varselkanal: statusen som gjør «Enheter med varsler»
         // sann også for native (docs/varsler.md).
         native_notif_devices: [],
+        // Påminnelsene (docs/varsler.md, «Påminnelser»): brukerens egne.
+        reminders: [],
       };
     }
     // En seedet eller eldre mock-database har ikke idé-tabellen; klienten leser
@@ -148,6 +156,7 @@
     db.auth_sessions = db.auth_sessions || [];
     db.device_sessions = db.device_sessions || [];
     db.native_notif_devices = db.native_notif_devices || [];
+    db.reminders = db.reminders || [];
     /* Notatsidens rolle-backfill (speiler users-and-sharing.sql del 11). Kjøres
        uavhengig av listesidens markør: en seedet database kan ha notatrader og
        likevel være «backfilled» fra en tidligere runde. Kriteriet «ingen rader
@@ -1031,7 +1040,8 @@
   function notifUtløpt(n, now) {
     return Math.max(n.at, n.created_at || 0) < now - NOTIF_MAX_AGE_MS;
   }
-  var NOTIF_TYPES = { dueOver: 1, dueSoon: 1, startNow: 1, startSoon: 1 };
+  var NOTIF_TYPES = { dueOver: 1, dueSoon: 1, startNow: 1, startSoon: 1,
+                     remindAt: 1, remindDue: 1, remindStart: 1 };
   var NOTIF_OBJ_TYPES = { card: 1, category: 1, item: 1 };
   function notifPrefsRow(db, uid) {
     var row = db.notification_prefs.find(function (x) { return x.user_id === uid; });
@@ -1048,6 +1058,9 @@
     (rows || []).forEach(function (r) {
       if (!r || !r.key || r.at == null) return;
       if (!NOTIF_TYPES[r.type] || !NOTIF_OBJ_TYPES[r.obj_type]) return;
+      // En påminnelse planlegges bare av serveren; fra klienten kommer den kun
+      // som brukerens egen «Utsett»-kopi (som notify_record()).
+      if (String(r.type).indexOf('remind') === 0 && !r.snoozed) return;
       var finnes = db.notifications.find(function (n) {
         return n.user_id === uid && n.key === r.key;
       });
@@ -1087,6 +1100,214 @@
     }
     pushEnqueue(db, uid);
     return lagt;   // som serveren: hvor mange rader som FAKTISK ble lagt inn
+  }
+
+  /* ---------------- Påminnelser (docs/varsler.md, «Påminnelser») ----------------
+     Speiler seksjon 8g i users-and-sharing.sql: reminder_upsert/_delete/
+     _snooze/_list/_delivery_status, vurderingen (reminder_eval) og planen
+     (reminder_plan). Ett avvik, og det er bevisst: mocken har ingen
+     tidssonedatabase, så veggtid tolkes i NETTLESERENS sone — testene setter
+     den med Playwrights `timezoneId`. Kjøreplanens tikk finnes ikke; planen
+     legges i stedet på nytt ved hver get_my_doc(), som er mockens «minutt». */
+  var REM_HORIZON_MS = 30 * 60 * 1000;
+  var REM_MAX_PER_OBJECT = 20;
+  var REM_TYPE = { at: 'remindAt', due: 'remindDue', start: 'remindStart' };
+  var REM_TYPES = { remindAt: 1, remindDue: 1, remindStart: 1 };
+  function remWall(v, field) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/.exec(v || '');
+    if (!m) return null;
+    var y = +m[1], mo = +m[2], d = +m[3];
+    var test = new Date(y, mo - 1, d);
+    if (test.getFullYear() !== y || test.getMonth() !== mo - 1 || test.getDate() !== d) return null;
+    if (m[4] != null) return [y, mo - 1, d, +m[4], +m[5], 0, 0];
+    return field === 'due' ? [y, mo - 1, d, 23, 59, 59, 999] : [y, mo - 1, d, 0, 0, 0, 0];
+  }
+  function remInstant(anchor, v, offset, clock, snooze) {
+    if (snooze != null) return snooze;
+    var w = remWall(v, anchor === 'at' ? 'start' : anchor);
+    if (!w) return null;
+    if (anchor === 'at') return new Date(w[0], w[1], w[2], w[3], w[4]).getTime();
+    var off = offset || 0, dager = Math.floor(off / 1440);
+    if (clock) {
+      var c = clock.split(':').map(Number);
+      return new Date(w[0], w[1], w[2] - dager, c[0], c[1]).getTime();
+    }
+    if (off % 1440 === 0) return new Date(w[0], w[1], w[2] - dager, w[3], w[4], w[5], w[6]).getTime();
+    return new Date(w[0], w[1], w[2], w[3], w[4], w[5], w[6]).getTime() - off * 60000;
+  }
+  function remObjReadable(db, type, id, uid) {
+    if (type === 'card') return canReadCard(db, id, uid);
+    var i = findI(db, id);
+    if (!i || !!i.is_cat !== (type === 'category')) return false;
+    return canReadCard(db, i.card_id, uid);
+  }
+  function remEval(db, r, now) {
+    var out = { type: REM_TYPE[r.anchor], key: null, name: '', path: '', value: null, at: null, reason: null };
+    var it = null, cat = null, c = null;
+    if (r.obj_type === 'card') c = findC(db, r.obj_id);
+    else {
+      it = findI(db, r.obj_id);
+      if (it && !!it.is_cat !== (r.obj_type === 'category')) it = null;
+      if (it) {
+        c = findC(db, it.card_id);
+        cat = it.cat_id ? findI(db, it.cat_id) : null;
+        if (cat && (!cat.is_cat || cat.card_id !== it.card_id)) cat = null;
+      }
+    }
+    if (!c) { out.reason = 'missing'; return out; }
+    if (!canReadCard(db, c.id, r.user_id)) { out.reason = 'no_access'; return out; }
+    var g = findG(db, c.group_id), u = g && g.universe_id ? findU(db, g.universe_id) : null;
+    out.name = (r.obj_type === 'card' ? c.title : it.text) || '';
+    var sti = [];
+    if (u && canReadUniverse(db, u.id, r.user_id)) sti.push(u.name || '');
+    sti.push((g && g.name) || '');
+    if (r.obj_type !== 'card') {
+      sti.push(c.title || '');
+      if (r.obj_type === 'item' && cat && !cat.trashed) sti.push(cat.text || '');
+    }
+    out.path = sti.join(' › ');
+    var f = r.anchor === 'due' ? 'due_at' : 'start_at';
+    var v;
+    if (r.anchor === 'at') v = r.at_value;
+    else if (r.obj_type === 'item' && c.lock_times) v = c[f];
+    else if (r.obj_type === 'item' && cat && cat.lock_times) v = cat[f];
+    else v = (r.obj_type === 'card' ? c : it)[f];
+    out.value = v || null;
+    out.at = remInstant(r.anchor, v, r.offset_min, r.clock, r.snooze_ms);
+    out.key = out.type + '|' + r.obj_type + '|' + r.obj_id + '|' + (v || '') +
+      '|r' + r.id + '.' + r.ts + (r.snooze_ms != null ? '.' + r.snooze_ms : '');
+    var aktivt = function (x) { return !x.is_cat && !x.trashed && !x.done; };
+    if (c.trashed || (g && g.trashed) || (u && u.trashed)) out.reason = 'inactive';
+    else if (r.obj_type === 'item' && (it.trashed || it.done)) out.reason = 'inactive';
+    else if (r.obj_type === 'category' && (it.trashed || !db.items.some(function (x) {
+      return x.card_id === c.id && x.cat_id === it.id && aktivt(x);
+    }))) out.reason = 'inactive';
+    else if (r.obj_type === 'card' && !db.items.some(function (x) {
+      return x.card_id === c.id && aktivt(x);
+    })) out.reason = 'inactive';
+    else if (out.at == null) out.reason = 'no_anchor';
+    else if (out.at <= now) out.reason = 'past';
+    return out;
+  }
+  function remJson(db, r, now) {
+    var e = remEval(db, r, now);
+    return {
+      id: r.id, objType: r.obj_type, objId: r.obj_id, anchor: r.anchor, at: r.at_value,
+      offsetMin: r.offset_min, clock: r.clock, snoozeMs: r.snooze_ms, tz: r.tz, ts: r.ts,
+      name: e.reason === 'no_access' || e.reason === 'missing' ? null : e.name,
+      anchorValue: e.value, nextAt: e.at, willFire: e.reason == null, reason: e.reason,
+    };
+  }
+  // reminder_plan(): planlagte påminnelsesrader for utvalget gjøres sanne.
+  function remPlan(db, uid, ids) {
+    var now = Date.now();
+    var want = {};
+    var berørt = {};
+    db.reminders.forEach(function (r) {
+      if (r.deleted_at || (uid && r.user_id !== uid) || (ids && ids.indexOf(r.id) < 0)) return;
+      var e = remEval(db, r, now);
+      if (e.reason == null && e.at <= now + REM_HORIZON_MS) {
+        want[r.user_id + '|' + e.key] = { r: r, e: e };
+      }
+    });
+    db.notifications = db.notifications.filter(function (n) {
+      if (!REM_TYPES[n.type] || !(n.at > now) || n.snoozed) return true;
+      if (uid && n.user_id !== uid) return true;
+      if (ids && !ids.some(function (x) { return n.key.indexOf('|r' + x + '.') > -1; })) return true;
+      if (want[n.user_id + '|' + n.key]) return true;
+      berørt[n.user_id] = 1;
+      db.push_deliveries = db.push_deliveries.filter(function (d) { return d.notification_id !== n.id; });
+      return false;
+    });
+    Object.keys(want).forEach(function (k) {
+      var w = want[k];
+      var finnes = db.notifications.find(function (n) {
+        return n.user_id === w.r.user_id && n.key === w.e.key;
+      });
+      if (finnes) {
+        if (finnes.at > now && !finnes.snoozed) {
+          finnes.name = w.e.name; finnes.path = w.e.path;
+          // Samme nøkkel, nytt tidspunkt (planens sone byttet): flytt raden og
+          // den ventende leveringen, som reminder_plan().
+          if (finnes.at !== w.e.at) {
+            finnes.at = w.e.at;
+            db.push_deliveries.forEach(function (d) {
+              if (d.notification_id === finnes.id && d.status === 'pending') d.due_at = w.e.at;
+            });
+          }
+        }
+        return;
+      }
+      berørt[w.r.user_id] = 1;
+      db.notifications.push({
+        id: newUuid(), user_id: w.r.user_id, key: w.e.key, type: w.e.type,
+        obj_type: w.r.obj_type, obj_id: w.r.obj_id, name: w.e.name, path: w.e.path,
+        value: w.e.value, at: w.e.at, snoozed: false, created_at: now, read_at: null,
+      });
+    });
+    Object.keys(berørt).forEach(function (u) { pushEnqueue(db, u); });
+  }
+  // Samme koder som SQL-en: P0002 = finnes ikke, 22023 = ugyldig verdi.
+  function remErr(msg, code) { var e = new Error(msg); e.code = code; return e; }
+  function remUpsert(db, uid, p) {
+    var anchor = p.p_anchor, offs = p.p_offset_min || 0, clock = p.p_clock || null;
+    if (!p.p_id || !p.p_obj_id) throw remErr('påminnelse: id mangler', '22023');
+    if (!NOTIF_OBJ_TYPES[p.p_obj_type]) throw remErr('påminnelse: ugyldig objekttype', '22023');
+    if (!REM_TYPE[anchor]) throw remErr('påminnelse: ugyldig anker (at, due eller start)', '22023');
+    if (anchor === 'at') {
+      if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(p.p_at || '') || !remWall(p.p_at, 'start')) {
+        throw remErr('påminnelse: tidspunktet må være YYYY-MM-DDTHH:MM', '22023');
+      }
+      if (offs || clock) throw remErr('påminnelse: et fast tidspunkt har verken forskyvning eller klokkeslett', '22023');
+    } else {
+      if (p.p_at) throw remErr('påminnelse: tidspunkt hører bare til anker at', '22023');
+      if (offs < 0 || offs > 525600) throw remErr('påminnelse: forskyvningen må være mellom 0 og 525600 minutter', '22023');
+      if (clock && (!/^\d{2}:\d{2}$/.test(clock) || offs % 1440)) throw remErr('påminnelse: med klokkeslett må forskyvningen være hele døgn', '22023');
+    }
+    if (!remObjReadable(db, p.p_obj_type, p.p_obj_id, uid)) throw remErr('påminnelse: objektet finnes ikke', 'P0002');
+    var now = Date.now();
+    var r = db.reminders.find(function (x) { return x.id === p.p_id; });
+    if (r) {
+      if (r.user_id !== uid) throw remErr('påminnelse: objektet finnes ikke', 'P0002');
+      if (r.deleted_at) return { status: 'deleted' };
+      if (p.p_ts != null && p.p_ts <= r.ts) return { status: 'stale', reminder: remJson(db, r, now) };
+      if (r.obj_type !== p.p_obj_type || r.obj_id !== p.p_obj_id) throw remErr('påminnelse: kan ikke flyttes til et annet objekt', '22023');
+      r.anchor = anchor; r.at_value = anchor === 'at' ? p.p_at : null; r.offset_min = offs; r.clock = clock;
+      r.snooze_ms = null; r.tz = p.p_tz || r.tz; r.ts = Math.max(p.p_ts != null ? p.p_ts : now, r.ts + 1);
+    } else {
+      var n = db.reminders.filter(function (x) {
+        return x.user_id === uid && !x.deleted_at && x.obj_id === p.p_obj_id;
+      }).length;
+      if (n >= REM_MAX_PER_OBJECT) throw remErr('påminnelse: for mange påminnelser på dette objektet', '22023');
+      r = { id: p.p_id, user_id: uid, obj_type: p.p_obj_type, obj_id: p.p_obj_id, anchor: anchor,
+            at_value: anchor === 'at' ? p.p_at : null, offset_min: offs, clock: clock, snooze_ms: null,
+            tz: p.p_tz || null, ts: p.p_ts != null ? p.p_ts : now, created_at: now, deleted_at: null };
+      db.reminders.push(r);
+    }
+    remPlan(db, null, [r.id]);
+    return { status: 'ok', reminder: remJson(db, r, now) };
+  }
+  function remDelete(db, uid, p) {
+    var r = db.reminders.find(function (x) { return x.id === p.p_id && x.user_id === uid; });
+    if (!r) return { status: 'not_found' };
+    if (!r.deleted_at) {
+      r.deleted_at = Date.now();
+      r.ts = Math.max(p.p_ts != null ? p.p_ts : Date.now(), r.ts + 1);
+      remPlan(db, null, [r.id]);
+    }
+    return { status: 'ok' };
+  }
+  function remSnooze(db, uid, p) {
+    var now = Date.now(), until = p.p_until_ms;
+    if (until != null && (until <= now || until > now + 366 * 864e5)) {
+      throw remErr('påminnelse: utsettelsen må være fram i tid, og innen et år', '22023');
+    }
+    var r = db.reminders.find(function (x) { return x.id === p.p_id && x.user_id === uid && !x.deleted_at; });
+    if (!r) throw remErr('påminnelse: finnes ikke', 'P0002');
+    r.snooze_ms = until == null ? null : until;
+    r.ts = Math.max(now, r.ts + 1);
+    remPlan(db, null, [r.id]);
+    return { status: 'ok', reminder: remJson(db, r, now) };
   }
 
   /* ---------------- Web push (docs/varsler.md) ----------------
@@ -1391,6 +1612,23 @@
     return null;
   }
 
+  /* notify_doc_rows(): KUN mine egne rader, nyeste først og med de samme to
+     grensene som serveren — taket på antall OG levetiden (docs/varsler.md).
+     `remind` velger påminnelsesradene eller de fire standardtypene. */
+  function notifDocRows(db, uid, remind) {
+    return db.notifications.filter(function (n) {
+      return n.user_id === uid && !notifUtløpt(n, Date.now()) &&
+        (String(n.type).indexOf('remind') === 0) === remind;
+    })
+      .sort(function (a, b) {
+        return (b.at - a.at) || (b.created_at - a.created_at) || (a.id < b.id ? 1 : -1);
+      }).slice(0, NOTIF_KEEP).map(function (n) {
+        return { id: n.id, key: n.key, type: n.type, objType: n.obj_type, objId: n.obj_id,
+                 name: n.name, path: n.path, value: n.value, at: n.at,
+                 snoozed: !!n.snoozed, createdAt: n.created_at, readAt: n.read_at == null ? null : n.read_at };
+      });
+  }
+
   function getMyDoc(db, uid) {
     var myUni = db.universes.filter(function (u) { return isUniverseMember(db, u.id, uid); });
     var myUniIds = {}; myUni.forEach(function (u) { myUniIds[u.id] = 1; });
@@ -1578,16 +1816,16 @@
       // Varsler: KUN mine egne rader, nyeste først og med de samme to grensene
       // som serveren — taket på antall OG levetiden (docs/varsler.md). RLS-en i
       // produksjon gjør det samme.
-      notifications: db.notifications.filter(function (n) {
-        return n.user_id === uid && !notifUtløpt(n, Date.now());
-      })
-        .sort(function (a, b) {
-          return (b.at - a.at) || (b.created_at - a.created_at) || (a.id < b.id ? 1 : -1);
-        }).slice(0, NOTIF_KEEP).map(function (n) {
-          return { id: n.id, key: n.key, type: n.type, objType: n.obj_type, objId: n.obj_id,
-                   name: n.name, path: n.path, value: n.value, at: n.at,
-                   snoozed: !!n.snoozed, createdAt: n.created_at, readAt: n.read_at == null ? null : n.read_at };
-        }),
+      notifications: notifDocRows(db, uid, false),
+      // Påminnelsesradene under sin EGEN nøkkel, som get_my_doc(): en eldre
+      // klient kjenner ikke typene.
+      remind_notifications: notifDocRows(db, uid, true),
+      reminders: db.reminders.filter(function (r) {
+        return r.user_id === uid && !r.deleted_at;
+      }).map(function (r) {
+        return { id: r.id, objType: r.obj_type, objId: r.obj_id, anchor: r.anchor, at: r.at_value,
+                 offsetMin: r.offset_min, clock: r.clock, snoozeMs: r.snooze_ms, ts: r.ts };
+      }),
       notify_prefs: (function () {
         var p = db.notification_prefs.find(function (x) { return x.user_id === uid; });
         return p ? { dueOver: !!p.due_over, dueSoon: !!p.due_soon,
@@ -2995,7 +3233,25 @@
       recipe_chapter_dissolve: function (p) {
         return recipeChapterDissolve(db, p.p_folder, p.p_ts, p.p_org, uid);
       },
-      get_my_doc: function () { return getMyDoc(db, uid); },
+      // Mockens «minutt»: planen legges på nytt før hvert doc (reminder_tick).
+      get_my_doc: function () { remPlan(db, null, null); return getMyDoc(db, uid); },
+      reminder_upsert: function (p) { return remUpsert(db, uid, p); },
+      reminder_delete: function (p) { return remDelete(db, uid, p); },
+      reminder_snooze: function (p) { return remSnooze(db, uid, p); },
+      reminder_list: function (p) {
+        var now = Date.now();
+        return db.reminders.filter(function (r) {
+          return r.user_id === uid && !r.deleted_at &&
+            (!p.p_obj_type || r.obj_type === p.p_obj_type) && (!p.p_obj_id || r.obj_id === p.p_obj_id);
+        }).map(function (r) { return remJson(db, r, now); });
+      },
+      reminder_delivery_status: function () {
+        var web = db.push_subscriptions.filter(function (x) {
+          return x.user_id === uid && !x.disabled_at && !x.revoked_at;
+        }).length;
+        return { webPush: web, androidApps: nativeNotifActive(db, uid).length, inApp: true,
+                 zone: null, closedDelivery: web > 0 };
+      },
       recipe_library_invite: function (p) { return libInvite(db, uid, p.p_email, p.p_mutual); },
       recipe_library_accept: function (p) { return libAccept(db, uid, p.p_share, p.p_mutual); },
       recipe_library_decline: function (p) { return libDecline(db, uid, p.p_share); },
@@ -3413,6 +3669,7 @@
         //     alt sammen mitt alene (som kaskaden i delete_account()).
         db.notifications = db.notifications.filter(function (n) { return n.user_id !== uid; });
         db.notification_prefs = db.notification_prefs.filter(function (n) { return n.user_id !== uid; });
+        db.reminders = db.reminders.filter(function (r) { return r.user_id !== uid; });
         db.push_deliveries = db.push_deliveries.filter(function (d) { return d.user_id !== uid; });
         db.push_subscriptions = db.push_subscriptions.filter(function (x) { return x.user_id !== uid; });
         // … og statusen til de native varselkanalene: en rad som ble stående
@@ -3726,6 +3983,11 @@
       },
       rpc: function (name, params) {
         return serverCall(function () {
+          var feil = RPC_FAULTS[name];
+          if (feil && feil.n > 0) {
+            feil.n--;
+            return { data: null, error: { message: feil.message || 'simulert serverfeil', code: feil.code } };
+          }
           var u = getSess();
           // Den ENE RPC-en anon får kalle: lesingen bak en offentlig lenke.
           if (!u && name === 'recipe_public_get') {
@@ -3776,6 +4038,7 @@
     // Nettbrudd på bestilling — se serverCall(). Brukes av
     // tests/notes-collab.test.js til å måle reconnect etter et kort brudd.
     setOffline: setOffline, isOffline: function () { return OFFLINE; },
+    failRpc: failRpc,
     /* Kjøreplanens tikk (`purge_expired_trash()` hvert minutt i produksjon).
        Mocken har ingen klokke som går av seg selv, så en test som vil se den
        automatiske tømmingen, tikker selv — gjerne etter å ha flyttet
