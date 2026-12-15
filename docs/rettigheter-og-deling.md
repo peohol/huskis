@@ -693,6 +693,17 @@ Ved rolleendring mellom eier og medlem flyttes området mellom seksjonene, og
 plasseres sist i den nye seksjonen dersom ingen tidligere personlig posisjon
 finnes der.
 
+**Påminnelser** er også personlige (`reminders`, `docs/varsler.md`): hvem som
+helst som kan LESE en liste, kategori eller et listepunkt kan ha sine egne
+påminnelser på det, også på delt og skrivebeskyttet innhold. Ingen andre ser
+dem, og de gir ingen tilgang. Tabellen er låst og nås bare gjennom RPC-ene, som
+krever `can_read` ved opprettelse. Serveren sjekker tilgangen på nytt når den
+planlegger og når den sender et push-varsel (`push_claim`): mister brukeren
+tilgangen, slutter påminnelsen å ringe (`no_access`) og bærer ikke lenger
+objektets navn. En Android-alarm som alt er armert på telefonen, ringer
+derimot lokalt; den fjernes først når appen synker neste gang (samme vilkår som
+for standardvarslene). Kontosletting tar dem med seg.
+
 ---
 
 ## 13. Migrering av gamle direkte listedelinger

@@ -336,6 +336,15 @@ window.ICONS = {
     '<path d="M12 7.5V12l3 2.2"></path>' +
     '</svg>',
 
+  /* Påminnelse: den samme bjella som varselknappen i hjørnet (index.html), så
+     en påminnelse kjennes igjen som noe som blir et varsel. */
+  bell: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<path d="M6.8 16.4v-4.6a5.2 5.2 0 0 1 10.4 0v4.6z" fill="#c99a3f"></path>' +
+    '<path d="M4.8 16.4h14.4"></path>' +
+    '<path d="M12 4.2v2.4"></path>' +
+    '<path d="M10.2 19a2 2 0 0 0 3.6 0"></path>' +
+    '</svg>',
+
   /* «Utsett» i varselraden: klokka med en pil rundt seg — samme motiv som
      `clock`, men med retningen som skiller «vent litt» fra «klokkeslett».
      Streken følger drakten (currentColor): den står på selve raden, ikke på en

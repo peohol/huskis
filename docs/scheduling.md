@@ -23,6 +23,12 @@ overskrift med ikon — **«Starttid»** (kalender) og **«Tidsfrist»**
 klokkeslett-feltet (ikke inni inputen). Tids-popoveren har sin egen tittel og
 hopper derfor over feltpar-overskriften.
 
+Under tidene står **«Påminnelser»** (bjelle), kun i fullvisningen: brukerens
+egne varsler på objektet, med forslag ut fra ankrene det HAR. Seksjonen står
+også når tidene er låst eller objektet er skrivebeskyttet — en påminnelse er
+personlig og endrer ingenting for andre. Modellen og leveringen:
+[`varsler.md`](varsler.md), «Påminnelser».
+
 **Navn** redigeres ikke lenger i et modalfelt: menyens «Endre navn» åpner
 navneredigereren på plassen (`editText` på selve tittelen).
 
