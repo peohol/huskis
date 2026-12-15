@@ -104,8 +104,9 @@ sist til det tynne verktøyet `manage_reminders` over RPC-ene `reminder_upsert`,
       (vurder periodisk bakgrunnshenting som planlegger lokale alarmer før en
       ny tjeneste som FCM; FCM krever en Firebase-konto = eierens valg).
 - [ ] UI i tidseditoren: legg til / endre / slett / utsett påminnelser.
-- [ ] MCP-verktøy: `manage_reminders` + leveringsstatus («er det en aktiv
-      kanal?»), slik at agenten aldri lover et varsel som ikke kan komme.
+- [x] MCP-verktøy: `get_reminders` og `manage_reminders` + leveringsstatus
+      («er det en aktiv kanal?»), slik at agenten aldri lover et varsel som
+      ikke kan komme.
 - [ ] Tester for tidssoner, sommertid, dato uten klokkeslett, flere enheter,
       dobbeltvarsling.
 
@@ -137,5 +138,6 @@ sist til det tynne verktøyet `manage_reminders` over RPC-ene `reminder_upsert`,
   serveren 29/29 (Deno mot ekte PostgreSQL), SQL-suiten med `test-mcp.sql`,
   nettlesertesten `ai-assistants` 38/38. Lærdom: `jsonb`-parametere må sendes
   som objekter til postgres.js — `JSON.stringify` lagret JSON-strenger.
-  Gjenstår: produksjonssjekk etter merge, `manage_reminders` etter PR #220,
-  Leveranse 3.
+  Ute i drift 2026-12-15 (#221, #226, #227); `huskis.no/mcp` svarer.
+  Påminnelsesverktøyene kom i en egen PR etter #220/#222. Gjenstår:
+  Leveranse 3 (ekte klienter).

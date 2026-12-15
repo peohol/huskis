@@ -53,6 +53,8 @@ export type UndoEntry =
   | { op: 'update'; table: Table; id: string; reg: 'content' | 'pos' | 'lab'; before: Row; ts: number; org: string; kids?: string[] }
   | { op: 'note_version'; id: string; version: string | null; upds: string[]; ts: number; org: string }
   | { op: 'link'; action: 'insert' | 'delete'; row: Row }
+  /** En påminnelse (tools/reminders.ts): `before` er innstillingene før (null = agenten laget den), `ts` stempelet agenten etterlot (null = agenten slettet den). */
+  | { op: 'reminder'; id: string; obj: string; objType: string; before: Row | null; ts: number | null }
   | { op: 'irreversible'; reason: string };
 
 export type Touched = { id: string; table: Table; name: string; role: string };
@@ -236,6 +238,7 @@ export function dbError(e: unknown, what: 'create' | 'edit'): Error {
   if (code === '23503') return mk('not_found', 'Det du pekte på, finnes ikke lenger.');
   if (code === '23514' || code === 'check_violation') return mk('invalid', 'Ugyldig plassering: ' + msg.slice(0, 160));
   if (code === 'P0002') return mk('not_found', msg.slice(0, 200));
+  if (code === '22023') return mk('invalid', msg.slice(0, 200));
   if (code === '57014') return mk('timeout', 'Operasjonen tok for lang tid.');
   if (code === '55P03' || code === '40P01' || code === '40001') return mk('busy', 'Noen andre endrer det samme akkurat nå. Prøv igjen.');
   if (code === 'P0001') return mk('rejected', msg.slice(0, 200));

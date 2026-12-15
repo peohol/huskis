@@ -6,6 +6,7 @@ import { listTools } from './lists.ts';
 import { ideaTools } from './ideas.ts';
 import { docTools } from './docs.ts';
 import { containerTools } from './containers.ts';
+import { reminderTools } from './reminders.ts';
 import { metaTools } from './meta.ts';
 
-defineTools([...readTools, ...listTools, ...ideaTools, ...docTools, ...containerTools, ...metaTools]);
+defineTools([...readTools, ...listTools, ...ideaTools, ...docTools, ...containerTools, ...reminderTools, ...metaTools]);

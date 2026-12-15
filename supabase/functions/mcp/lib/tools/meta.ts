@@ -30,7 +30,9 @@ const undo: ToolDef = {
       id = r[0].id;
     }
     // Tilkoblingens fullmakter og avgrensning slik de er NÅ — ikke da handlingen ble gjort.
-    ctx.need('edit');
+    // Hver oppføring sjekker sin egen fullmakt; en tilkobling med bare
+    // «påminnelser» kan angre sine egne påminnelser.
+    if (!ctx.grant.perms.includes('reminders')) ctx.need('edit');
     const m = await ctx.model();
     const guard = { need: (p: string) => ctx.need(p), sees: (oid: string) => !!m.get(oid) };
     // Angringen gjør selv rollebyttet til brukeren og fører sin egen aktivitetsrad.
