@@ -20,7 +20,7 @@
      5. hver RPC som er execute-grantet i users-and-sharing.sql står der også
         (så en ny serverside-RPC ikke blir usjekket)
      6. hver jobb migreringen legger i kjøreplanen (`cron.schedule(...)`) står
-        i kjøreplan-sjekken med samme kommando — og ingen annen
+        i kjøreplan-sjekken med samme kjøreplan og kommando — og ingen annen
 
    Ren node-test — ingen server, ingen nettleser.
 
@@ -179,14 +179,14 @@ check('smoke-testen sjekker ingen RPC som ikke er grantet',
   overflødige.length === 0,
   overflødige.length ? 'ukjente: ' + overflødige.join(', ') : smokeSignaturer.length + ' signaturer');
 
-/* ---- 6. Kjøreplanen: hver cron.schedule(...) sjekkes, med samme kommando ---- */
-const jobber = (kilde) => [...kilde.matchAll(/\('(huskis-[a-z-]+)',\s*(?:'[^']*',\s*)?'([^']+)'\)/g)]
-  .map((m) => m[1] + ' → ' + m[2]).sort();
+/* ---- 6. Kjøreplanen: hver cron.schedule(...) sjekkes, med samme plan og kommando ---- */
+const jobber = (kilde) => [...kilde.matchAll(/\('(huskis-[a-z-]+)',\s*'([^']*)',\s*'([^']+)'\)/g)]
+  .map((m) => m[1] + ' [' + m[2] + '] → ' + m[3]).sort();
 const planlagt = jobber(sql.split('\n').filter((l) => /cron\.schedule\(/.test(l)).join('\n'));
 const cronSeksjon = smoke.slice(smoke.indexOf('11. Kjøreplanen'), smoke.indexOf('──────── Resultat'));
 const sjekket = jobber(cronSeksjon);
 check('fant jobbene migreringen legger i kjøreplanen', planlagt.length >= 2, planlagt.join(', '));
-check('kjøreplan-sjekken i smoke-testen har nøyaktig de samme jobbene og kommandoene',
+check('kjøreplan-sjekken i smoke-testen har nøyaktig de samme jobbene, kjøreplanene og kommandoene',
   planlagt.join('|') === sjekket.join('|'),
   'migreringen: ' + planlagt.join(', ') + ' / smoke-testen: ' + sjekket.join(', '));
 
