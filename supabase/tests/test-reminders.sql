@@ -56,6 +56,7 @@ $$;
 \set R4 'e0000000-0000-0000-0000-000000000004'
 \set R5 'e0000000-0000-0000-0000-000000000005'
 \set RB 'e0000000-0000-0000-0000-0000000000b1'
+\set RZ 'e0000000-0000-0000-0000-0000000000f1'
 
 -- ---------- 0. Tidsregningen mot fasiten ----------
 -- Den SAMME fila kjøres mot reminderInstant() i app.js (tests/reminders.test.js).
@@ -288,10 +289,38 @@ select public.t_check('B sin forekomst ligger i B sin historikk, uten områdets 
 select public.t_check('A sin historikk har ingen av B sine rader',
   (select count(*) from public.t_rem_rows(:'A') where key like '%|r' || :'RB' || '.%') = 0);
 
+-- Tap av tilgang MELLOM planleggingen og forfallet: B har web push, og
+-- forekomsten er allerede forfalt (planlagt 12:00, forfall 12:01, delingen
+-- trekkes 12:00:30) — tikket rekker ikke å avlyse en rad som har forfalt.
+select set_config('request.jwt.claim.sub', :'B', false); set role authenticated;
+select public.push_subscribe('https://push.example.com/rem-b', 'BP' || repeat('k', 83) || 'rb',
+  repeat('s', 20) || 'rb', '{"remindAt": "Påminnelse"}'::jsonb, 'Europe/Oslo');
+reset role;
+update public.notifications set at = :naa - 1000
+ where user_id = :'B' and key like '%|r' || :'RB' || '.%';
+update public.push_deliveries d set due_at = :naa - 1000
+  from public.notifications n
+ where n.id = d.notification_id and n.user_id = :'B' and n.key like '%|r' || :'RB' || '.%';
+select public.t_check('(B har en forfalt levering som venter)',
+  (select count(*) = 1 from public.push_deliveries d join public.notifications n on n.id = d.notification_id
+    where n.user_id = :'B' and d.status = 'pending'));
+
 -- Tap av tilgang: A trekker delingen; tikket stopper B sin påminnelse.
 select set_config('request.jwt.claim.sub', :'A', false); set role authenticated;
 select public.revoke_share('group', :'AG', :'B');
 reset role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', false);
+select public.t_check('senderen leverer ikke en forfalt påminnelse når tilgangen er borte',
+  not exists (select 1 from jsonb_array_elements(public.push_claim(50, 0)) x
+               where (x ->> 'endpoint') = 'https://push.example.com/rem-b'));
+select set_config('request.jwt.claims', '', false);
+select public.t_check('… leveringen er avsluttet som no_access, historikken står',
+  (select count(*) = 1 and bool_and(d.status = 'failed' and d.error = 'no_access')
+     from public.push_deliveries d join public.notifications n on n.id = d.notification_id
+    where n.user_id = :'B')
+  and (select count(*) = 1 from public.t_rem_rows(:'B')));
+delete from public.notifications where user_id = :'B' and key like '%|r' || :'RB' || '.%';
+delete from public.push_subscriptions where endpoint = 'https://push.example.com/rem-b';
 select public.reminder_tick();
 select public.t_check('B mistet tilgangen: forekomsten er avlyst',
   (select count(*) from public.t_rem_rows(:'B') where at > :naa) = 0);
@@ -300,6 +329,29 @@ select public.t_check('… og reminder_list sier no_access uten å røpe navnet'
   (select j ->> 'reason' = 'no_access' and j ->> 'name' is null
      from jsonb_array_elements(public.reminder_list()) j));
 reset role;
+
+-- ---------- 10b. planens sone byttes innenfor horisonten ----------
+-- Samme veggtid, ny sone → nytt øyeblikk med SAMME nøkkel. Raden og den
+-- ventende leveringen skal flyttes, ikke ringe på det gamle tidspunktet.
+insert into public.notification_prefs (user_id, tz, tz_at) values (:'A', 'Asia/Kathmandu', 0)
+on conflict (user_id) do update set tz = excluded.tz;
+select to_char((now() at time zone 'Asia/Kathmandu') + interval '10 minutes', 'YYYY-MM-DD"T"HH24:MI') as ktm \gset
+select set_config('request.jwt.claim.sub', :'A', false); set role authenticated;
+select public.reminder_upsert(:'RZ', 'item', :'AI2', 'at', :'ktm', 0, null, 1000) ->> 'status' as sz \gset
+reset role;
+select at as for_bytte from public.t_rem_rows(:'A') where key like '%|r' || :'RZ' || '.%' \gset
+update public.notification_prefs set tz = 'Asia/Kolkata' where user_id = :'A';
+select public.reminder_tick();
+select public.t_check('sonebytte innenfor horisonten: raden er flyttet 15 minutter (Kathmandu +05:45 → Kolkata +05:30)',
+  (select count(*) = 1 and bool_and(at - :for_bytte = 15 * 60000)
+     from public.t_rem_rows(:'A') where key like '%|r' || :'RZ' || '.%'));
+select public.t_check('… og den ventende leveringen med den',
+  (select count(*) >= 1 and bool_and(d.due_at = n.at)
+     from public.push_deliveries d join public.notifications n on n.id = d.notification_id
+    where n.key like '%|r' || :'RZ' || '.%'));
+update public.notification_prefs set tz = null where user_id = :'A';
+delete from public.reminders where id = :'RZ';
+delete from public.notifications where key like '%|r' || :'RZ' || '.%';
 
 -- ---------- 11. sletting ----------
 select set_config('request.jwt.claim.sub', :'A', false); set role authenticated;

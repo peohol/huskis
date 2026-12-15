@@ -1219,7 +1219,17 @@
         return n.user_id === w.r.user_id && n.key === w.e.key;
       });
       if (finnes) {
-        if (finnes.at > now && !finnes.snoozed) { finnes.name = w.e.name; finnes.path = w.e.path; }
+        if (finnes.at > now && !finnes.snoozed) {
+          finnes.name = w.e.name; finnes.path = w.e.path;
+          // Samme nøkkel, nytt tidspunkt (planens sone byttet): flytt raden og
+          // den ventende leveringen, som reminder_plan().
+          if (finnes.at !== w.e.at) {
+            finnes.at = w.e.at;
+            db.push_deliveries.forEach(function (d) {
+              if (d.notification_id === finnes.id && d.status === 'pending') d.due_at = w.e.at;
+            });
+          }
+        }
         return;
       }
       berørt[w.r.user_id] = 1;

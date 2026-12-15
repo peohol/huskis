@@ -5571,6 +5571,19 @@ declare
 begin
   if not public.is_service_role() then raise exception 'kun service_role'; end if;
 
+  /* PÅMINNELSER: lesetilgangen kontrolleres ved LEVERINGEN, ikke bare da
+     forekomsten ble planlagt. Trekkes en deling tilbake i minuttet mellom
+     planleggingen og forfallet, skal ikke objektets navn sendes likevel.
+     Leveringen avsluttes; historikkraden blir stående (klienten rydder den
+     bort når objektet ikke finnes for brukeren). */
+  update public.push_deliveries d
+     set status = 'failed', done_at = now_ms, error = 'no_access'
+    from public.notifications n
+   where n.id = d.notification_id
+     and d.status = 'pending' and d.due_at <= now_ms
+     and n.type in ('remindAt', 'remindDue', 'remindStart')
+     and not public.reminder_obj_readable(n.obj_type, n.obj_id, n.user_id);
+
   with forfalt as (
     select d.id
       from public.push_deliveries d
@@ -6591,11 +6604,15 @@ begin
       (user_id, key, type, obj_type, obj_id, name, path, value, at, snoozed)
     select w.user_id, w.key, w.type, w.obj_type, w.obj_id, w.name, w.path, w.value, w.at, false
       from want w
+    /* Samme nøkkel kan få et nytt TIDSPUNKT uten at noe i nøkkelen endres —
+       planens sone byttet (se «Tidssonen planen tilhører»). Da flyttes raden,
+       og den ventende leveringen med den (under). */
     on conflict (user_id, key) do update
-       set name = excluded.name, path = excluded.path
+       set name = excluded.name, path = excluded.path, at = excluded.at
      where notifications.at > now_ms and not notifications.snoozed
        and (notifications.name is distinct from excluded.name
-            or notifications.path is distinct from excluded.path)
+            or notifications.path is distinct from excluded.path
+            or notifications.at is distinct from excluded.at)
     returning user_id
   )
   select array_agg(distinct x), count(*) filter (where kilde = 'ins')
@@ -6604,6 +6621,14 @@ begin
           union all select user_id, 'ins' from ins) q;
 
   if berørt is not null then
+    -- En flyttet forekomst flytter leveringen som ennå ikke er sendt.
+    update public.push_deliveries d
+       set due_at = n.at
+      from public.notifications n
+     where n.id = d.notification_id
+       and n.user_id = any (berørt)
+       and n.type in ('remindAt', 'remindDue', 'remindStart')
+       and d.status = 'pending' and d.due_at is distinct from n.at;
     foreach u in array berørt loop
       perform public.push_enqueue(u);
     end loop;
