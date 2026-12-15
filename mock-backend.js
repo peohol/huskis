@@ -49,6 +49,12 @@
      Realtime dør med det samme: en kanal uten forbindelse leverer ingenting. */
   var OFFLINE = false;
   function setOffline(v) { OFFLINE = !!v; }
+  /* SERVERFEIL PÅ BESTILLING (`HK_MOCK.failRpc(navn, kode, antall)`): de neste
+     `antall` kallene til RPC-en svarer med en feil med PostgREST-/SQL-koden,
+     som et utløpt token (`PGRST301`) eller et tidsavbrudd (`57014`). Forskjellen
+     fra et nettbrudd er at serveren SVARTE. */
+  var RPC_FAULTS = {};
+  function failRpc(name, code, n, message) { RPC_FAULTS[name] = { code: code, n: n == null ? 1 : n, message: message }; }
 
   // Utfør et «server»-kall: run() kjøres ETTER forsinkelsen (som om forespørselen
   // var underveis), og resultatet leveres asynkront. Kastede feil → { error }.
@@ -1241,36 +1247,38 @@
     });
     Object.keys(berørt).forEach(function (u) { pushEnqueue(db, u); });
   }
+  // Samme koder som SQL-en: P0002 = finnes ikke, 22023 = ugyldig verdi.
+  function remErr(msg, code) { var e = new Error(msg); e.code = code; return e; }
   function remUpsert(db, uid, p) {
     var anchor = p.p_anchor, offs = p.p_offset_min || 0, clock = p.p_clock || null;
-    if (!p.p_id || !p.p_obj_id) throw new Error('påminnelse: id mangler');
-    if (!NOTIF_OBJ_TYPES[p.p_obj_type]) throw new Error('påminnelse: ugyldig objekttype');
-    if (!REM_TYPE[anchor]) throw new Error('påminnelse: ugyldig anker (at, due eller start)');
+    if (!p.p_id || !p.p_obj_id) throw remErr('påminnelse: id mangler', '22023');
+    if (!NOTIF_OBJ_TYPES[p.p_obj_type]) throw remErr('påminnelse: ugyldig objekttype', '22023');
+    if (!REM_TYPE[anchor]) throw remErr('påminnelse: ugyldig anker (at, due eller start)', '22023');
     if (anchor === 'at') {
       if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(p.p_at || '') || !remWall(p.p_at, 'start')) {
-        throw new Error('påminnelse: tidspunktet må være YYYY-MM-DDTHH:MM');
+        throw remErr('påminnelse: tidspunktet må være YYYY-MM-DDTHH:MM', '22023');
       }
-      if (offs || clock) throw new Error('påminnelse: et fast tidspunkt har verken forskyvning eller klokkeslett');
+      if (offs || clock) throw remErr('påminnelse: et fast tidspunkt har verken forskyvning eller klokkeslett', '22023');
     } else {
-      if (p.p_at) throw new Error('påminnelse: tidspunkt hører bare til anker at');
-      if (offs < 0 || offs > 525600) throw new Error('påminnelse: forskyvningen må være mellom 0 og 525600 minutter');
-      if (clock && (!/^\d{2}:\d{2}$/.test(clock) || offs % 1440)) throw new Error('påminnelse: med klokkeslett må forskyvningen være hele døgn');
+      if (p.p_at) throw remErr('påminnelse: tidspunkt hører bare til anker at', '22023');
+      if (offs < 0 || offs > 525600) throw remErr('påminnelse: forskyvningen må være mellom 0 og 525600 minutter', '22023');
+      if (clock && (!/^\d{2}:\d{2}$/.test(clock) || offs % 1440)) throw remErr('påminnelse: med klokkeslett må forskyvningen være hele døgn', '22023');
     }
-    if (!remObjReadable(db, p.p_obj_type, p.p_obj_id, uid)) throw new Error('påminnelse: objektet finnes ikke');
+    if (!remObjReadable(db, p.p_obj_type, p.p_obj_id, uid)) throw remErr('påminnelse: objektet finnes ikke', 'P0002');
     var now = Date.now();
     var r = db.reminders.find(function (x) { return x.id === p.p_id; });
     if (r) {
-      if (r.user_id !== uid) throw new Error('påminnelse: objektet finnes ikke');
+      if (r.user_id !== uid) throw remErr('påminnelse: objektet finnes ikke', 'P0002');
       if (r.deleted_at) return { status: 'deleted' };
       if (p.p_ts != null && p.p_ts <= r.ts) return { status: 'stale', reminder: remJson(db, r, now) };
-      if (r.obj_type !== p.p_obj_type || r.obj_id !== p.p_obj_id) throw new Error('påminnelse: kan ikke flyttes til et annet objekt');
+      if (r.obj_type !== p.p_obj_type || r.obj_id !== p.p_obj_id) throw remErr('påminnelse: kan ikke flyttes til et annet objekt', '22023');
       r.anchor = anchor; r.at_value = anchor === 'at' ? p.p_at : null; r.offset_min = offs; r.clock = clock;
       r.snooze_ms = null; r.tz = p.p_tz || r.tz; r.ts = Math.max(p.p_ts != null ? p.p_ts : now, r.ts + 1);
     } else {
       var n = db.reminders.filter(function (x) {
         return x.user_id === uid && !x.deleted_at && x.obj_id === p.p_obj_id;
       }).length;
-      if (n >= REM_MAX_PER_OBJECT) throw new Error('påminnelse: for mange påminnelser på dette objektet');
+      if (n >= REM_MAX_PER_OBJECT) throw remErr('påminnelse: for mange påminnelser på dette objektet', '22023');
       r = { id: p.p_id, user_id: uid, obj_type: p.p_obj_type, obj_id: p.p_obj_id, anchor: anchor,
             at_value: anchor === 'at' ? p.p_at : null, offset_min: offs, clock: clock, snooze_ms: null,
             tz: p.p_tz || null, ts: p.p_ts != null ? p.p_ts : now, created_at: now, deleted_at: null };
@@ -1292,10 +1300,10 @@
   function remSnooze(db, uid, p) {
     var now = Date.now(), until = p.p_until_ms;
     if (until != null && (until <= now || until > now + 366 * 864e5)) {
-      throw new Error('påminnelse: utsettelsen må være fram i tid, og innen et år');
+      throw remErr('påminnelse: utsettelsen må være fram i tid, og innen et år', '22023');
     }
     var r = db.reminders.find(function (x) { return x.id === p.p_id && x.user_id === uid && !x.deleted_at; });
-    if (!r) throw new Error('påminnelse: finnes ikke');
+    if (!r) throw remErr('påminnelse: finnes ikke', 'P0002');
     r.snooze_ms = until == null ? null : until;
     r.ts = Math.max(now, r.ts + 1);
     remPlan(db, null, [r.id]);
@@ -3915,6 +3923,11 @@
       },
       rpc: function (name, params) {
         return serverCall(function () {
+          var feil = RPC_FAULTS[name];
+          if (feil && feil.n > 0) {
+            feil.n--;
+            return { data: null, error: { message: feil.message || 'simulert serverfeil', code: feil.code } };
+          }
           var u = getSess();
           // Den ENE RPC-en anon får kalle: lesingen bak en offentlig lenke.
           if (!u && name === 'recipe_public_get') {
@@ -3965,6 +3978,7 @@
     // Nettbrudd på bestilling — se serverCall(). Brukes av
     // tests/notes-collab.test.js til å måle reconnect etter et kort brudd.
     setOffline: setOffline, isOffline: function () { return OFFLINE; },
+    failRpc: failRpc,
     /* Kjøreplanens tikk (`purge_expired_trash()` hvert minutt i produksjon).
        Mocken har ingen klokke som går av seg selv, så en test som vil se den
        automatiske tømmingen, tikker selv — gjerne etter å ha flyttet

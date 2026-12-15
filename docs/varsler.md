@@ -275,8 +275,10 @@ det ikke.
 
 Selve `start`/`due`-feltene er fortsatt lokal veggtid som tekst
 ([`scheduling.md`](scheduling.md)) og konverteres ikke til UTC. Serveren regner
-ingen terskler og trenger derfor ingen sone til det; feltet er der for å si
-hvilken sone planen tilhører — og for at en feil skal være mulig å se.
+ingen av STANDARDTERSKLENE; for dem er feltet der for å si hvilken sone planen
+tilhører — og for at en feil skal være mulig å se. Påminnelsene er unntaket:
+dem regner serveren ut selv, og der er `notification_prefs.tz` sonen
+veggtiden tolkes i (se «Påminnelser» under).
 
 ### Identitet
 
@@ -795,7 +797,18 @@ RPC-ene, av `push_tick()` hvert minutt (`reminder_tick()`), og av triggere på
 `cards`/`items`: avkrysning, papirkurv og flyttet frist avlyser eller flytter
 forekomsten **med en gang**, også når endringen kom fra en annen enhet eller en
 KI-assistent. Historikk og «Utsett»-kopier røres aldri. Et objekt som slettes
-for godt gir påminnelsen gravstein; tapt tilgang gir `no_access`.
+for godt gir påminnelsen gravstein; tapt tilgang gir `no_access`, og
+`push_claim()` sjekker tilgangen igjen i det et push-varsel sendes. Triggerne
+planlegger bare for brukerne som har påminnelser på objektet, og en feil i
+planleggingen (`reminder_replan()`) blir en advarsel, aldri en avvist lagring:
+neste `push_tick()` retter opp. En fast tid som passerte for mer enn to døgn
+siden, vurderes ikke lenger hvert minutt.
+
+**Kjent kappløp:** endres et objekt i det samme øyeblikket som minuttrunden
+planlegger det, kan runden legge tilbake en forekomst triggeren nettopp
+fjernet. Den fjernes i neste runde, og `push_claim()` sender den ikke når
+objektet ikke lenger er lesbart; en avkrysset oppgave kan i verste fall gi ett
+varsel for mye innen et minutt.
 
 En påminnelse ringer ikke når (`reason`): objektet mangler (`missing`),
 brukeren har mistet tilgangen (`no_access`), det ikke er noe igjen å gjøre —
@@ -804,6 +817,11 @@ har en verdi (`no_anchor`), eller tidspunktet har passert (`past`).
 `reminder_list` sier dette ærlig (`willFire`, `reason`, `nextAt`, `nextLocal`),
 og `reminder_delivery_status` sier om noe kan levere mens Huskis er LUKKET:
 en assistent skal aldri love et varsel som ikke kommer.
+
+**Feilkoder:** et objekt som ikke finnes for brukeren gir `P0002`, en ugyldig
+verdi `22023`. Det er de ENDELIGE avvisningene: bare da slipper appen en
+ventende endring (og sier fra). Alt annet — utløpt innlogging, tidsavbrudd,
+nettfeil — beholder den i posten til den kommer fram.
 
 ### Ett varsel, ikke to
 
@@ -822,7 +840,9 @@ en assistent skal aldri love et varsel som ikke kommer.
 
 **Begrensning:** en påminnelse som opprettes mens Android-appen er LUKKET
 (fra en annen enhet eller en KI-assistent) blir en lokal alarm først neste gang
-appen synker. Web push har ikke den begrensningen.
+appen synker. Det samme gjelder motsatt veien: en alarm som alt er armert på
+telefonen, fjernes først ved neste synk når påminnelsen slettes, oppgaven
+krysses av eller tilgangen forsvinner. Web push har ikke den begrensningen.
 
 ### I appen
 
@@ -831,7 +851,8 @@ appen synker. Web push har ikke den begrensningen.
   ikke — og et fjern-kryss. «Legg til påminnelse …» er én velger med forslag
   ut fra ankrene objektet HAR (med klokkeslett: ved/15 min/1 time/1 dag før;
   bare dato: dagen/dagen før/uka før kl. 09), «Velg dato og klokkeslett …» og
-  «Egendefinert …». Uten en enhet med varsler sier seksjonen at påminnelsene
+  «Egendefinert …», og en «Legg til»-knapp: å bla i velgeren (også med
+  piltaster) lagrer ingenting. Uten en enhet med varsler sier seksjonen at påminnelsene
   bare kommer mens appen er åpen.
 - **Varig lokalt:** påminnelsene og endringer som ikke er bekreftet ligger i
   kontoens post `hk-reminders:<bruker>` og sendes gjennom operasjonskøen. En

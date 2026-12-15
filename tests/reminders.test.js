@@ -27,6 +27,11 @@
      8. Varig lokalt: påminnelsene står i kontoens egen post; en påminnelse
         lagt inn uten nett overlever at appen lukkes, og når serveren etterpå.
      9. Mobil: seksjonen får plass i menyen uten å flyte ut sidelengs.
+    10. Feilkoder fra serveren: et forbigående nei beholder påminnelsen til den
+        kommer fram; bare et endelig nei slipper den, og da sies det fra.
+    11. Android: påminnelsen går ut som lokal alarm med serverens nøkkel, ved
+        siden av standardvarslene (gjennom en falsk pluginbro).
+    Tastatur: å bla i forslagslisten lagrer ingenting; «Legg til» gjør det.
 
   Kjør:
     python3 -m http.server 8000                        # fra repo-roten, i egen terminal
@@ -122,6 +127,11 @@ async function openTimePlan(p, itemId) {
   await p.locator('#obj-menu-panel .obj-menu-toggle', { hasText: 'Tidsplan' }).click();
   await p.locator('#obj-menu-panel .remind-section').waitFor();
 }
+// Et forslag velges i listen og lagres med «Legg til» — å bla i listen lagrer ingenting.
+async function velg(p, label) {
+  await p.selectOption('#obj-menu-panel .remind-picker', { label: label });
+  await p.click('#obj-menu-panel .remind-add-btn');
+}
 const pickerLabels = (p) => p.locator('#obj-menu-panel .remind-picker option')
   .evaluateAll((os) => os.map((o) => o.textContent));
 const rows = (p) => p.locator('#obj-menu-panel .remind-row').evaluateAll((ls) => ls.map((l) => ({
@@ -169,9 +179,23 @@ async function run() {
     !labels.some((l) => /starten|begynner/i.test(l)), labels);
   log('2c: «Velg dato og klokkeslett» og «Egendefinert» finnes alltid når det er et anker',
     labels.includes('Velg dato og klokkeslett …') && labels.includes('Egendefinert …'), labels);
-  await p.selectOption('#obj-menu-panel .remind-picker', { label: '1 time før fristen' });
+  // 2e) Tastatur: en pil i den lukkede listen bytter valg (og sender `change`),
+  // men lagrer ingenting før «Legg til».
+  await p.focus('#obj-menu-panel .remind-picker');
+  await p.keyboard.press('ArrowDown');
+  await p.keyboard.press('ArrowDown');
+  const blad = await p.evaluate(() => ({
+    valgt: document.querySelector('#obj-menu-panel .remind-picker').value,
+    rader: document.querySelectorAll('#obj-menu-panel .remind-row').length,
+    lagret: window.__huskis.reminderList().length,
+    knapp: !document.querySelector('#obj-menu-panel .remind-add-btn').disabled,
+  }));
+  log('2e: piltaster i listen lagrer ingen påminnelse (bare «Legg til» gjør det)',
+    blad.valgt !== '' && blad.rader === 0 && blad.lagret === 0 && blad.knapp, blad);
+  await p.selectOption('#obj-menu-panel .remind-picker', { value: '' });
+  await velg(p, '1 time før fristen');
   let R = await rows(p);
-  log('2d: ett valg lagrer påminnelsen, og raden sier når den ringer',
+  log('2d: valg + «Legg til» lagrer påminnelsen, og raden sier når den ringer',
     R.length === 1 && R[0].desc === '1 time før fristen' && /^Varsler .* kl\. 14:00$/.test(R[0].when), R);
   await settle(p);
 
@@ -234,7 +258,7 @@ async function run() {
   log('6b: frist uten klokkeslett → «dagen før kl. 09» i stedet for «1 time før»',
     labels.includes('Dagen før fristen kl. 09:00') && labels.includes('Fristdagen kl. 09:00') &&
     !labels.includes('1 time før fristen'), labels);
-  await p.selectOption('#obj-menu-panel .remind-picker', { label: 'Egendefinert …' });
+  await velg(p, 'Egendefinert …');
   await p.fill('#obj-menu-panel .remind-amount', '2');
   await p.selectOption('#obj-menu-panel .remind-unit', { label: 'dager' });
   await p.fill('#obj-menu-panel .remind-day-clock input', '18:00');
@@ -242,7 +266,7 @@ async function run() {
   R = await rows(p);
   log('6c: egendefinert «2 dager før fristen, kl. 18:00»',
     R.length === 1 && R[0].desc === '2 dager før fristen, kl. 18:00' && / kl\. 18:00$/.test(R[0].when), R);
-  await p.selectOption('#obj-menu-panel .remind-picker', { label: 'Velg dato og klokkeslett …' });
+  await velg(p, 'Velg dato og klokkeslett …');
   await p.fill('#obj-menu-panel .remind-form .time-date', '2020-01-01');
   await p.click('#obj-menu-panel .remind-form .btn-accent');
   const feil = await p.locator('#obj-menu-panel .remind-section > .time-note:not(.remind-hint)').textContent();
@@ -291,8 +315,93 @@ async function run() {
   mdb = await mockDb(p);
   log('8d: … og den når serveren når nettet er tilbake',
     (mdb.reminders || []).filter((r) => r.obj_id === id.ITID && !r.deleted_at).length === 2);
+
+  // 10) Serveren svarer med en feilkode. Et forbigående nei (utløpt innlogging,
+  //     PGRST301) slipper ALDRI påminnelsen: den blir i posten og når serveren
+  //     ved neste runde. Bare et endelig nei (ugyldig verdi, 22023) slipper den
+  //     — og da sier appen fra.
+  const ventende = () => p.evaluate((u) => JSON.parse(localStorage.getItem('hk-reminders:' + u)).pending
+    .map((x) => x.r.id), uid);
+  const påServer = async (rid) => (await mockDb(p)).reminders.some((r) => r.id === rid && !r.deleted_at);
+  await p.evaluate(() => window.HK_MOCK.failRpc('reminder_upsert', 'PGRST301', 1, 'JWT expired'));
+  const rT = await p.evaluate((oid) => window.__huskis.reminderSave({ objType: 'item', objId: oid,
+    anchor: 'due', offsetMin: 30 }).id, id.ITID);
+  await p.waitForTimeout(800);
+  log('10a: forbigående feilkode (PGRST301): påminnelsen blir liggende i posten',
+    (await ventende()).includes(rT) && !(await påServer(rT)) &&
+    (await p.evaluate((rid) => window.__huskis.reminderList().some((r) => r.id === rid), rT)));
+  await settle(p);
+  await p.waitForFunction((rid) => window.HK_MOCK._loadDB().reminders.some((r) => r.id === rid),
+    rT, { timeout: 8000 }).catch(() => {});
+  log('10b: … og når serveren ved neste runde', (await påServer(rT)) && !(await ventende()).includes(rT));
+  await p.evaluate(() => window.HK_MOCK.failRpc('reminder_upsert', '22023', 1, 'påminnelse: ugyldig'));
+  const rF = await p.evaluate((oid) => window.__huskis.reminderSave({ objType: 'item', objId: oid,
+    anchor: 'due', offsetMin: 45 }).id, id.ITID);
+  await p.waitForFunction((rid) => !window.__huskis.reminderList().some((r) => r.id === rid),
+    rF, { timeout: 8000 }).catch(() => {});
+  const toast = await p.evaluate(() => (document.getElementById('toast') || {}).textContent || '');
+  log('10c: endelig nei (22023): påminnelsen slippes, ikke sendt på nytt, og brukeren får beskjed',
+    !(await ventende()).includes(rF) && !(await påServer(rF)) && /ikke lagret/.test(toast), toast);
+
   log('ingen sidefeil', errs.length === 0, errs);
   await ctx.close();
+
+  /* ---------- 11) Android: påminnelsene speiles ut som lokale alarmer ----------
+     Gjennom den native broen (en falsk LocalNotifications, som
+     tests/notif-channels.test.js): planen telefonen får, har påminnelsen med
+     SERVERENS nøkkel, og standardvarslene står der fortsatt ved siden av. */
+  const nctx = await browser.newContext({ viewport: { width: 1200, height: 900 },
+    timezoneId: 'Europe/Oslo', locale: 'nb-NO' });
+  await nctx.addInitScript(() => {
+    if (new URLSearchParams(location.search).get('ch') !== 'native') return;
+    window.__kanal = { schedule: [], pending: [] };
+    window.Capacitor = { isNativePlatform: () => true, Plugins: { LocalNotifications: {
+      checkPermissions: async () => ({ display: 'granted' }),
+      requestPermissions: async () => ({ display: 'granted' }),
+      getPending: async () => ({ notifications: window.__kanal.pending }),
+      createChannel: async () => {},
+      schedule: async (o) => {
+        window.__kanal.schedule.push(o.notifications);
+        const ny = new Set(o.notifications.map((n) => n.id));
+        window.__kanal.pending = window.__kanal.pending.filter((n) => !ny.has(n.id)).concat(o.notifications);
+      },
+      cancel: async (o) => {
+        const vekk = new Set(o.notifications.map((n) => n.id));
+        window.__kanal.pending = window.__kanal.pending.filter((n) => !vekk.has(n.id));
+      },
+      addListener: async () => ({ remove() {} }),
+    } } };
+  });
+  const n = await nctx.newPage();
+  await n.goto(BASE + '/?mock=1');
+  const nDb = buildDB(await fiksturDatoer(n));
+  // Fristen om tre dager gir standardvarsler («snart frist»); påminnelsen er brukerens egen.
+  nDb.reminders.push({ id: U(), user_id: uid, obj_type: 'item', obj_id: id.ITID, anchor: 'due',
+    at_value: null, offset_min: 60, clock: null, snooze_ms: null, tz: 'Europe/Oslo',
+    ts: 1, deleted_at: null, created_at: 1 });
+  await n.evaluate(({ db, uid }) => {
+    localStorage.clear(); sessionStorage.clear();
+    localStorage.setItem('hk-mock-db', JSON.stringify(db));
+    sessionStorage.setItem('hk-mock-session', JSON.stringify({ id: uid, email: 'r@x.no',
+      user_metadata: { onboarding: { v: 3, status: 'done' }, tips: { drag: true, trash: true, moveList: true, dragTrash: true } } }));
+  }, { db: nDb, uid });
+  await n.goto(BASE + '/?mock=1&ch=native');
+  await ready(n);
+  await n.waitForFunction(() => window.__huskis.reminderList().length === 1, null, { timeout: 8000 }).catch(() => {});
+  await n.evaluate(() => window.__huskis.setNotifChannel(true));
+  await n.waitForFunction(() => window.__kanal.pending.some((x) => /^remind/.test((x.extra && x.extra.key) || '')),
+    null, { timeout: 8000, polling: 100 }).catch(() => {});
+  const tlf = await n.evaluate((oid) => {
+    const plan = window.__huskis.planReminders(Date.now()).filter((r) => r.obj_id === oid);
+    const nøkler = window.__kanal.pending.map((x) => x.extra && x.extra.key);
+    return { rem: plan.map((r) => r.key), nøkler: nøkler,
+      standard: nøkler.filter((k) => k && !/^remind/.test(k)).length };
+  }, id.ITID);
+  log('11a: telefonens alarmer har påminnelsen med serverens nøkkel',
+    tlf.rem.length === 1 && tlf.nøkler.includes(tlf.rem[0]) &&
+    tlf.nøkler.filter((k) => /^remind/.test(k || '')).length === 1, tlf);
+  log('11b: … og standardvarslene står der fortsatt ved siden av', tlf.standard > 0, tlf);
+  await nctx.close();
 
   /* ---------- 9) Mobil ---------- */
   const mctx = await browser.newContext({ viewport: { width: 360, height: 740 }, isMobile: true, hasTouch: true,
@@ -301,8 +410,8 @@ async function run() {
   await m.goto(BASE + '/?mock=1');
   await seed(m, buildDB(await fiksturDatoer(m)));
   await openTimePlan(m, id.ITID);
-  await m.selectOption('#obj-menu-panel .remind-picker', { label: '15 minutter før fristen' });
-  await m.selectOption('#obj-menu-panel .remind-picker', { label: 'Egendefinert …' });
+  await velg(m, '15 minutter før fristen');
+  await velg(m, 'Egendefinert …');
   const flyt = await m.evaluate(() => {
     const panel = document.getElementById('obj-menu-panel');
     const pr = panel.getBoundingClientRect();

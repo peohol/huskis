@@ -29,6 +29,17 @@ begin
     return 'PASS (blokkert): ' || name || ' — ' || sqlerrm; end;
   raise exception 'FAIL (skulle vært blokkert): %', name;
 end $$;
+-- Som t_fails, men krever en bestemt SQLSTATE: klienten skiller et ENDELIG nei
+-- (22023 ugyldig verdi, P0002 finnes ikke) fra en forbigående feil.
+create or replace function public.t_code(name text, cmd text, code text)
+returns text language plpgsql as $$
+begin
+  begin execute cmd; exception when others then
+    if sqlstate = code then return 'PASS (' || code || '): ' || name; end if;
+    raise exception 'FAIL (fikk %, ventet %): %', sqlstate, code, name; end;
+  raise exception 'FAIL (skulle vært blokkert): %', name;
+end $$;
+grant execute on function public.t_code(text, text, text) to public;
 grant execute on function public.t_check(text, boolean) to public;
 grant execute on function public.t_fails(text, text) to public;
 
@@ -115,6 +126,30 @@ reset role; select set_config('request.jwt.claim.sub', :'C', false); set role au
 select public.t_fails('C kan ikke lage en påminnelse på et objekt hen ikke kan lese',
   format('select public.reminder_upsert(%L, ''item'', %L, ''at'', %L)', :'R1', :'AI', :'om10'));
 select public.t_fails('anon kan ikke kalle RPC-ene', 'set local role anon; select public.reminder_list()');
+select public.t_code('et objekt brukeren ikke kan lese er et endelig nei: P0002',
+  format('select public.reminder_upsert(%L, ''item'', %L, ''at'', %L)', :'R1', :'AI', :'om10'), 'P0002');
+reset role; select set_config('request.jwt.claim.sub', :'A', false); set role authenticated;
+select public.t_code('en ugyldig verdi er et endelig nei: 22023',
+  format('select public.reminder_upsert(%L, ''item'', %L, ''due'', null, -5)', :'R1', :'AI'), '22023');
+select public.t_code('… også et ukjent anker',
+  format('select public.reminder_upsert(%L, ''item'', %L, ''snart'')', :'R1', :'AI'), '22023');
+
+-- Omplanleggingen velter aldri skrivingen den følger: feiler planleggingen
+-- (vranglås, tidsavbrudd), lagres påminnelsen og innholdsendringen likevel, og
+-- tikket retter opp. Planleggeren byttes ut med en som feiler, i en transaksjon
+-- som rulles tilbake.
+reset role;
+begin;
+create or replace function public.reminder_plan(p_uid uuid default null, p_ids uuid[] default null)
+returns integer language plpgsql as $f$ begin raise exception 'test: planleggingen feiler'; end $f$;
+select set_config('request.jwt.claim.sub', :'A', true);
+set local role authenticated;
+select public.t_check('påminnelsen lagres selv om planleggingen feiler',
+  public.reminder_upsert(gen_random_uuid(), 'item', :'AI', 'at', :'om10') ->> 'status' = 'ok');
+update public.items set text = text || ' (endret)', ts = ts + 1 where id = :'AI';
+select public.t_check('… og en innholdsendring på objektet går gjennom',
+  (select count(*) = 1 from public.items where id = :'AI' and text like '% (endret)'));
+rollback;
 
 -- ---------- 3. et fast tidspunkt planlegges med en gang ----------
 reset role; select set_config('request.jwt.claim.sub', :'A', false); set role authenticated;

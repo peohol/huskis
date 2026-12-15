@@ -1123,8 +1123,11 @@ create trigger object_links_insert_guard before insert on public.object_links
 --    to enheter som regner ut det samme varselet skriver den samme raden, og
 --    den andre skrivingen faller stille bort (`on conflict do nothing`).
 --
---    RADENE SKRIVES KUN AV notify_record(). Klienten har ingen INSERT-rett;
---    den kan lese sine egne rader, sette `read_at` på dem og slette dem.
+--    STANDARDVARSLENE skrives kun av notify_record(); PÅMINNELSENE
+--    (remindAt/remindDue/remindStart) skrives kun av serverens reminder_plan()
+--    (8g) — notify_record() tar bare imot en utsatt kopi av dem. Klienten har
+--    ingen INSERT-rett; den kan lese sine egne rader, sette `read_at` på dem og
+--    slette dem.
 --    Preferansene skrives kun av notify_set_prefs().
 -- ------------------------------------------------------------
 
@@ -1173,10 +1176,12 @@ alter table public.notification_prefs enable row level security;
 
 -- Planens TIDSSONE (IANA, f.eks. 'Europe/Oslo') og når den sist ble hevdet.
 -- Terskeltidene i `notifications.at` er ABSOLUTTE millisekunder, regnet ut av
--- klienten fra lokal veggtid — de hører derfor til ÉN sone. Feltene er ikke en
--- inngang til serverside-beregning (serveren regner ingen terskler); de sier
--- hvilken sone planen tilhører, og de er dempingen som hindrer to enheter i
--- ulike soner fra å planlegge om hverandre hver eneste synk-runde.
+-- klienten fra lokal veggtid — de hører derfor til ÉN sone. For
+-- standardtersklene er feltene ikke en inngang til serverside-beregning
+-- (serveren regner ingen av dem); de sier hvilken sone planen tilhører, og de
+-- er dempingen som hindrer to enheter i ulike soner fra å planlegge om
+-- hverandre hver eneste synk-runde. For påminnelsene er `tz` sonen serveren
+-- tolker veggtiden i (reminder_zone, 8g).
 -- Autoritativt: docs/varsler.md, «Tidssonen planen tilhører».
 alter table public.notification_prefs add column if not exists tz text;
 alter table public.notification_prefs add column if not exists tz_at bigint not null default 0;
@@ -1187,8 +1192,9 @@ alter table public.notification_prefs add column if not exists tz_at bigint not 
 --    Den EKSTERNE leveringskanalen for nettleseren. Ingen ny varselmodell:
 --    en push er en LEVERING av en rad som allerede ligger i `notifications`
 --    (planlagt fram i tid av den samme generatoren), aldri en egen generator.
---    Serveren tolker ingen terskler — den sender det klienten alt har logget,
---    når radens `at` er nådd. Autoritativt: docs/varsler.md.
+--    Serveren tolker ingen standardterskler — den sender det klienten alt har
+--    logget, og påminnelsene reminder_plan() (8g) har planlagt, når radens `at`
+--    er nådd. Autoritativt: docs/varsler.md.
 --
 --    push_subscriptions — ett abonnement per nettleserprofil. `endpoint` er
 --      globalt unikt (det ER nettleserinstansen), så en ny innlogging i samme
@@ -1518,10 +1524,20 @@ revoke all on public.reminders from public, anon, authenticated;
 -- meldingen kan si hva den gjelder uten å slå opp påminnelsen (som kan være
 -- slettet). Typesjekken utvides; eldre klienter hopper over typer de ikke
 -- kjenner (docs/varsler.md).
-alter table public.notifications drop constraint if exists notifications_type_check;
-alter table public.notifications add constraint notifications_type_check
-  check (type in ('dueOver', 'dueSoon', 'startNow', 'startSoon',
-                  'remindAt', 'remindDue', 'remindStart'));
+-- Bare når typene faktisk mangler: å legge sjekken inn på nytt ved hver
+-- migrering ville validert hele tabellen under en eksklusiv lås hver release.
+do $$
+begin
+  if not exists (select 1 from pg_constraint
+                  where conrelid = 'public.notifications'::regclass
+                    and conname = 'notifications_type_check'
+                    and pg_get_constraintdef(oid) like '%remindStart%') then
+    alter table public.notifications drop constraint if exists notifications_type_check;
+    alter table public.notifications add constraint notifications_type_check
+      check (type in ('dueOver', 'dueSoon', 'startNow', 'startSoon',
+                      'remindAt', 'remindDue', 'remindStart'));
+  end if;
+end $$;
 
 -- ------------------------------------------------------------
 -- 5. ROLLER, LÅSER og CAPABILITIES
@@ -6579,8 +6595,16 @@ declare
   grense  bigint := now_ms + public.reminder_horizon_ms();
   lagt    integer := 0;
   berørt  uuid[];
+  brukere uuid[];
   u       uuid;
 begin
+  /* Et utvalg id-er (triggeren, RPC-ene) gjelder bare noen få brukere: da
+     leses bare DERES varsler, så indeksen på (user_id, key) bærer — ellers
+     ville hver innholdsskriving lest alle brukeres historikk. */
+  if p_ids is not null and p_uid is null then
+    select coalesce(array_agg(distinct r.user_id), '{}') into brukere
+      from public.reminders r where r.id = any (p_ids);
+  end if;
   with occ as (
     select r.id as rid, r.user_id, r.obj_type, r.obj_id, e.*
       from public.reminders r
@@ -6588,6 +6612,12 @@ begin
      where r.deleted_at is null
        and (p_uid is null or r.user_id = p_uid)
        and (p_ids is null or r.id = any (p_ids))
+       /* Et fast tidspunkt som passerte for over to døgn siden (mer enn
+          noen sones forskyvning) har ingenting å planlegge, og vurderes ikke
+          hvert minutt for alltid. Veggtiden sammenlignes som tekst. */
+       and not (r.anchor = 'at' and coalesce(r.snooze_ms, 0) < now_ms
+                and r.at_value < to_char((now() at time zone 'UTC') - interval '2 days',
+                                         'YYYY-MM-DD"T"HH24:MI'))
   ), want as (
     select * from occ where reason is null and at <= grense
   ), gone as (
@@ -6595,6 +6625,7 @@ begin
      where n.type in ('remindAt', 'remindDue', 'remindStart')
        and n.at > now_ms and not n.snoozed
        and (p_uid is null or n.user_id = p_uid)
+       and (brukere is null or n.user_id = any (brukere))
        and (p_ids is null or exists (
              select 1 from unnest(p_ids) x where strpos(n.key, '|r' || x::text || '.') > 0))
        and not exists (select 1 from want w where w.user_id = n.user_id and w.key = n.key)
@@ -6634,6 +6665,19 @@ begin
     end loop;
   end if;
   return coalesce(lagt, 0);
+end;
+$$;
+
+/* Omplanlegging som ALDRI velter skrivingen den følger: en feil her (en
+   vranglås med tikket, et tidsavbrudd) skal ikke rulle tilbake brukerens
+   påminnelse eller innholdsendringen som utløste den. Tikket retter opp innen
+   et minutt. Brukt av RPC-ene og triggeren. INTERN. */
+create or replace function public.reminder_replan(p_ids uuid[])
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  perform public.reminder_plan(null, p_ids);
+exception when others then
+  raise warning 'påminnelser: omplanleggingen feilet: %', sqlerrm;
 end;
 $$;
 
@@ -6726,11 +6770,7 @@ begin
             or (new.is_cat and r.obj_id in (select i.id from public.items i where i.cat_id = new.id)));
   end if;
   if ids is null then return null; end if;
-  begin
-    perform public.reminder_plan(null, ids);
-  exception when others then
-    raise warning 'påminnelser: omplanleggingen feilet: %', sqlerrm;
-  end;
+  perform public.reminder_replan(ids);
   return null;
 end;
 $$;
@@ -6770,37 +6810,37 @@ declare
   n      integer;
 begin
   if uid is null then raise exception 'ikke innlogget'; end if;
-  if p_id is null or p_obj_id is null then raise exception 'påminnelse: id mangler'; end if;
+  if p_id is null or p_obj_id is null then raise exception 'påminnelse: id mangler' using errcode = '22023'; end if;
   if p_obj_type is null or p_obj_type not in ('card', 'category', 'item') then
-    raise exception 'påminnelse: ugyldig objekttype';
+    raise exception 'påminnelse: ugyldig objekttype' using errcode = '22023';
   end if;
   if p_anchor is null or p_anchor not in ('at', 'due', 'start') then
-    raise exception 'påminnelse: ugyldig anker (at, due eller start)';
+    raise exception 'påminnelse: ugyldig anker (at, due eller start)' using errcode = '22023';
   end if;
   if p_anchor = 'at' then
     if p_at is null or p_at !~ '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$'
        or public.time_wall(p_at, 'start') is null then
-      raise exception 'påminnelse: tidspunktet må være YYYY-MM-DDTHH:MM';
+      raise exception 'påminnelse: tidspunktet må være YYYY-MM-DDTHH:MM' using errcode = '22023';
     end if;
     if offs <> 0 or p_clock is not null then
-      raise exception 'påminnelse: et fast tidspunkt har verken forskyvning eller klokkeslett';
+      raise exception 'påminnelse: et fast tidspunkt har verken forskyvning eller klokkeslett' using errcode = '22023';
     end if;
   else
-    if p_at is not null then raise exception 'påminnelse: tidspunkt hører bare til anker at'; end if;
+    if p_at is not null then raise exception 'påminnelse: tidspunkt hører bare til anker at' using errcode = '22023'; end if;
     if offs < 0 or offs > 525600 then
-      raise exception 'påminnelse: forskyvningen må være mellom 0 og 525600 minutter';
+      raise exception 'påminnelse: forskyvningen må være mellom 0 og 525600 minutter' using errcode = '22023';
     end if;
     if p_clock is not null then
       if p_clock !~ '^\d{2}:\d{2}$' or public.time_wall('2000-01-01T' || p_clock, 'start') is null then
-        raise exception 'påminnelse: klokkeslettet må være HH:MM';
+        raise exception 'påminnelse: klokkeslettet må være HH:MM' using errcode = '22023';
       end if;
       if offs % 1440 <> 0 then
-        raise exception 'påminnelse: med klokkeslett må forskyvningen være hele døgn';
+        raise exception 'påminnelse: med klokkeslett må forskyvningen være hele døgn' using errcode = '22023';
       end if;
     end if;
   end if;
   if p_tz is not null and not public.tz_valid(p_tz) then
-    raise exception 'påminnelse: ukjent tidssone';
+    raise exception 'påminnelse: ukjent tidssone' using errcode = '22023';
   end if;
   if not public.reminder_obj_readable(p_obj_type, p_obj_id, uid) then
     raise exception 'påminnelse: objektet finnes ikke' using errcode = 'P0002';
@@ -6821,7 +6861,7 @@ begin
       return jsonb_build_object('status', 'stale', 'reminder', public.reminder_json(r, now_ms));
     end if;
     if r.obj_type <> p_obj_type or r.obj_id <> p_obj_id then
-      raise exception 'påminnelse: kan ikke flyttes til et annet objekt';
+      raise exception 'påminnelse: kan ikke flyttes til et annet objekt' using errcode = '22023';
     end if;
     update public.reminders
        set anchor = p_anchor, at_value = p_at, offset_min = offs, clock = p_clock,
@@ -6834,11 +6874,11 @@ begin
      where user_id = uid and deleted_at is null and obj_id = p_obj_id;
     if n >= public.reminder_max_per_object() then
       raise exception 'påminnelse: for mange påminnelser på dette objektet (maks %)',
-        public.reminder_max_per_object();
+        public.reminder_max_per_object() using errcode = '22023';
     end if;
     select count(*) into n from public.reminders where user_id = uid and deleted_at is null;
     if n >= public.reminder_max_per_user() then
-      raise exception 'påminnelse: for mange påminnelser (maks %)', public.reminder_max_per_user();
+      raise exception 'påminnelse: for mange påminnelser (maks %)', public.reminder_max_per_user() using errcode = '22023';
     end if;
     insert into public.reminders (id, user_id, obj_type, obj_id, anchor, at_value,
                                   offset_min, clock, tz, ts)
@@ -6848,7 +6888,7 @@ begin
     returning * into r;
   end if;
 
-  perform public.reminder_plan(null, array[p_id]);
+  perform public.reminder_replan(array[p_id]);
   return jsonb_build_object('status', 'ok', 'reminder', public.reminder_json(r, now_ms));
 end;
 $$;
@@ -6864,7 +6904,7 @@ declare
   r      public.reminders;
 begin
   if uid is null then raise exception 'ikke innlogget'; end if;
-  if p_id is null then raise exception 'påminnelse: id mangler'; end if;
+  if p_id is null then raise exception 'påminnelse: id mangler' using errcode = '22023'; end if;
   perform pg_advisory_xact_lock(hashtextextended('reminder:' || p_id::text, 0));
   select * into r from public.reminders where id = p_id and user_id = uid;
   if not found then return jsonb_build_object('status', 'not_found'); end if;
@@ -6873,7 +6913,7 @@ begin
        set deleted_at = now(), updated_at = now(),
            ts = greatest(coalesce(p_ts, now_ms), r.ts + 1)
      where id = p_id;
-    perform public.reminder_plan(null, array[p_id]);
+    perform public.reminder_replan(array[p_id]);
   end if;
   return jsonb_build_object('status', 'ok');
 end;
@@ -6893,7 +6933,7 @@ begin
   if uid is null then raise exception 'ikke innlogget'; end if;
   if p_until_ms is not null
      and (p_until_ms <= now_ms or p_until_ms > now_ms + 366::bigint * 24 * 60 * 60 * 1000) then
-    raise exception 'påminnelse: utsettelsen må være fram i tid, og innen et år';
+    raise exception 'påminnelse: utsettelsen må være fram i tid, og innen et år' using errcode = '22023';
   end if;
   perform pg_advisory_xact_lock(hashtextextended('reminder:' || p_id::text, 0));
   select * into r from public.reminders where id = p_id and user_id = uid and deleted_at is null;
@@ -6902,7 +6942,7 @@ begin
      set snooze_ms = p_until_ms, ts = greatest(now_ms, r.ts + 1), updated_at = now()
    where id = p_id
   returning * into r;
-  perform public.reminder_plan(null, array[p_id]);
+  perform public.reminder_replan(array[p_id]);
   return jsonb_build_object('status', 'ok', 'reminder', public.reminder_json(r, now_ms));
 end;
 $$;
@@ -9738,6 +9778,7 @@ revoke all on function public.push_enqueue(uuid) from public, anon, authenticate
 -- RPC-ene over gjør det. Regnefunksjonene er rene, men de er heller ikke RPC-er.
 revoke all on function public.reminder_plan(uuid, uuid[]) from public, anon, authenticated;
 revoke all on function public.reminder_tick() from public, anon, authenticated;
+revoke all on function public.reminder_replan(uuid[]) from public, anon, authenticated;
 revoke all on function public.notify_doc_rows(uuid, boolean) from public, anon, authenticated;
 revoke all on function public.reminder_eval(public.reminders, bigint) from public, anon, authenticated;
 revoke all on function public.reminder_json(public.reminders, bigint) from public, anon, authenticated;

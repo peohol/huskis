@@ -12522,11 +12522,13 @@
         scheduleCloud(0);
       },
       onError: (e) => {
-        /* Uten en kode fra serveren er det køen som ga opp å vente (objektet
-           kom ikke fram i tide): endringen blir liggende og sendes ved neste
-           runde. MED en kode har serveren sagt nei, og da er det ingenting å
-           prøve igjen — si fra, og vis det serveren faktisk har. */
-        if (!(e && e.code)) return;
+        /* Bare et ENDELIG nei slipper endringen: objektet finnes ikke for
+           brukeren (P0002) eller verdien er ugyldig (22xxx/23xxx). Alt annet —
+           køen ga opp å vente på objektet, et utløpt token (PGRST301), et
+           tidsavbrudd (57014), en feil i serveren — er forbigående: endringen
+           blir liggende i posten og sendes på nytt ved neste runde
+           (`applyReminders`). Den eneste kopien slippes aldri på en antakelse. */
+        if (!remindRejected(e)) return;
         remindPending.delete(id);
         remindPersist();
         remindChanged(false);
@@ -12535,6 +12537,7 @@
       },
     });
   }
+  function remindRejected(e) { return /^(P0002|22|23)/.test(String((e && e.code) || '')); }
   /* Etter en endring: Android-alarmene speiles med en gang (de venter ikke på
      serveren), og åpne tidseditorer males på nytt. */
   const remindListeners = new Set();
@@ -15844,9 +15847,19 @@
     list.className = 'remind-list';
     list.setAttribute('aria-label', tr('remind.title'));
 
+    /* Å VELGE og å LEGGE TIL er to handlinger: en innfødt velger sender
+       `change` for hver piltast, og da ville et tastaturtrykk blitt et varsel. */
+    const addRow = document.createElement('div');
+    addRow.className = 'remind-add-row';
     const picker = document.createElement('select');
     picker.className = 'field remind-picker';
     picker.setAttribute('aria-label', tr('remind.add'));
+    const addBtn = document.createElement('button');
+    addBtn.type = 'button';
+    addBtn.className = 'btn btn-solid btn-accent btn-small remind-add-btn';
+    addBtn.textContent = tr('remind.save');
+    addBtn.disabled = true;
+    addRow.append(picker, addBtn);
     let choices = [];
 
     const form = document.createElement('div');
@@ -15958,15 +15971,17 @@
       num.focus();
     };
 
-    picker.addEventListener('change', () => {
-      const c = choices[Number(picker.value)];
+    picker.addEventListener('change', () => { addBtn.disabled = picker.value === ''; });
+    addBtn.addEventListener('click', () => {
+      const c = picker.value === '' ? null : choices[Number(picker.value)];
       picker.value = '';
+      addBtn.disabled = true;
       err.hidden = true;
       if (!c) return;
       if (c.form === 'exact') { openExact(); return; }
       if (c.form === 'custom') { openCustom(c.anchors); return; }
       closeForm();
-      add(c.spec);
+      if (add(c.spec)) picker.focus();
     });
 
     const paint = () => {
@@ -16003,6 +16018,9 @@
       // som ikke finnes, ville vært et løfte uten innhold.
       const due = anchorValue('due');
       const start = anchorValue('start');
+      // En omtegning midt i et valg (synk, en annen enhet) beholder valget
+      // når det fortsatt finnes — brukeren skal ikke miste det før «Legg til».
+      const kept = picker.selectedIndex > 0 ? picker.options[picker.selectedIndex].textContent : null;
       choices = [];
       picker.innerHTML = '';
       const ph = document.createElement('option');
@@ -16029,7 +16047,9 @@
       const anchors = [due && 'due', start && 'start'].filter(Boolean);
       addGroup('remind.group.other', [{ form: 'exact', label: tr('remind.pickTime') }]
         .concat(anchors.length ? [{ form: 'custom', anchors: anchors, label: tr('remind.custom') }] : []));
-      picker.value = '';
+      const again = kept == null ? null : [...picker.options].find((o) => o.textContent === kept);
+      picker.value = again ? again.value : '';
+      addBtn.disabled = !again;
 
       /* Sannheten om leveringen: uten en enhet som kan vise varsler når
          Huskis er lukket, kommer påminnelsen bare mens appen er åpen. */
@@ -16040,7 +16060,7 @@
     remindListeners.add(listener);
     paint();
     group.__remindPaint = paint;
-    group.append(heading, list, picker, form, err, hint);
+    group.append(heading, list, addRow, form, err, hint);
     return group;
   }
 

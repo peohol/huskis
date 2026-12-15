@@ -538,6 +538,7 @@ begin
     -- vurderingen svarer om vilkårlige påminnelser og objekter.
     'public.reminder_plan(uuid, uuid[])',
     'public.reminder_tick()',
+    'public.reminder_replan(uuid[])',
     'public.notify_doc_rows(uuid, boolean)',
     'public.reminder_eval(public.reminders, bigint)',
     'public.reminder_json(public.reminders, bigint)',
@@ -629,7 +630,9 @@ begin
     'universes:universes_zz_trash_clock', 'groups:groups_zz_trash_clock',
     'cards:cards_zz_trash_clock', 'items:items_zz_trash_clock',
     'ideas:ideas_zz_trash_clock', 'note_projects:note_projects_zz_trash_clock',
-    'note_folders:note_folders_zz_trash_clock', 'notes:notes_zz_trash_clock'
+    'note_folders:note_folders_zz_trash_clock', 'notes:notes_zz_trash_clock',
+    -- Påminnelsene avlyses/flyttes med en gang innholdet endres (docs/varsler.md).
+    'cards:reminders_after_card', 'items:reminders_after_item'
   ] loop
     select count(*) into n from pg_trigger
      where tgrelid = to_regclass('public.' || split_part(tg, ':', 1))

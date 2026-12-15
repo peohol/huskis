@@ -5495,7 +5495,9 @@ body.no-auth .corner-controls { display: none; }
 .remind-desc { font-size: var(--fs-sm); font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
 .remind-when { font-size: var(--fs-xs); font-weight: 500; color: var(--ink-soft); }
 .remind-row.is-idle .remind-desc { color: var(--ink-soft); }
-.remind-picker { padding: 8px 10px; font-size: var(--fs-sm); font-weight: 600; cursor: pointer; width: 100%; }
+.remind-add-row { display: flex; align-items: center; gap: 8px; }
+.remind-picker { padding: 8px 10px; font-size: var(--fs-sm); font-weight: 600; cursor: pointer; flex: 1 1 auto; min-width: 0; }
+.remind-add-btn { flex: 0 0 auto; }
 .remind-form { display: flex; flex-direction: column; gap: 8px; }
 .remind-form[hidden] { display: none; }
 .remind-form .field { padding: 8px 10px; font-size: var(--fs-sm); }
