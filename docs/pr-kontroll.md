@@ -182,7 +182,8 @@ den ikke går gjennom en PR) når endringen:
 - publiserer der det kreves særskilt tillatelse, som Google Play og App Store
 - utvider agentenes fullmakter eller svekker den uavhengige kontrollen
 - har eller har hatt etiketten `krever menneskelig godkjenning`, uten at
-  eierens svar er lenket i PR-en
+  eierens svar — eller koordinatorens begrunnelse for en etikett satt uten
+  grunnlag — er lenket i PR-en
 
 **Ingen grunn til å vente** på eieren:
 
