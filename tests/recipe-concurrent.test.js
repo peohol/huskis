@@ -11,6 +11,9 @@
        kommer tilbake
     3. Begge skriver om det SAMME steget: ingen av tekstene forsvinner — den
        nyeste står, og den andre står rett under
+    3c. Porsjonene i konflikt: den tapende versjonen ligger i enhetens varige
+       kø til historikken har bekreftet den — også om serveren ikke svarer
+       og appen startes på nytt
     4. Databasen skriver ikke over en nyere versjon med en skriving som er
        flettet mot en eldre (`recipe_base`) — og appen fletter den inn igjen
     5. En eldre app uten fletting skriver blindt — og den overskrevne versjonen
@@ -195,7 +198,13 @@ const stepTexts = (r) => (r ? r.step.items.map((l) => l.t) : []);
     const lok2 = doc(Object.assign(row('Stek B', 11, 'd-x')));
     const fl = H.reconcile(base, lok2, doc(Object.assign(row('Stek.', 12, 'd-y'), { recipe: Object.assign(rec('Stek.'), { desc: 'Ny' }) })), {});
     const m = fl.merged.notes[0];
-    return { medEkko: steg(medEkko), utenEkko: steg(utenEkko),
+    // To lange beskrivelser satt sammen går over grensen: begge versjonene tas vare på.
+    const lang = (r, ch, ts, org) => doc(Object.assign(row('Stek.', ts, org),
+      { recipe: Object.assign(rec('Stek.'), { desc: ch.repeat(3000) }) }));
+    const kutt = H.reconcile(base, lang(null, 'a', 11, 'd-x'), lang(null, 'b', 12, 'd-y'), {});
+    const kuttet = { len: kutt.merged.notes[0].recipe.desc.length,
+      keep: kutt.recipeKeep.map((k) => k.recipe.desc[0] + k.recipe.desc.length).sort() };
+    return { kuttet, medEkko: steg(medEkko), utenEkko: steg(utenEkko),
       fl: { desc: m.recipe.desc, s2: m.recipe.step.items[1].t, ts: m.ts, org: m.org, base: fl.ops[0] && fl.ops[0].base && fl.ops[0].base.org,
         local: fl.ops[0] && fl.ops[0].local }, ekkoLocal: medEkko.ops[0] && medEkko.ops[0].local };
   });
@@ -207,6 +216,8 @@ const stepTexts = (r) => (r ? r.step.items.map((l) => l.t) : []);
     f.fl.desc === 'Ny' && f.fl.s2 === 'Stek B' && f.fl.ts > 12 && f.fl.org === 'd-alice' && f.fl.base === 'd-y');
   // En flettet rad finnes ikke i `state` før resultatet er tatt i bruk — da er
   // den ikke et ekko vi kan flette mot (cloudCycle). Den lokale raden er det.
+  log('når flettingen kuttes av grensene, tas BEGGE versjonene vare på',
+    f.kuttet.len === 5000 && JSON.stringify(f.kuttet.keep) === JSON.stringify(['a3000', 'b3000']), JSON.stringify(f.kuttet));
   log('skrivingen merkes som lokal bare når innholdet er det lokale',
     f.fl.local === false && f.ekkoLocal === true);
 
@@ -260,7 +271,50 @@ const stepTexts = (r) => (r ? r.step.items.map((l) => l.t) : []);
     return JSON.stringify(a) === JSON.stringify(b) && JSON.stringify(a) === JSON.stringify(d);
   });
   log('… og begge enhetene ender med nøyaktig den samme oppskriften som databasen', !!conv);
-  for (const p of [A, B]) await p.evaluate(() => window.__huskis.setRecipeEditing(false));
+
+  // ---- 3c. Den tapende versjonen venter i en varig kø til historikken har den ----
+  const setServ = async (p, n) => {
+    await p.locator('#recipe-sheet .recipe-serv-input').fill(String(n));
+    await p.evaluate(() => document.activeElement && document.activeElement.blur());
+    await p.waitForTimeout(450);
+  };
+  const harServ = (vs, n) => vs.some((v) => v.doc && v.doc.serv === n);
+  await B.evaluate(() => window.HK_MOCK.setOffline(true));
+  await setServ(B, 6);
+  await setServ(A, 2);
+  await until(async () => { await sync(A); return (await dbRecipe(A, ids.R)).recipe.serv === 2; });
+  // Historikken svarer ikke (nett som faller ut igjen, en midlertidig feil).
+  await B.evaluate(() => {
+    const c = window.__huskis.client;
+    const ekte = c.rpc.bind(c);
+    c.rpc = async (navn, params) => (navn === 'note_version_save'
+      ? { data: null, error: { message: 'Failed to fetch' } } : ekte(navn, params));
+  });
+  await B.evaluate(() => window.HK_MOCK.setOffline(false));
+  const kø = await until(async () => {
+    await sync(B);
+    const k = await B.evaluate(() => window.__huskis.noteDraftsInfo.count);
+    const d = (await dbRecipe(A, ids.R)).recipe;
+    return k > 0 && d.serv === 2 ? k : null;
+  });
+  log('porsjonene i konflikt: den nyeste gjelder, og den tapende versjonen ligger i enhetens kø når historikken ikke svarer',
+    !!kø && !harServ(await versions(A, ids.R), 6), String(kø));
+  const køEtter = await until(async () => {
+    await sync(B);
+    return (await B.evaluate(() => window.__huskis.noteDraftsInfo.count)) > 0 ? true : null;
+  }, 3000);
+  log('… og den slippes ikke etter noen mislykkede forsøk', !!køEtter);
+  // Appen lukkes og åpnes igjen (uten feilen): køen leveres.
+  await B.reload();
+  await B.waitForFunction(() => !!(window.__huskis && window.__huskis.authUser && window.__huskis.lastMy),
+    null, { timeout: 15000, polling: 200 });
+  const levert = await until(async () => {
+    await sync(B);
+    const k = await B.evaluate(() => window.__huskis.noteDraftsInfo.count);
+    return k === 0 && harServ(await versions(A, ids.R), 6);
+  });
+  log('… overlever at appen startes på nytt, og havner i historikken når serveren svarer', !!levert);
+  await A.evaluate(() => window.__huskis.setRecipeEditing(false));
 
   // ---- 4. En skriving flettet mot en utdatert versjon ----
   const før4 = await dbRecipe(A, ids.R);

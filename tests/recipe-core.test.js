@@ -382,6 +382,27 @@ const clone = (x) => JSON.parse(JSON.stringify(x));
     JSON.stringify(u.doc.ing.items));
   log('et ødelagt dokument på én side krasjer ikke', R.mergeRecipe(base, 'tull', a).ing.items.length >= 0);
 }
+{
+  // Grensene: to beskrivelser på 3000 tegn blir 3000 + 2 + 3000 > 5000 —
+  // det som kuttes, er tapt fra dokumentet, og det skal meldes.
+  const a = clone(base); a.desc = 'a'.repeat(3000);
+  const b = clone(base); b.desc = 'b'.repeat(3000);
+  const k = R.mergeRecipeInfo(base, a, b);
+  log('en sammenslått beskrivelse over grensen kuttes, og kuttet meldes (cut + lost)',
+    k.doc.desc.length === R.MAX.desc && k.cut === true && k.lost === true, k.doc.desc.length + ' ' + k.cut);
+  // 300 nye ingredienser på hver side: 2 + 300 + 300 > 500.
+  const many = (p) => Array.from({ length: 300 }, (_, i) => I(p + i, 1, '', p + i));
+  const c = clone(base); c.ing.items = c.ing.items.concat(many('x'));
+  const d = clone(base); d.ing.items = d.ing.items.concat(many('y'));
+  const k2 = R.mergeRecipeInfo(base, c, d);
+  const n2 = R.lineCount(k2.doc, 'ing');   // taket gjelder per hoveddel
+  log('linjer over taket kuttes, og kuttet meldes', n2 === R.MAX.lines && k2.cut === true && k2.lost === true,
+    n2 + ' ' + k2.cut);
+  const e = clone(base); e.ing.items[0].q = 3;
+  const f = clone(base); f.step.items.push(S('s9', 'Server'));
+  const k3 = R.mergeRecipeInfo(base, e, f);
+  log('en vanlig fletting kutter ingenting', k3.cut === false && k3.lost === false);
+}
 
 const ok = results.filter(Boolean).length;
 console.log('\n==== ' + ok + '/' + results.length + ' PASS ====');

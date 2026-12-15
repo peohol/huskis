@@ -19891,7 +19891,7 @@
     const client = acli();
     if (!client) return;
     for (const d of noteDrafts.slice()) {
-      const n = findNoteById(d.note);
+      const n = findVersioned(d.note);
       // Notatet er borte for oss, eller skriveretten er det: raden kan aldri
       // leveres, og å beholde den ville vært en evig retry OG en kopi av
       // innhold vi ikke lenger har.
@@ -19907,8 +19907,8 @@
            nøyaktig idempotent. */
         res = await client.rpc('note_version_save', {
           p_note: d.note, p_id: d.id, p_title: d.title, p_doc: d.doc,
-          p_excerpt: noteDocExcerpt(d.doc, NOTE_VERSION_EXCERPT),
-          p_chars: noteDocText(d.doc).length,
+          p_excerpt: clipText(versionText(n, d.doc), NOTE_VERSION_EXCERPT),
+          p_chars: versionText(n, d.doc).length,
           p_pinned: false,
         });
       } catch (e) {
@@ -25156,17 +25156,19 @@
     if (L.title === R.title && JSON.stringify(L.recipe) === JSON.stringify(R.recipe)) return;
     const lWins = newer(L.ts, L.org, R.ts, R.org);
     const winner = lWins ? L : R, loser = lWins ? R : L;
-    const keepLocal = () => {
-      if (!lWins && ctx) ctx.recipeKeep.push({ id: L.id, title: L.title || '', recipe: L.recipe });
+    // En versjon som taper noe, legges i historikken (keepLosingRecipes).
+    const keep = (v) => {
+      if (ctx) ctx.recipeKeep.push({ id: L.id, title: v.title || '', recipe: v.recipe });
     };
     // Serverens versjon er vårt eget ekko: den er utgangspunktet for det vi har.
     if (ctx && ctx.own && ctx.own(R)) B = R;
-    if (!B || noteKindOfTree(B.kind) !== 'recipe') { keepLocal(); return; }
+    if (!B || noteKindOfTree(B.kind) !== 'recipe') { keep(loser); return; }
     const info = RECIPE.mergeRecipeInfo(B.recipe, winner.recipe, loser.recipe);
     const titleConflict = winner.title !== loser.title && B.title !== winner.title && B.title !== loser.title;
     out.recipe = info.doc;
     out.title = winner.title === loser.title || B.title !== winner.title ? winner.title : loser.title;
-    if (info.lost || titleConflict) keepLocal();
+    if (info.lost || titleConflict) keep(loser);
+    if (info.cut) keep(winner);   // det kuttede kan like gjerne være vinnerens
     if (out.title !== winner.title || JSON.stringify(out.recipe) !== JSON.stringify(winner.recipe)) {
       out.ts = Math.max(tick(), (L.ts || 0) + 1, (R.ts || 0) + 1);
       out.org = deviceId;
@@ -27991,23 +27993,22 @@
     }
     return hits;
   }
-  /* Tar vare på lokale oppskriftsversjoner som tapte i flettingen. Svaret er
-     om alle ligger trygt i historikken. En versjon som ikke lar seg lagre tre
-     runder på rad, slippes likevel, med en melding i konsollen — ellers ville
-     én umulig skriving stoppet all synk for godt. */
-  const recipeKeepFails = new Map();
+  /* Tar vare på oppskriftsversjoner som tapte noe i flettingen. De legges i
+     den VARIGE køen av historikkbilder (noteDrafts, se noteKeepStrandedDraft)
+     og slippes først når serveren har bekreftet bildet — et nettbrudd eller en
+     midlertidig feil koster dermed ingenting. Svaret er om alle ligger trygt i
+     enhetens lagring; sier den nei, venter runden, og resultatet tas ikke i
+     bruk. Samme versjon to ganger (en runde som ikke ble tatt i bruk, tas på
+     nytt) legges ikke i køen igjen. */
   async function keepLosingRecipes(list) {
     let ok = true;
     for (const k of list) {
-      const sig = k.id + ':' + noteVersionSig(k.title, k.recipe);
-      const res = await captureNoteVersion(k.id, { doc: k.recipe, title: k.title });
-      if (res) { recipeKeepFails.delete(sig); continue; }
-      const n = (recipeKeepFails.get(sig) || 0) + 1;
-      recipeKeepFails.set(sig, n);
-      if (n < PERSISTENT_REJECTS) { ok = false; continue; }
-      console.error('[huskis] Fikk ikke lagt den lokale oppskriftsversjonen i historikken (' + k.id + ').');
+      const sig = noteVersionSig(k.title, k.recipe);
+      if (noteDrafts.some((d) => d.note === k.id && noteVersionSig(d.title, d.doc) === sig)) continue;
+      if (!queueNoteDraft(k.id, { title: k.title, doc: k.recipe }, false)) ok = false;
     }
-    return ok;
+    if (ok) pushNoteDrafts();
+    return ok && !noteDraftsUnsaved;
   }
   async function cloudCycle() {
     if (!authUser || !acli()) return;
@@ -32252,7 +32253,7 @@
     // at serveren har bekreftet bildet (se noteKeepStrandedDraft).
     get noteDraftsInfo() {
       return { count: noteDrafts.length,
-               texts: noteDrafts.map((d) => noteDocText(d.doc)) };
+               texts: noteDrafts.map((d) => versionText(findVersioned(d.note), d.doc)) };
     },
     get noteHistoryInfo() {
       const c = noteHistoryCtx;

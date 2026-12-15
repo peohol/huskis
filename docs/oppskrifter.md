@@ -133,9 +133,12 @@ serverversjonen den sist flettet mot (`mergeRecipeContent` i `reconcile`):
 - Den som stokket om en liste, bestemmer rekkefølgen; nye linjer settes inn
   etter naboen de hadde.
 - Tittelen, porsjonstallet og navnet på en underinndeling er én verdi: der
-  vinner den nyeste. Tapte DENNE enhetens versjon noe slikt, legges den i
-  historikken FØR resultatet tas i bruk (`keepLosingRecipes`); går det ikke,
-  venter synk-runden.
+  vinner den nyeste, og den tapende versjonen legges i historikken. Kutter
+  grensene noe av det flettede (to lange beskrivelser, for mange linjer),
+  legges begge versjonene der. Versjonen legges FØR resultatet tas i bruk i
+  enhetens varige kø av historikkbilder (`keepLosingRecipes`, den samme køen som
+  notatenes strandede utkast), og slippes først når serveren har bekreftet den.
+  Sier enhetens lagring nei, venter synk-runden.
 - Er resultatet noe ingen av sidene hadde, stemples raden nyere enn begge. Er
   serverens versjon et ekko av vår egen skriving (`ownRecipeWrites`), er den
   utgangspunktet — ellers ville det vi skrev mens skrivingen var underveis, sett

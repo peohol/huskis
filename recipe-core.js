@@ -477,6 +477,8 @@
        • Porsjonene og navnet på en underinndeling er ett tall og ett navn:
          der vinner `a`, og `lost` i svaret sier at `b` tapte noe som ikke står
          i dokumentet — kalleren tar da vare på `b` i historikken.
+       • Kutter grensene (MAX) noe av resultatet, sier `cut` fra (og `lost`):
+         det kuttede kan tilhøre begge sidene, så kalleren tar vare på begge.
 
      REKKEFØLGEN: den siden som har stokket om en liste, bestemmer
      rekkefølgen (begge → `a`), og nye linjer fra den andre siden settes inn
@@ -673,7 +675,12 @@
         }),
       };
     });
-    return { doc: sanitizeRecipe(doc), lost: lost, conflicts: conflicts };
+    // Grensene (MAX) kan kutte det flettede: to lange beskrivelser satt
+    // sammen, eller linjer fra begge sider over taket. Det som kuttes, kan
+    // tilhøre hvem som helst av sidene — `cut` sier fra, så begge kan tas vare på.
+    var out = sanitizeRecipe(doc);
+    var cut = !same(out, doc);
+    return { doc: out, lost: lost || cut, cut: cut, conflicts: conflicts };
   }
   function mergeRecipe(base, a, b) { return mergeRecipeInfo(base, a, b).doc; }
 
