@@ -11936,15 +11936,20 @@
      det samme tidspunktet: et varsel om en utløpt frist skal se ut som «Frist
      utløpt» gjør. Nøklene står som hele strenger — tests/i18n.test.js finner
      bare nøkler som er skrevet ut i kildekoden. */
-  const NOTIF_TYPE_ICON = { dueOver: 'alert', dueSoon: 'alert', startNow: 'play', startSoon: 'clock' };
-  const NOTIF_TYPE_TONE = { dueOver: 'is-over', dueSoon: 'is-soon', startNow: 'is-started', startSoon: 'is-startsoon' };
+  const NOTIF_TYPE_ICON = { dueOver: 'alert', dueSoon: 'alert', startNow: 'play', startSoon: 'clock',
+    remindAt: 'bell', remindDue: 'bell', remindStart: 'bell' };
+  const NOTIF_TYPE_TONE = { dueOver: 'is-over', dueSoon: 'is-soon', startNow: 'is-started', startSoon: 'is-startsoon',
+    // En påminnelse har tonen til det den gjelder; bjella skiller den fra terskelen.
+    remindAt: 'is-startsoon', remindDue: 'is-soon', remindStart: 'is-startsoon' };
   const NOTIF_TYPE_MSG = {
     dueOver: 'notif.msg.dueOver', dueSoon: 'notif.msg.dueSoon',
     startNow: 'notif.msg.startNow', startSoon: 'notif.msg.startSoon',
+    remindAt: 'notif.msg.remindAt', remindDue: 'notif.msg.remindDue', remindStart: 'notif.msg.remindStart',
   };
   const NOTIF_TYPE_LABEL = {
     dueOver: 'notif.type.dueOver', dueSoon: 'notif.type.dueSoon',
     startNow: 'notif.type.startNow', startSoon: 'notif.type.startSoon',
+    remindAt: 'notif.type.remindAt', remindDue: 'notif.type.remindDue', remindStart: 'notif.type.remindStart',
   };
   /* Hvilken av objektets tider varselet gjelder. Brukes til å avgjøre om raden
      fortsatt beskriver en tidsplan som FINNES (se `staleNotifIds`). */
@@ -11956,6 +11961,7 @@
   const NOTIF_TOAST_MSG = {
     dueOver: 'notif.toast.dueOver', dueSoon: 'notif.toast.dueSoon',
     startNow: 'notif.toast.startNow', startSoon: 'notif.toast.startSoon',
+    remindAt: 'notif.toast.remindAt', remindDue: 'notif.toast.remindDue', remindStart: 'notif.toast.remindStart',
   };
   /* Taket på hvor mange varsler ÉN runde kan logge. En konto som har ligget
      ubrukt lenge kan ha passert hundrevis av terskler, og en historikk som
@@ -12246,11 +12252,306 @@
     return rows.slice(0, NOTIF_PLAN_MAX);
   }
 
+  /* ============================================================
+     PÅMINNELSER — brukerens egne, enkeltvise varsler (docs/varsler.md,
+     «Påminnelser»)
+     ------------------------------------------------------------
+     En påminnelse er en BESTILLING, ikke en terskel: «minn meg på dette kl.
+     09», «en time før fristen», «dagen før starten kl. 18». Den er personlig
+     (også på delt innhold), og den bor i en egen tabell som bare RPC-ene
+     skriver i — ikke i innholds-doc-et.
+
+     SERVEREN ER ENESTE SKRIVER av påminnelsesradene i varselhistorikken. Den
+     planlegger neste forekomst hvert minutt (`reminder_tick()`), leverer den
+     med web push og avlyser den med en gang listepunktet krysses av, slettes
+     eller får ny frist. Klienten logger dem derfor aldri selv — den
+     • holder brukerens bestillinger og sender endringene (en varig kø per
+       konto, så en endring uten nett ikke går tapt),
+     • regner ut neste forekomst med NØYAKTIG den samme regelen som serveren
+       (`reminderInstant`, fasiten i tests/reminder-times.json), for visningen
+       i tidseditoren og for de LOKALE Android-alarmene, som har den samme
+       nøkkelen som serverens rad — ett varsel, ikke to.
+     ============================================================ */
+  const REMIND_TYPES = ['remindAt', 'remindDue', 'remindStart'];
+  const REMIND_TYPE_OF = { at: 'remindAt', due: 'remindDue', start: 'remindStart' };
+  // Alle typene en rad kan ha — etikettene til web push trenger dem alle.
+  const NOTIF_ALL_TYPES = NOTIF_TYPES.concat(REMIND_TYPES);
+  function isRemindType(t) { return REMIND_TYPES.indexOf(t) > -1; }
+  // Takene er serverens (`reminder_max_per_object()`); her bare for å si fra
+  // før et kall som uansett ville blitt avvist.
+  const REMIND_MAX_PER_OBJECT = 20;
+  const REMIND_DAY_MIN = 24 * 60;
+
+  /* Tidsverdi → [år, måned, dag, time, minutt, sekund, ms] i veggtid, med den
+     samme semantikken som `timeMs()`, men STRENG: en dato som ikke finnes
+     (30. februar) gir null, ikke 2. mars. Serveren (`time_wall()`) avviser
+     den på samme måte, og de to skal aldri være uenige om en forekomst. */
+  function remindWall(v, field) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/.exec(String(v || ''));
+    if (!m) return null;
+    const y = +m[1], mo = +m[2], d = +m[3];
+    const probe = new Date(y, mo - 1, d);
+    if (probe.getFullYear() !== y || probe.getMonth() !== mo - 1 || probe.getDate() !== d) return null;
+    if (m[4] != null) {
+      if (+m[4] > 23 || +m[5] > 59) return null;
+      return [y, mo, d, +m[4], +m[5], 0, 0];
+    }
+    return field === 'due' ? [y, mo, d, 23, 59, 59, 999] : [y, mo, d, 0, 0, 0, 0];
+  }
+  /* NESTE FOREKOMST av én påminnelse, i enhetens egen sone. Speilet av
+     `reminder_instant()` i SQL:
+       · en utsettelse (`snoozeMs`) vinner over alt;
+       · `at` er et fast tidspunkt;
+       · `due`/`start` er ankeret minus `offsetMin`. HELE døgn trekkes fra i
+         VEGGTID (dagen før kl. 09 er kl. 09, også over et sommertidsskifte),
+         alt annet er en absolutt varighet. Med `clock` er det «N døgn før, kl.
+         HH:MM».
+     `new Date(år, …)` gjør resten: en veggtid som ikke finnes havner etter
+     hoppet, og en som finnes to ganger er den tidligste — det samme som
+     serveren velger (`wall_ms()`). */
+  function reminderInstant(r, anchorValue) {
+    if (r.snoozeMs != null) return Number(r.snoozeMs);
+    const off = Number(r.offsetMin) || 0;
+    if (r.anchor === 'at') {
+      const w = remindWall(r.at, 'start');
+      return w ? new Date(w[0], w[1] - 1, w[2], w[3], w[4], 0, 0).getTime() : null;
+    }
+    const w = remindWall(anchorValue, r.anchor);
+    if (!w) return null;
+    const days = Math.floor(off / REMIND_DAY_MIN);
+    if (r.clock) {
+      const c = String(r.clock).split(':').map(Number);
+      return new Date(w[0], w[1] - 1, w[2] - days, c[0], c[1], 0, 0).getTime();
+    }
+    if (off % REMIND_DAY_MIN === 0) {
+      return new Date(w[0], w[1] - 1, w[2] - days, w[3], w[4], w[5], w[6]).getTime();
+    }
+    return new Date(w[0], w[1] - 1, w[2], w[3], w[4], w[5], w[6]).getTime() - off * 60000;
+  }
+
+  /* ÉN PÅMINNELSE VURDERT mot tilstanden — speilet av `reminder_eval()`:
+     ankerverdien er den EFFEKTIVE tiden (låste tider styrer), og den ringer
+     bare når objektet er aktivt etter de samme reglene som «Kommende
+     hendelser». `reason` er null når den skal ringe, ellers
+     missing | inactive | no_anchor | past. Nøkkelen er serverens, tegn for
+     tegn: det er den som gjør Android-alarmen og serverens rad til ETT varsel. */
+  function reminderEval(r, now) {
+    const type = REMIND_TYPE_OF[r.anchor];
+    const N = notifNow(now);
+    const out = { r: r, type: type, value: null, at: null, name: '', reason: null, key: null };
+    const loc = locateObject(r.objType, r.objId);
+    const obj = loc && (loc.item || loc.card);
+    if (!obj) { out.reason = 'missing'; return out; }
+    const card = loc.card;
+    out.name = (r.objType === 'card' ? obj.title : obj.text) || '';
+    out.value = r.anchor === 'at' ? (r.at || null) : effectiveTime(card, obj, r.anchor).value;
+    out.at = reminderInstant(r, out.value);
+    out.key = type + '|' + r.objType + '|' + r.objId + '|' + (out.value || '') +
+      '|r' + r.id + '.' + r.ts + (r.snoozeMs != null ? '.' + r.snoozeMs : '');
+    const active = r.objType === 'card' ? cardIsActive(card)
+      : r.objType === 'category' ? categoryIsActive(card, obj) : itemIsActive(obj);
+    if (!active) out.reason = 'inactive';
+    else if (out.at == null) out.reason = 'no_anchor';
+    else if (out.at <= N) out.reason = 'past';
+    return out;
+  }
+
+  /* De forekomstene DENNE enheten skal ha som lokale alarmer (Android): de som
+     skal ringe innenfor varselplanens horisont. Samme radform som
+     `planNotifications`, så kanalen ikke vet forskjell. */
+  function planReminders(now) {
+    const N = notifNow(now);
+    const grense = N + NOTIF_PLAN_HORIZON_MS;
+    const rows = [];
+    reminderList().forEach((r) => {
+      const e = reminderEval(r, N);
+      if (e.reason || e.at > grense) return;
+      rows.push({ key: e.key, type: e.type, obj_type: r.objType, obj_id: r.objId,
+                  name: e.name, path: '', value: e.value, at: e.at });
+    });
+    return rows;
+  }
+
+  /* ---------------- Bestillingene og den varige køen ----------------
+     `remindServer` er det serveren sist sa (doc-ets `reminders`), og
+     `remindPending` er brukerens endringer som ennå ikke er bekreftet — id →
+     { op: 'upsert'|'delete', r, ts }. Begge ligger i kontoens EGEN post på
+     enheten, så en påminnelse som ble lagt inn uten nett overlever at appen
+     lukkes, og vises med en gang neste gang (AGENTS.md: den eneste kopien
+     slippes aldri). Klientens id og `ts` gjør et nytt forsøk idempotent, og
+     serveren lar den nyeste vinne. */
+  const REMIND_STORE = 'hk-reminders:';
+  let remindServer = [];
+  let remindPending = new Map();
+  let remindOwner = null;          // kontoen postene over tilhører
+  function remindLoad() {
+    const owner = authUser ? authUser.id : null;
+    if (owner === remindOwner) return;
+    remindOwner = owner;
+    remindServer = [];
+    remindPending = new Map();
+    if (!owner) return;
+    try {
+      const raw = JSON.parse(localStorage.getItem(REMIND_STORE + owner) || 'null');
+      if (raw && Array.isArray(raw.server)) remindServer = raw.server;
+      if (raw && Array.isArray(raw.pending)) raw.pending.forEach((p) => { if (p && p.r) remindPending.set(p.r.id, p); });
+    } catch (e) { /* en ødelagt post er en tom post */ }
+    remindPending.forEach((p, id) => remindEnqueue(id));
+  }
+  function remindPersist() {
+    if (!remindOwner) return;
+    try {
+      localStorage.setItem(REMIND_STORE + remindOwner, JSON.stringify({
+        server: remindServer, pending: [...remindPending.values()],
+      }));
+    } catch (e) {
+      console.warn('[huskis] Påminnelsene ble ikke lagret på enheten.', e);
+    }
+  }
+  function remindForget(owner) {
+    try { localStorage.removeItem(REMIND_STORE + owner); } catch (e) { /* ignore */ }
+  }
+  // Det brukeren ser: serverens påminnelser med de ventende endringene lagt over.
+  function reminderList() {
+    remindLoad();
+    const byId = new Map(remindServer.map((r) => [r.id, r]));
+    remindPending.forEach((p, id) => { if (p.op === 'delete') byId.delete(id); else byId.set(id, p.r); });
+    return [...byId.values()];
+  }
+  function remindersFor(objType, objId, now) {
+    return reminderList().filter((r) => r.objType === objType && r.objId === objId)
+      .map((r) => reminderEval(r, now))
+      .sort((a, b) => ((a.at == null) - (b.at == null)) || ((a.at || 0) - (b.at || 0)) ||
+        (a.r.id < b.r.id ? -1 : 1));
+  }
+  /* Doc-ets `reminders` inn. En ventende endring som serveren allerede har
+     (samme eller nyere `ts`) er bekreftet og slippes; resten venter i køen. */
+  function applyReminders(my) {
+    if (!my || !Array.isArray(my.reminders)) return;   // eldre server: ingenting å vise
+    remindLoad();
+    remindServer = my.reminders;
+    const ts = new Map(remindServer.map((r) => [r.id, Number(r.ts) || 0]));
+    remindPending.forEach((p, id) => {
+      if (p.op === 'upsert' && ts.has(id) && ts.get(id) >= p.ts && !opQueue.hasPending('remind:' + id)) {
+        remindPending.delete(id);
+      } else if (opQueue.hasPending('remind:' + id)) {
+        // underveis
+      } else if (p.op === 'upsert' && !rowKnownToServer(p.r.objId) && !findAnyById(p.r.objId)) {
+        // Objektet ble slettet før det rakk serveren: ingenting å henge på.
+        remindPending.delete(id);
+      } else {
+        remindEnqueue(id);   // en tidligere runde ga opp (objektet var ikke på serveren ennå)
+      }
+    });
+    remindPersist();
+    remindChanged(false);
+  }
+  /* Neste `ts` for en påminnelse: alltid høyere enn det den har, så den nye
+     endringen vinner over den forrige også med en klokke som går litt feil. */
+  function remindNextTs(id) {
+    const cur = reminderList().find((r) => r.id === id) ||
+      remindServer.find((r) => r.id === id);
+    return Math.max(Date.now(), ((cur && Number(cur.ts)) || 0) + 1);
+  }
+  /* LAG ELLER ENDRE. `spec`: { id?, objType, objId, anchor, at?, offsetMin?,
+     clock? }. En endring nullstiller en utsettelse — som serveren. */
+  function reminderSave(spec) {
+    if (!authUser) return null;
+    remindLoad();
+    const id = spec.id || uid();
+    const r = {
+      id: id, objType: spec.objType, objId: spec.objId, anchor: spec.anchor,
+      at: spec.anchor === 'at' ? spec.at : null,
+      offsetMin: spec.anchor === 'at' ? 0 : (Number(spec.offsetMin) || 0),
+      clock: spec.anchor === 'at' ? null : (spec.clock || null),
+      snoozeMs: null, ts: remindNextTs(id),
+    };
+    remindPending.set(id, { op: 'upsert', r: r, ts: r.ts });
+    remindPersist();
+    remindEnqueue(id);
+    remindChanged(true);
+    return r;
+  }
+  function reminderRemove(id) {
+    if (!authUser) return;
+    remindLoad();
+    const cur = reminderList().find((r) => r.id === id);
+    if (!cur) return;
+    const ts = remindNextTs(id);
+    remindPending.set(id, { op: 'delete', r: Object.assign({}, cur, { ts: ts }), ts: ts });
+    remindPersist();
+    remindEnqueue(id);
+    remindChanged(true);
+  }
+  /* Sendingen går gjennom den vanlige operasjonskøen: én om gangen, nettfeil
+     prøves igjen, og lagringsstatusen sier «Lagrer …» så lenge noe venter.
+     Operasjonen leser den NYESTE ventende endringen i det den kjører, så tre
+     raske endringer blir ett kall. */
+  function remindEnqueue(id) {
+    const key = 'remind:' + id;
+    opQueue.enqueue({
+      key: key,
+      /* Et nyopprettet listepunkt må finnes på serveren før påminnelsen kan
+         henge på det — doc-synken pusher det først. */
+      waitFor: () => {
+        const p = remindPending.get(id);
+        return !p || p.op === 'delete' || rowKnownToServer(p.r.objId);
+      },
+      run: async () => {
+        const p = remindPending.get(id);
+        if (!p) return null;
+        const client = acli();
+        if (!client || !authUser) return null;
+        const res = p.op === 'delete'
+          ? await client.rpc('reminder_delete', { p_id: id, p_ts: p.ts })
+          : await client.rpc('reminder_upsert', {
+            p_id: id, p_obj_type: p.r.objType, p_obj_id: p.r.objId, p_anchor: p.r.anchor,
+            p_at: p.r.at, p_offset_min: p.r.offsetMin, p_clock: p.r.clock,
+            p_ts: p.ts, p_tz: deviceTz(),
+          });
+        if (res.error) throw res.error;
+        return { p: p, data: res.data };
+      },
+      onDone: (v) => {
+        if (v && remindPending.get(id) === v.p) {
+          remindPending.delete(id);
+          remindServer = remindServer.filter((r) => r.id !== id);
+          if (v.p.op === 'upsert' && v.data && v.data.status === 'ok') remindServer.push(v.p.r);
+          remindPersist();
+        }
+        scheduleCloud(0);
+      },
+      onError: (e) => {
+        /* Uten en kode fra serveren er det køen som ga opp å vente (objektet
+           kom ikke fram i tide): endringen blir liggende og sendes ved neste
+           runde. MED en kode har serveren sagt nei, og da er det ingenting å
+           prøve igjen — si fra, og vis det serveren faktisk har. */
+        if (!(e && e.code)) return;
+        remindPending.delete(id);
+        remindPersist();
+        remindChanged(false);
+        showToast(tr('remind.saveFailed'));
+        scheduleCloud(0);
+      },
+    });
+  }
+  /* Etter en endring: Android-alarmene speiles med en gang (de venter ikke på
+     serveren), og åpne tidseditorer males på nytt. */
+  const remindListeners = new Set();
+  function remindChanged(local) {
+    if (local) { syncStatus.refresh(); scheduleNotifChannelSync(); }
+    remindListeners.forEach((fn) => { try { fn(); } catch (e) { /* ignore */ } });
+  }
+
   /* ---------------- Serversiden ----------------
      `applyNotifications(my)` tar imot doc-ets varselgren; `runNotifications()`
      kjører generatoren og logger. Begge kalles fra `cloudCycle`. */
   function applyNotifications(my) {
-    const rows = (my && my.notifications) || [];
+    applyReminders(my);
+    // Påminnelsesradene kommer under sin egen nøkkel (en eldre klient skal ikke
+    // se dem), men er de samme radene: én historikk, nyeste først.
+    const rows = ((my && my.notifications) || []).concat((my && my.remind_notifications) || [])
+      .sort((a, b) => (b.at - a.at) || (b.createdAt - a.createdAt));
     // Levetiden er ikke valgfri (docs/varsler.md): en rad som ble historikk for
     // lenger siden enn den finnes ikke for brukeren, uansett hva doc-et bar
     // med seg.
@@ -12793,20 +13094,18 @@
     if (btn) btn.setAttribute('aria-expanded', 'false');
   }
 
-  /* «Egendefinert»: en liten skuff under valgene med dato + klokkeslett.
-     Begge kreves — et utsatt varsel er ET TIDSPUNKT, ikke et døgn — og
-     tidspunktet må ligge fram i tid, ellers ville raden dukket opp med det
-     samme og «utsett» ikke betydd noe. */
-  function buildNotifSnoozeCustom(row) {
-    const wrap = document.createElement('div');
-    wrap.className = 'notif-snooze-custom';
-    const fields = document.createElement('div');
-    fields.className = 'time-row';
+  /* Dato + klokkeslett som ETT tidspunkt — «Utsett» i varselraden og «Velg
+     dato og klokkeslett» for en påminnelse. Begge kreves: det er et tidspunkt,
+     ikke et døgn. `defMs` er utgangspunktet (noe å justere fra slår to tomme
+     felter). */
+  function buildWhenFields(dateLabel, clockLabel, defMs) {
+    const row = document.createElement('div');
+    row.className = 'time-row';
     const dateIn = document.createElement('input');
     dateIn.type = 'date';
     dateIn.className = 'field time-date';
     dateIn.placeholder = tr('time.datePlaceholder');
-    dateIn.setAttribute('aria-label', tr('notif.snoozeDate'));
+    dateIn.setAttribute('aria-label', dateLabel);
     const clockIcon = document.createElement('span');
     clockIcon.className = 'time-clock-icon';
     clockIcon.setAttribute('aria-hidden', 'true');
@@ -12814,13 +13113,26 @@
     const timeIn = document.createElement('input');
     timeIn.type = 'time';
     timeIn.className = 'field time-clock';
-    timeIn.setAttribute('aria-label', tr('notif.snoozeClock'));
-    // Én time fram som utgangspunkt: noe å justere fra slår to tomme felter.
-    const def = new Date(Date.now() + HOUR_MS);
+    timeIn.setAttribute('aria-label', clockLabel);
+    const def = new Date(defMs);
     dateIn.value = localDateStr(def);
     timeIn.value = String(def.getHours()).padStart(2, '0') + ':' +
       String(def.getMinutes()).padStart(2, '0');
-    fields.append(dateIn, clockIcon, timeIn);
+    row.append(dateIn, clockIcon, timeIn);
+    const value = () => (dateIn.value && timeIn.value ? dateIn.value + 'T' + timeIn.value.slice(0, 5) : null);
+    return { row: row, dateIn: dateIn, timeIn: timeIn, value: value,
+             at: () => { const v = value(); return v ? timeMs(v, 'start') : null; } };
+  }
+
+  /* «Egendefinert»: en liten skuff under valgene med dato + klokkeslett.
+     Begge kreves — et utsatt varsel er ET TIDSPUNKT, ikke et døgn — og
+     tidspunktet må ligge fram i tid, ellers ville raden dukket opp med det
+     samme og «utsett» ikke betydd noe. */
+  function buildNotifSnoozeCustom(row) {
+    const wrap = document.createElement('div');
+    wrap.className = 'notif-snooze-custom';
+    // Én time fram som utgangspunkt: noe å justere fra slår to tomme felter.
+    const when = buildWhenFields(tr('notif.snoozeDate'), tr('notif.snoozeClock'), Date.now() + HOUR_MS);
     const note = document.createElement('p');
     note.className = 'time-note';
     note.hidden = true;
@@ -12829,8 +13141,7 @@
     ok.className = 'btn btn-solid btn-accent btn-small';
     ok.textContent = tr('notif.snoozeOk');
     ok.addEventListener('click', () => {
-      const at = dateIn.value && timeIn.value
-        ? timeMs(dateIn.value + 'T' + timeIn.value.slice(0, 5), 'start') : null;
+      const at = when.at();
       if (at == null || at <= Date.now()) {
         note.textContent = tr('notif.snoozePast');
         note.hidden = false;
@@ -12839,7 +13150,7 @@
       closeNotifSnooze();
       snoozeNotif(row, at);
     });
-    wrap.append(fields, note, ok);
+    wrap.append(when.row, note, ok);
     return wrap;
   }
 
@@ -13377,11 +13688,21 @@
     /* Planen regnes bare ut når det FINNES en planlagt rad å måle mot: uten
        den vakten ville hver eneste pull kjørt hendelsesmotoren en ekstra gang
        for en konto uten en eneste dato. */
-    const harPlan = notifRows.some((r) => r.at > N && !r.snoozed && !notifPurged.has(r.id));
+    const harPlan = notifRows.some((r) => r.at > N && !r.snoozed && !notifPurged.has(r.id) &&
+      !isRemindType(r.type));
     const plan = (harPlan && notifHoldsTz()) ? planNotifications(state, N, notifPrefs) : null;
     const planAt = plan ? new Map(plan.map((r) => [r.key, r.at])) : null;
     notifRows.forEach((r) => {
       if (notifPurged.has(r.id)) return;
+      /* PÅMINNELSER: den planlagte raden er serverens (`reminder_plan()`
+         avlyser og flytter den selv). Historikken og brukerens «Utsett»-kopi
+         følger objektet, som standardvarslene — men tidsverdien måles ikke:
+         en påminnelse beskriver en bestilling, ikke en frist. */
+      if (isRemindType(r.type)) {
+        if (r.at > N && !r.snoozed) return;
+        if (!locateObject(r.objType, r.objId)) out.push(r.id);
+        return;
+      }
       const field = NOTIF_TYPE_FIELD[r.type];
       if (!field) return;                       // ukjent type fra en nyere klient
       const t = locateObject(r.objType, r.objId);
@@ -13583,11 +13904,11 @@
      om hvem som deler hva, ingen id-er i teksten, ingen token. */
   function notifExternalTitle(row) { return row.name || tr('common.noName'); }
   function notifExternalBody(row) { return tr(NOTIF_TYPE_LABEL[row.type]); }
-  // De fire kroppene, som web push-abonnementet bærer med seg: service workeren
+  // Kroppene per type, som web push-abonnementet bærer med seg: service workeren
   // har ingen ordbok, og SQL skal ikke ha en. Språket følger dermed enheten.
   function notifExternalLabels() {
     const out = {};
-    NOTIF_TYPES.forEach((t) => { out[t] = tr(NOTIF_TYPE_LABEL[t]); });
+    NOTIF_ALL_TYPES.forEach((t) => { out[t] = tr(NOTIF_TYPE_LABEL[t]); });
     return out;
   }
 
@@ -14476,7 +14797,7 @@
        Bandt vi de to sammen, ville en telefon som lander i en ny sone fått
        alarmene sine AVLYST og stått uten dem til dempingen løp ut — opptil
        seks timer uten varsler, som straff for å ha reist. */
-    const plan = planNotifications(state, notifNow(now), notifPrefs);
+    const plan = notifChannelPlan(notifNow(now));
     /* HVEM PLANEN TILHØRER, lest i det den ble regnet ut. Runden går over broen
        etterpå (`state()`, og køen foran `sync()`), og en utlogging eller et
        kontobytte imellom gjør planen til en ANNEN brukers. Speilte vi den
@@ -14516,6 +14837,19 @@
       // Stille: neste runde prøver igjen — og signaturen står urørt, så den
       // gjør det med en gang og ikke først når planen endrer seg.
     }
+  }
+
+  /* Planen en LOKAL kanal speiler: standardvarslene og påminnelsene, nærmest
+     først. Påminnelsene er brukerens egne bestillinger og konkurrerer ikke om
+     standardplanens tak (`NOTIF_PLAN_MAX`), men summen har sitt eget — Android
+     tåler noen hundre ventende alarmer per app, og en plan skal aldri komme i
+     nærheten. Nøklene er serverens, så et trykk på alarmen og raden som lander
+     i neste pull er det samme varselet. */
+  const NOTIF_CH_MAX = 120;
+  function notifChannelPlan(now) {
+    return planNotifications(state, now, notifPrefs).concat(planReminders(now))
+      .sort((a, b) => (a.at - b.at) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+      .slice(0, NOTIF_CH_MAX);
   }
 
   /* DEN LOKALE KANALEN VENTER IKKE PÅ SERVEREN.
@@ -15432,7 +15766,282 @@
 
     updateNote();
     wrap.appendChild(note);
+    /* Påminnelsene står bare i fullvisningen (menyens tidsplan-skuff). De
+       følger tidene: en ny frist gir nye forslag og en ny forekomst. */
+    if (!opts.only) {
+      const rem = buildReminderSection(getTarget);
+      wrap.appendChild(rem);
+      wrap.addEventListener('change', (ev) => {
+        if (!rem.contains(ev.target)) rem.__remindPaint();
+      });
+    }
     return wrap;
+  }
+
+  /* ---------------- Påminnelser i tidseditoren ----------------
+     Den samme skuffen som start og frist, under sin egen overskrift. Alle som
+     kan SE objektet kan ha påminnelser på det — de er personlige og endrer
+     ingenting for andre — så seksjonen står også når tidene er låst eller
+     objektet er skrivebeskyttet. Hver påminnelse er én linje som sier hva den
+     er («1 time før fristen») og når den faktisk ringer, eller ærlig hvorfor
+     den ikke gjør det. Å legge til er ÉN velger: et forslag legges inn med det
+     samme; «Velg dato og klokkeslett» og «Egendefinert» åpner et lite skjema. */
+  function remindDurText(min) {
+    const W = 7 * REMIND_DAY_MIN;
+    if (min % W === 0) { const n = min / W; return tr(n === 1 ? 'remind.dur.week.one' : 'remind.dur.week.other', { n: n }); }
+    if (min % REMIND_DAY_MIN === 0) { const n = min / REMIND_DAY_MIN; return tr(n === 1 ? 'remind.dur.day.one' : 'remind.dur.day.other', { n: n }); }
+    if (min % 60 === 0) { const n = min / 60; return tr(n === 1 ? 'remind.dur.hour.one' : 'remind.dur.hour.other', { n: n }); }
+    return tr(min === 1 ? 'remind.dur.min.one' : 'remind.dur.min.other', { n: min });
+  }
+  // Hva påminnelsen ER, i ord — samme tekst i listen og i forslagene.
+  function remindDesc(r) {
+    if (r.anchor === 'at') return fmtTimeFull(r.at);
+    const due = r.anchor === 'due';
+    const off = Number(r.offsetMin) || 0;
+    if (r.clock) {
+      const days = off / REMIND_DAY_MIN;
+      if (days === 0) return tr(due ? 'remind.desc.dueDayClock' : 'remind.desc.startDayClock', { clock: r.clock });
+      if (days === 1) return tr(due ? 'remind.desc.dayBeforeDueClock' : 'remind.desc.dayBeforeStartClock', { clock: r.clock });
+      return tr(due ? 'remind.desc.daysBeforeDueClock' : 'remind.desc.daysBeforeStartClock',
+        { dur: remindDurText(off), clock: r.clock });
+    }
+    if (!off) return tr(due ? 'remind.desc.atDue' : 'remind.desc.atStart');
+    return tr(due ? 'remind.desc.beforeDue' : 'remind.desc.beforeStart', { dur: remindDurText(off) });
+  }
+  // … og om den kommer. Den lover aldri et varsel som ikke kommer.
+  function remindStatus(e, now) {
+    if (e.reason === 'past') return tr('remind.reason.past');
+    if (e.reason === 'no_anchor') return tr(e.r.anchor === 'due' ? 'remind.reason.noDue' : 'remind.reason.noStart');
+    if (e.reason === 'inactive') return tr('remind.reason.inactive');
+    if (e.reason) return '';
+    const when = fmtTimeRelDay(stampValue(e.at), now);
+    return tr(e.r.snoozeMs != null ? 'remind.snoozed' : 'remind.next', { time: when });
+  }
+  /* Forslagene for ett anker. Har ankeret klokkeslett, er de relative («1 time
+     før»); er det bare en dato, er de en dag og et klokkeslett — «1 time før»
+     en dato uten klokkeslett betyr 22:59, og det er ingen man vil bli vekket av. */
+  const REMIND_PRESET_CLOCK = '09:00';
+  function remindPresets(anchor, value) {
+    if (!value) return [];
+    const timed = !!timeClockPart(value);
+    const list = timed
+      ? [[0, null], [15, null], [60, null], [REMIND_DAY_MIN, null]]
+      : [[0, REMIND_PRESET_CLOCK], [REMIND_DAY_MIN, REMIND_PRESET_CLOCK], [7 * REMIND_DAY_MIN, REMIND_PRESET_CLOCK]];
+    return list.map((p) => ({ anchor: anchor, offsetMin: p[0], clock: p[1] }));
+  }
+  const REMIND_MAX_OFFSET_MIN = 365 * REMIND_DAY_MIN;
+
+  function buildReminderSection(getTarget) {
+    const t0 = getTarget();
+    const objType = t0.kind;
+    const objId = t0.obj.id;
+    const group = document.createElement('div');
+    group.className = 'time-group remind-section';
+    const heading = document.createElement('div');
+    heading.className = 'time-group-heading';
+    heading.innerHTML = ICONS.bell + '<span>' + tr('remind.title') + '</span>';
+    const list = document.createElement('ul');
+    list.className = 'remind-list';
+    list.setAttribute('aria-label', tr('remind.title'));
+
+    const picker = document.createElement('select');
+    picker.className = 'field remind-picker';
+    picker.setAttribute('aria-label', tr('remind.add'));
+    let choices = [];
+
+    const form = document.createElement('div');
+    form.className = 'remind-form';
+    form.hidden = true;
+    const err = document.createElement('p');
+    err.className = 'time-note';
+    err.hidden = true;
+    err.setAttribute('aria-live', 'polite');
+    const hint = document.createElement('p');
+    hint.className = 'time-note is-muted remind-hint';
+    hint.hidden = true;
+
+    const anchorValue = (field) => {
+      const t = getTarget();
+      return t ? effectiveTime(t.card, t.obj, field).value : null;
+    };
+    const fail = (key) => { err.textContent = tr(key); err.hidden = false; };
+    const add = (spec) => {
+      if (remindersFor(objType, objId).length >= REMIND_MAX_PER_OBJECT) { fail('remind.tooMany'); return false; }
+      reminderSave(Object.assign({ objType: objType, objId: objId }, spec));
+      return true;
+    };
+    const closeForm = () => { form.hidden = true; form.innerHTML = ''; err.hidden = true; };
+    const formButtons = (onOk) => {
+      const row = document.createElement('div');
+      row.className = 'remind-form-actions';
+      const cancel = document.createElement('button');
+      cancel.type = 'button';
+      cancel.className = 'btn btn-ghost btn-small';
+      cancel.textContent = tr('remind.cancel');
+      cancel.addEventListener('click', () => { closeForm(); picker.focus(); });
+      const ok = document.createElement('button');
+      ok.type = 'button';
+      ok.className = 'btn btn-solid btn-accent btn-small';
+      ok.textContent = tr('remind.save');
+      ok.addEventListener('click', () => { err.hidden = true; if (onOk()) { closeForm(); picker.focus(); } });
+      row.append(cancel, ok);
+      return row;
+    };
+    // «Velg dato og klokkeslett»: et fast tidspunkt — ingen frist trengs.
+    const openExact = () => {
+      form.innerHTML = '';
+      const next = new Date(Date.now() + HOUR_MS);
+      next.setMinutes(0, 0, 0);
+      const when = buildWhenFields(tr('remind.date'), tr('remind.clock'), next.getTime());
+      form.append(when.row, formButtons(() => {
+        const at = when.at();
+        if (at == null || at <= Date.now()) { fail('notif.snoozePast'); return false; }
+        return add({ anchor: 'at', at: when.value() });
+      }));
+      form.hidden = false;
+      try { form.scrollIntoView({ block: 'nearest' }); } catch (e) { /* ignore */ }
+      when.dateIn.focus();
+    };
+    // «Egendefinert»: N minutter/timer/dager før fristen eller starten, og for
+    // hele dager et valgfritt klokkeslett den dagen.
+    const openCustom = (anchors) => {
+      form.innerHTML = '';
+      const row = document.createElement('div');
+      row.className = 'time-row remind-custom';
+      const num = document.createElement('input');
+      num.type = 'number';
+      num.min = '1';
+      num.step = '1';
+      num.inputMode = 'numeric';
+      num.value = '1';
+      num.className = 'field remind-amount';
+      num.setAttribute('aria-label', tr('remind.amount'));
+      const unit = document.createElement('select');
+      unit.className = 'field remind-unit';
+      unit.setAttribute('aria-label', tr('remind.unit'));
+      [['1', 'remind.unit.minutes'], ['60', 'remind.unit.hours'], [String(REMIND_DAY_MIN), 'remind.unit.days']]
+        .forEach((u) => { const o = document.createElement('option'); o.value = u[0]; o.textContent = tr(u[1]); unit.appendChild(o); });
+      unit.value = '60';
+      const anchor = document.createElement('select');
+      anchor.className = 'field remind-anchor';
+      anchor.setAttribute('aria-label', tr('remind.anchor'));
+      anchors.forEach((a) => {
+        const o = document.createElement('option');
+        o.value = a;
+        o.textContent = tr(a === 'due' ? 'remind.before.due' : 'remind.before.start');
+        anchor.appendChild(o);
+      });
+      row.append(num, unit, anchor);
+      const clockRow = document.createElement('label');
+      clockRow.className = 'time-row remind-day-clock';
+      const clockTxt = document.createElement('span');
+      clockTxt.textContent = tr('remind.dayClock');
+      const clockIn = document.createElement('input');
+      clockIn.type = 'time';
+      clockIn.className = 'field time-clock';
+      clockIn.value = REMIND_PRESET_CLOCK;
+      clockRow.append(clockTxt, clockIn);
+      const syncClock = () => { clockRow.hidden = unit.value !== String(REMIND_DAY_MIN); };
+      unit.addEventListener('change', syncClock);
+      syncClock();
+      form.append(row, clockRow, formButtons(() => {
+        const n = Number(num.value);
+        if (!Number.isInteger(n) || n < 1) { fail('remind.badAmount'); return false; }
+        const off = n * Number(unit.value);
+        if (off > REMIND_MAX_OFFSET_MIN) { fail('remind.tooFar'); return false; }
+        const days = unit.value === String(REMIND_DAY_MIN);
+        return add({ anchor: anchor.value, offsetMin: off,
+                     clock: days && clockIn.value ? clockIn.value.slice(0, 5) : null });
+      }));
+      form.hidden = false;
+      try { form.scrollIntoView({ block: 'nearest' }); } catch (e) { /* ignore */ }
+      num.focus();
+    };
+
+    picker.addEventListener('change', () => {
+      const c = choices[Number(picker.value)];
+      picker.value = '';
+      err.hidden = true;
+      if (!c) return;
+      if (c.form === 'exact') { openExact(); return; }
+      if (c.form === 'custom') { openCustom(c.anchors); return; }
+      closeForm();
+      add(c.spec);
+    });
+
+    const paint = () => {
+      const now = Date.now();
+      const rows = remindersFor(objType, objId, now);
+      list.innerHTML = '';
+      rows.forEach((e) => {
+        const li = document.createElement('li');
+        li.className = 'remind-row' + (e.reason ? ' is-idle' : '');
+        li.dataset.id = e.r.id;
+        const text = document.createElement('span');
+        text.className = 'remind-text';
+        const main = document.createElement('span');
+        main.className = 'remind-desc';
+        const desc = remindDesc(e.r);
+        main.textContent = desc;
+        const sub = document.createElement('span');
+        sub.className = 'remind-when';
+        sub.textContent = remindStatus(e, now);
+        text.append(main, sub);
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'icon-btn time-clear remind-remove';
+        del.innerHTML = ICONS.xmark;
+        del.title = tr('remind.remove', { desc: desc });
+        del.setAttribute('aria-label', tr('remind.remove', { desc: desc }));
+        del.addEventListener('click', () => { reminderRemove(e.r.id); picker.focus(); });
+        li.append(text, del);
+        list.appendChild(li);
+      });
+      list.hidden = !rows.length;
+
+      // Velgeren bygges av ankrene objektet HAR nå: et forslag før en frist
+      // som ikke finnes, ville vært et løfte uten innhold.
+      const due = anchorValue('due');
+      const start = anchorValue('start');
+      choices = [];
+      picker.innerHTML = '';
+      const ph = document.createElement('option');
+      ph.value = '';
+      ph.textContent = tr('remind.add');
+      picker.appendChild(ph);
+      const addGroup = (labelKey, items) => {
+        if (!items.length) return;
+        const g = document.createElement('optgroup');
+        g.label = tr(labelKey);
+        items.forEach((it) => {
+          const o = document.createElement('option');
+          o.value = String(choices.length);
+          o.textContent = it.label;
+          choices.push(it);
+          g.appendChild(o);
+        });
+        picker.appendChild(g);
+      };
+      const presetItems = (anchor, value) => remindPresets(anchor, value)
+        .map((spec) => ({ spec: spec, label: remindDesc(spec) }));
+      addGroup('remind.group.due', presetItems('due', due));
+      addGroup('remind.group.start', presetItems('start', start));
+      const anchors = [due && 'due', start && 'start'].filter(Boolean);
+      addGroup('remind.group.other', [{ form: 'exact', label: tr('remind.pickTime') }]
+        .concat(anchors.length ? [{ form: 'custom', anchors: anchors, label: tr('remind.custom') }] : []));
+      picker.value = '';
+
+      /* Sannheten om leveringen: uten en enhet som kan vise varsler når
+         Huskis er lukket, kommer påminnelsen bare mens appen er åpen. */
+      hint.textContent = tr('remind.noChannel');
+      hint.hidden = !rows.length || notifPushDevices > 0;
+    };
+    const listener = () => { if (!group.isConnected) { remindListeners.delete(listener); return; } paint(); };
+    remindListeners.add(listener);
+    paint();
+    group.__remindPaint = paint;
+    group.append(heading, list, picker, form, err, hint);
+    return group;
   }
 
   /* ---------------- Tids-popover (fra start-/frist-chipene) ----------------
@@ -25842,6 +26451,7 @@
       localStorage.removeItem(cache);
       localStorage.removeItem('hk-migrated:' + uid);
       noteKeys.forEach((k) => localStorage.removeItem(k));
+      remindForget(uid);
     } catch (e) { /* ignore */ }
   }
 
@@ -27647,7 +28257,7 @@
   function rowKnownToServer(id) {
     if (!lastMy) return false;
     const has = (list) => (list || []).some((r) => r.id === id);
-    return has(lastMy.universes) || has(lastMy.groups) || has(lastMy.cards)
+    return has(lastMy.universes) || has(lastMy.groups) || has(lastMy.cards) || has(lastMy.items)
         || has(lastMy.noteProjects) || has(lastMy.noteFolders) || has(lastMy.notes);
   }
 
@@ -32005,6 +32615,10 @@
     get devices() { return devicesRows; },
     get pushRevokedHere() { return notifPushRevoked; },
     notifChannelWanted, setNotifChannelWanted, notifExternalLabels,
+    // Påminnelsene: tidsregningen (fasiten i tests/reminder-times.json), den
+    // lokale planen og de samme setterne tidseditoren bruker.
+    reminderInstant, reminderEval, reminderList, remindersFor, reminderSave, reminderRemove,
+    planReminders, notifChannelPlan,
     /* TRYKKET på et eksternt varsel, sett fra appen. Begge kanalene ender i
        `openNotifTargetFromChannel`, og de to feltene er alt den etterlater:
        nøkkelen til varselet som ble trykket, og — når appen ennå ikke er

@@ -1,0 +1,23 @@
+{
+  "_om": "FASIT for påminnelsenes tidsregning (docs/varsler.md, «Påminnelser»). Hvert svar er regnet for hånd fra sonens kjente UTC-forskyvning — Oslo: CET +01, CEST +02, sommertid 2026-03-29 02:00→03:00 og 2026-10-25 03:00→02:00; New York: EST -05; Tokyo: JST +09 — ikke av koden. Kjøres mot reminderInstant() i app.js (tests/reminders.test.js) og mot reminder_instant() i SQL (supabase/tests/test-reminders.sql). Feltene: tz, anchor (at|due|start), value (ankerverdien som tekst), offset (minutter før), clock (HH:MM eller null), snooze (ms eller null), want (ISO i UTC, eller null = ingen forekomst).",
+  "cases": [
+    { "why": "fast tidspunkt, vintertid", "tz": "Europe/Oslo", "anchor": "at", "value": "2026-12-16T09:00", "offset": 0, "clock": null, "snooze": null, "want": "2026-12-16T08:00:00.000Z" },
+    { "why": "fast tidspunkt, sommertid", "tz": "Europe/Oslo", "anchor": "at", "value": "2026-07-01T09:00", "offset": 0, "clock": null, "snooze": null, "want": "2026-07-01T07:00:00.000Z" },
+    { "why": "ved en frist uten klokkeslett = døgnets slutt", "tz": "Europe/Oslo", "anchor": "due", "value": "2026-12-24", "offset": 0, "clock": null, "snooze": null, "want": "2026-12-24T22:59:59.999Z" },
+    { "why": "ved en start uten klokkeslett = døgnets begynnelse", "tz": "Europe/Oslo", "anchor": "start", "value": "2026-12-24", "offset": 0, "clock": null, "snooze": null, "want": "2026-12-23T23:00:00.000Z" },
+    { "why": "en time før en frist med klokkeslett", "tz": "Europe/Oslo", "anchor": "due", "value": "2026-12-24T15:00", "offset": 60, "clock": null, "snooze": null, "want": "2026-12-24T13:00:00.000Z" },
+    { "why": "dagen før fristen kl. 09", "tz": "Europe/Oslo", "anchor": "due", "value": "2026-12-24", "offset": 1440, "clock": "09:00", "snooze": null, "want": "2026-12-23T08:00:00.000Z" },
+    { "why": "fristdagen kl. 09", "tz": "Europe/Oslo", "anchor": "due", "value": "2026-12-24", "offset": 0, "clock": "09:00", "snooze": null, "want": "2026-12-24T08:00:00.000Z" },
+    { "why": "et døgn før er VEGGTID over vårens skifte (09 CET, ikke 10)", "tz": "Europe/Oslo", "anchor": "start", "value": "2026-03-29T09:00", "offset": 1440, "clock": null, "snooze": null, "want": "2026-03-28T08:00:00.000Z" },
+    { "why": "en time før er en ABSOLUTT varighet over vårens skifte", "tz": "Europe/Oslo", "anchor": "due", "value": "2026-03-29T03:30", "offset": 60, "clock": null, "snooze": null, "want": "2026-03-29T00:30:00.000Z" },
+    { "why": "en veggtid som ikke finnes (vårens hoppede time) havner etter hoppet", "tz": "Europe/Oslo", "anchor": "at", "value": "2026-03-29T02:30", "offset": 0, "clock": null, "snooze": null, "want": "2026-03-29T01:30:00.000Z" },
+    { "why": "en veggtid som finnes to ganger (høstens dobbelttime) er den tidligste", "tz": "Europe/Oslo", "anchor": "at", "value": "2026-10-25T02:30", "offset": 0, "clock": null, "snooze": null, "want": "2026-10-25T00:30:00.000Z" },
+    { "why": "en uke før er veggtid over vårens skifte (12 CET, ikke 11)", "tz": "Europe/Oslo", "anchor": "due", "value": "2026-04-02T12:00", "offset": 10080, "clock": null, "snooze": null, "want": "2026-03-26T11:00:00.000Z" },
+    { "why": "90 minutter før en start uten klokkeslett", "tz": "Europe/Oslo", "anchor": "start", "value": "2026-06-10", "offset": 90, "clock": null, "snooze": null, "want": "2026-06-09T20:30:00.000Z" },
+    { "why": "en annen sone: New York", "tz": "America/New_York", "anchor": "at", "value": "2026-12-16T09:00", "offset": 0, "clock": null, "snooze": null, "want": "2026-12-16T14:00:00.000Z" },
+    { "why": "to døgn før kl. 18 i Tokyo", "tz": "Asia/Tokyo", "anchor": "due", "value": "2026-12-24", "offset": 2880, "clock": "18:00", "snooze": null, "want": "2026-12-22T09:00:00.000Z" },
+    { "why": "en utsettelse vinner over ankeret", "tz": "Europe/Oslo", "anchor": "due", "value": "2026-12-24", "offset": 0, "clock": null, "snooze": 1798000000000, "want": "2026-12-23T04:26:40.000Z" },
+    { "why": "ingen frist = ingen forekomst", "tz": "Europe/Oslo", "anchor": "due", "value": null, "offset": 60, "clock": null, "snooze": null, "want": null },
+    { "why": "en dato som ikke finnes gir ingen forekomst (normaliseres ikke)", "tz": "Europe/Oslo", "anchor": "due", "value": "2026-02-30", "offset": 0, "clock": null, "snooze": null, "want": null }
+  ]
+}

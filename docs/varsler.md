@@ -20,6 +20,8 @@ Fire ting bor her, og de er bevisst skilt:
    **varsel-toasten** som springer ut fra knappen når et varsel dukker opp.
 4. **Leveringskanalene** — native Android-varsler og web push. De er
    LEVERINGER av rader generatoren allerede har logget, aldri egne generatorer.
+5. **Påminnelsene** — brukerens egne bestillinger («en time før fristen»),
+   som SERVEREN planlegger og avlyser (se «Påminnelser»).
 
 Tidsverdiene og semantikken for dato uten klokkeslett er beskrevet i
 [`scheduling.md`](scheduling.md), som er autoritativ for dem.
@@ -738,6 +740,105 @@ skrives på nytt i den første speilingen etter et språkbytte, også når det i
 finnes en eneste alarm å planlegge — navn og beskrivelse er det eneste
 `createChannel` kan oppdatere på en kanal som allerede finnes (se
 «Varselkanalen»).
+
+## Påminnelser
+
+En påminnelse er brukerens egen BESTILLING, ikke en terskel: «minn meg på det
+kl. 09», «en time før fristen», «dagen før starten kl. 18». Den kommer i
+tillegg til de fire standardtypene, som står urørt med sine preferanser.
+
+### Modellen (`reminders`, seksjon 4f/8g i `users-and-sharing.sql`)
+
+| Felt | Betydning |
+|---|---|
+| `obj_type`, `obj_id` | listen, kategorien eller listepunktet den gjelder |
+| `anchor` | `at` (fast tidspunkt — ingen frist trengs), `due` eller `start` |
+| `at_value` | for `at`: lokal veggtid `YYYY-MM-DDTHH:MM` |
+| `offset_min` | minutter FØR ankeret (0–525 600) |
+| `clock` | `HH:MM`: «N hele døgn før, kl. HH:MM» (da er `offset_min` hele døgn) |
+| `snooze_ms` | utsatt til dette øyeblikket; en endring nullstiller den |
+| `ts`, `deleted_at` | siste skriving vinner; gravsteinen hindrer gjenoppliving (ryddes etter 30 døgn) |
+
+Påminnelsen er **personlig**: den er brukerens egen også på delt innhold,
+andre ser den ikke, og den krever bare at brukeren kan LESE objektet. Tabellen
+er låst — bare RPC-ene skriver og leser: `reminder_upsert`, `reminder_delete`,
+`reminder_snooze`, `reminder_list` og `reminder_delivery_status`. Flere per
+objekt (tak 20), og 1000 per bruker. Klientens id og `ts` gjør et nytt forsøk
+idempotent.
+
+### Tiden
+
+Ankeret er den EFFEKTIVE tiden (låste tider styrer, som `effectiveTime()`), og
+regnestykket er det samme i `reminderInstant()` (app.js) og
+`reminder_instant()` (SQL), holdt sammen av fasiten i
+`tests/reminder-times.json`:
+
+- dato uten klokkeslett er døgnets start for `start` og døgnets slutt for `due`
+  ([`scheduling.md`](scheduling.md));
+- HELE døgn trekkes fra i **veggtid** — dagen før kl. 09 er kl. 09 også over et
+  sommertidsskifte — alt annet er en absolutt varighet;
+- en veggtid som ikke finnes havner etter hoppet, en som finnes to ganger er
+  den tidligste (som JavaScripts `Date`);
+- en dato som ikke finnes gir ingen forekomst.
+
+Sonen er planens (`notification_prefs.tz`, som enhetene hevder, se «Tidssonen
+planen tilhører»), ellers sonen påminnelsen ble laget i, ellers `Europe/Oslo`.
+«Kl. 09» flytter altså med brukeren, som de lokale alarmene.
+
+### Serveren planlegger og avlyser
+
+Serveren er ENESTE skriver av påminnelsesradene (`remindAt`, `remindDue`,
+`remindStart`). `reminder_plan()` gjør neste forekomst som skal ringe innen 30
+minutter til en planlagt rad i `notifications` — og dermed i web push-utboksen —
+og fjerner planlagte rader som ikke lenger skal ringe. Den kjøres av
+RPC-ene, av `push_tick()` hvert minutt (`reminder_tick()`), og av triggere på
+`cards`/`items`: avkrysning, papirkurv og flyttet frist avlyser eller flytter
+forekomsten **med en gang**, også når endringen kom fra en annen enhet eller en
+KI-assistent. Historikk og «Utsett»-kopier røres aldri. Et objekt som slettes
+for godt gir påminnelsen gravstein; tapt tilgang gir `no_access`.
+
+En påminnelse ringer ikke når (`reason`): objektet mangler (`missing`),
+brukeren har mistet tilgangen (`no_access`), det ikke er noe igjen å gjøre —
+de samme aktivitetsreglene som «Kommende hendelser» (`inactive`), ankeret ikke
+har en verdi (`no_anchor`), eller tidspunktet har passert (`past`).
+`reminder_list` sier dette ærlig (`willFire`, `reason`, `nextAt`, `nextLocal`),
+og `reminder_delivery_status` sier om noe kan levere mens Huskis er LUKKET:
+en assistent skal aldri love et varsel som ikke kommer.
+
+### Ett varsel, ikke to
+
+- **Klienten logger aldri en påminnelse.** `notify_record()` tar bare imot en
+  påminnelsesrad som brukerens egen «Utsett»-kopi.
+- **Web push** leverer serverens rad, som for standardvarslene.
+- **Android** planlegger forekomstene lokalt (`planReminders()` i
+  `notifChannelPlan()`), med NØYAKTIG serverens nøkkel
+  (`type|objekttype|id|ankerverdi|r<id>.<ts>[.<utsatt>]`). Når raden lander i
+  neste pull, er det det samme varselet: et trykk på alarmen undertrykker
+  toasten for den nøkkelen. Appen har ingen web push, så telefonen får ikke en
+  andre levering.
+- **Eldre klienter** får aldri radene: doc-et bærer dem under sin egen nøkkel
+  (`remind_notifications`, `notify_doc_rows()`), mens `notifications` bare har
+  de fire standardtypene.
+
+**Begrensning:** en påminnelse som opprettes mens Android-appen er LUKKET
+(fra en annen enhet eller en KI-assistent) blir en lokal alarm først neste gang
+appen synker. Web push har ikke den begrensningen.
+
+### I appen
+
+- **Tidseditoren** (objektmenyens tidsskuff) har seksjonen «Påminnelser»:
+  hver påminnelse er én rad med hva den er og når den ringer — eller hvorfor
+  ikke — og et fjern-kryss. «Legg til påminnelse …» er én velger med forslag
+  ut fra ankrene objektet HAR (med klokkeslett: ved/15 min/1 time/1 dag før;
+  bare dato: dagen/dagen før/uka før kl. 09), «Velg dato og klokkeslett …» og
+  «Egendefinert …». Uten en enhet med varsler sier seksjonen at påminnelsene
+  bare kommer mens appen er åpen.
+- **Varig lokalt:** påminnelsene og endringer som ikke er bekreftet ligger i
+  kontoens post `hk-reminders:<bruker>` og sendes gjennom operasjonskøen. En
+  påminnelse lagt inn uten nett overlever at appen lukkes. Posten fjernes ved
+  kontosletting.
+- **Varselraden** har bjelle-ikon og tonen til det den gjelder, og «Utsett»
+  virker som for standardvarslene.
 
 ## De eksterne kanalene
 

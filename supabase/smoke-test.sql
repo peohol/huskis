@@ -59,7 +59,7 @@ begin
     'memberships', 'share_invites', 'tombstones',
     'notifications', 'notification_prefs',
     'push_subscriptions', 'push_deliveries', 'device_sessions',
-    'native_notif_devices',
+    'native_notif_devices', 'reminders',
     'migration_log', 'app_config', 'email_send_log'
   ] loop
     if to_regclass('public.' || t) is null then
@@ -227,6 +227,13 @@ begin
     'native_notif_devices:enabled', 'native_notif_devices:created_at',
     'native_notif_devices:seen_at', 'native_notif_devices:revoked_at',
 
+    -- Påminnelsene (docs/varsler.md): skrives kun av reminder_*-RPC-ene og
+    -- leses gjennom get_my_doc(); kolonnene er kontrakten de to deler.
+    'reminders:id', 'reminders:user_id', 'reminders:obj_type', 'reminders:obj_id',
+    'reminders:anchor', 'reminders:at_value', 'reminders:offset_min',
+    'reminders:clock', 'reminders:snooze_ms', 'reminders:tz', 'reminders:ts',
+    'reminders:created_at', 'reminders:updated_at', 'reminders:deleted_at',
+
     'push_deliveries:id', 'push_deliveries:notification_id',
     'push_deliveries:subscription_id', 'push_deliveries:user_id',
     'push_deliveries:due_at', 'push_deliveries:status',
@@ -308,7 +315,7 @@ begin
     'memberships', 'share_invites', 'tombstones',
     'notifications', 'notification_prefs',
     'push_subscriptions', 'push_deliveries', 'device_sessions',
-    'native_notif_devices',
+    'native_notif_devices', 'reminders',
     'migration_log', 'app_config', 'email_send_log'
   ] loop
     select relrowsecurity into paa from pg_class
@@ -436,7 +443,13 @@ begin
     'public.recipe_library_decline(uuid)',
     'public.recipe_library_end(uuid)',
     -- Den automatiske tømmingen av søppelkassene (docs/trash.md).
-    'public.purge_my_expired_trash()'
+    'public.purge_my_expired_trash()',
+    -- Påminnelsene (docs/varsler.md, «Påminnelser»).
+    'public.reminder_upsert(uuid, text, uuid, text, text, integer, text, bigint, text)',
+    'public.reminder_delete(uuid, bigint)',
+    'public.reminder_snooze(uuid, bigint)',
+    'public.reminder_list(text, uuid)',
+    'public.reminder_delivery_status()'
   ] loop
     oid_ := to_regprocedure(fn);
     if oid_ is null then
@@ -520,7 +533,16 @@ begin
     -- fristen fra kontoens metadata. Kjøreplanen kaller den; klienten kan ikke.
     'public.purge_expired_trash(uuid)',
     'public.trash_retention(uuid)',
-    'public.trash_retention_default()'
+    'public.trash_retention_default()',
+    -- Påminnelsene: planleggingen skriver i ANDRES varselhistorikk, og
+    -- vurderingen svarer om vilkårlige påminnelser og objekter.
+    'public.reminder_plan(uuid, uuid[])',
+    'public.reminder_tick()',
+    'public.notify_doc_rows(uuid, boolean)',
+    'public.reminder_eval(public.reminders, bigint)',
+    'public.reminder_json(public.reminders, bigint)',
+    'public.reminder_obj_readable(text, uuid, uuid)',
+    'public.reminder_zone(uuid, text)'
   ] loop
     oid_ := to_regprocedure(fn);
     if oid_ is null then
@@ -735,6 +757,11 @@ begin
     if has_table_privilege('authenticated', 'public.native_notif_devices', t) then
       feil := array_append(feil, 'authenticated KAN ' || t || ' på native_notif_devices (skal kun gå via native_notif_touch())');
     end if;
+    -- Påminnelsene: alt går gjennom RPC-ene, som setter user_id og
+    -- kontrollerer lesetilgangen til objektet.
+    if has_table_privilege('authenticated', 'public.reminders', t) then
+      feil := array_append(feil, 'authenticated KAN ' || t || ' på reminders (skal kun gå via reminder_*())');
+    end if;
   end loop;
   foreach t in array array['public.push_claim(integer, bigint)', 'public.push_report(jsonb)',
                            'public.push_tick()', 'public.push_enqueue(uuid)'] loop
@@ -812,7 +839,7 @@ begin
     'note_versions', 'object_links',
     'memberships', 'share_invites', 'tombstones',
     'notifications', 'notification_prefs', 'push_subscriptions', 'push_deliveries',
-    'device_sessions', 'native_notif_devices', 'recipe_links', 'recipe_library_shares'
+    'device_sessions', 'native_notif_devices', 'reminders', 'recipe_links', 'recipe_library_shares'
   ] loop
     if has_table_privilege('anon', 'public.' || t, 'SELECT') then
       feil := array_append(feil, 'anon har SELECT på public.' || t);

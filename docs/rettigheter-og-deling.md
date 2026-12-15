@@ -693,6 +693,14 @@ Ved rolleendring mellom eier og medlem flyttes området mellom seksjonene, og
 plasseres sist i den nye seksjonen dersom ingen tidligere personlig posisjon
 finnes der.
 
+**Påminnelser** er også personlige (`reminders`, `docs/varsler.md`): hvem som
+helst som kan LESE en liste, kategori eller et listepunkt kan ha sine egne
+påminnelser på det, også på delt og skrivebeskyttet innhold. Ingen andre ser
+dem, og de gir ingen tilgang. Tabellen er låst og nås bare gjennom RPC-ene, som
+krever `can_read` både ved opprettelse og ved hver levering: mister brukeren
+tilgangen, slutter påminnelsen å ringe (`no_access`) og bærer ikke lenger
+objektets navn. Kontosletting tar dem med seg.
+
 ---
 
 ## 13. Migrering av gamle direkte listedelinger
