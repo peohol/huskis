@@ -163,4 +163,40 @@ Deno.test('påminnelser: bare Android-bakgrunnshenting — «innen ca. et kvarte
   eq(delivery({ ...st, closedDelivery: false, androidBackground: 0 }, null).push_when_closed, false, 'ingen kanal');
 });
 
+Deno.test('påminnelser: flere endringer av samme påminnelse i ett kall angres som én', opts, async () => {
+  const { c, tannlege } = await oppsett('pm-samlet');
+  const rid = (await sett(c.access, { target_id: tannlege, relative_to: 'due', minutes_before: 30 })).results[0].id;
+  const to = await tool(c.access, 'manage_reminders', { operations: [
+    { op: 'set', reminder_id: rid, relative_to: 'due', minutes_before: 60 },
+    { op: 'set', reminder_id: rid, relative_to: 'due', minutes_before: 90 },
+  ] });
+  assert(!to.isError, json(to));
+  const und = await tool(c.access, 'undo_agent_action', {});
+  assert(!und.isError, 'ingen falsk konflikt: ' + json(und));
+  eq((await tool(c.access, 'get_reminders', { target_id: tannlege })).reminders[0].next_local, '2030-03-10T11:30', 'tilbake til før kallet');
+});
+
+Deno.test('påminnelser: angringen låser før den sjekker — en samtidig endring fra brukeren går ikke tapt', opts, async () => {
+  const { u, c, tannlege } = await oppsett('pm-lås');
+  const rid = (await sett(c.access, { target_id: tannlege, relative_to: 'due', minutes_before: 30 })).results[0].id;
+  // Brukerens økt holder påminnelsens lås mens angringen starter …
+  const holdt = sql.begin(async (t: any) => {
+    await t`select set_config('request.jwt.claim.sub', ${u}, true), set_config('request.jwt.claims', ${json({ sub: u, role: 'authenticated' })}, true)`;
+    await t.unsafe('set local role authenticated');
+    await t`select pg_advisory_xact_lock(hashtextextended('reminder:' || ${rid}::text, 0))`;
+    // … og venter til angringen står i kø på den samme låsen.
+    for (let i = 0; i < 100; i++) {
+      const v = await sql`select count(*)::int as n from pg_locks where locktype = 'advisory' and not granted`;
+      if (v[0].n > 0) break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    await t`select public.reminder_upsert(${rid}::uuid, 'item', ${tannlege}::uuid, 'due', null, 45, null, null, null)`;
+  });
+  const angring = tool(c.access, 'undo_agent_action', {});
+  await holdt;
+  const und = await angring;
+  eq(und.error?.code, 'undo_conflict', 'brukerens endring ble sett: ' + json(und));
+  eq((await tool(c.access, 'get_reminders', { target_id: tannlege })).reminders[0]?.next_local, '2030-03-10T11:15', 'brukerens 45 min står');
+});
+
 Deno.test('rydd', opts, async () => { await closeDb(); await sql.end(); });

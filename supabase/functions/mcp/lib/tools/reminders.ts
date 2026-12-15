@@ -39,6 +39,21 @@ export async function upsertReminder(w: Ctx['w'], id: string, objType: string, o
 }
 export const deleteReminder = (w: Ctx['w'], id: string) => w.rpc('reminder_delete', [id, null], ['uuid', 'bigint']);
 export const snoozeReminder = (w: Ctx['w'], id: string, ms: number | null) => w.rpc('reminder_snooze', [id, ms], ['uuid', 'bigint']);
+/**
+ * Den samme transaksjonslåsen som RPC-ene tar for én påminnelse. Tatt FØR
+ * påminnelsen leses, så en kontroll av stempelet og skrivingen etter den er
+ * atomiske: en samtidig endring venter, eller er allerede synlig.
+ */
+export async function lockReminder(w: Ctx['w'], id: string): Promise<void> {
+  await w.t.unsafe(`select pg_advisory_xact_lock(hashtextextended('reminder:' || $1::text, 0))`, [id]);
+}
+
+/** Én påminnelse, låst og fersk — eller undefined. */
+export async function lockedReminder(w: Ctx['w'], id: string, objType: string | null = null, objId: string | null = null): Promise<Row | undefined> {
+  await lockReminder(w, id);
+  return (await listReminders(w, objType, objId)).find((r) => r.id === id);
+}
+
 export async function listReminders(w: Ctx['w'], objType: string | null = null, objId: string | null = null): Promise<Row[]> {
   return ((await w.rpc('reminder_list', [objType, objId], ['text', 'uuid'])) || []) as unknown as Row[];
 }
@@ -179,13 +194,24 @@ const manageReminders: ToolDef = {
       if (!isUuid(id)) fail('invalid', 'Ugyldig reminder_id. Bruk en id fra get_reminders eller et tidligere svar.');
       if (!loaded) for (const r of await listReminders(ctx.w)) mine.set(String(r.id), r);
       loaded = true;
-      const r = mine.get(String(id));
-      const o = r && targetOf(m, r);
-      if (!r || !o) fail('not_found', 'Fant ikke påminnelsen, eller denne tilkoblingen har ikke tilgang til objektet den hører til.');
+      const seen = mine.get(String(id));
+      const o = seen && targetOf(m, seen);
+      if (!seen || !o) fail('not_found', 'Fant ikke påminnelsen, eller denne tilkoblingen har ikke tilgang til objektet den hører til.');
+      // Låst og lest på nytt: før-verdien til angringen er den som faktisk overskrives.
+      const r = await lockedReminder(ctx.w, String(id), seen!.objType, o!.id);
+      if (!r) fail('not_found', 'Fant ikke påminnelsen.');
       return { r: r!, o: o! };
     };
+    /** Én angreoppføring per påminnelse og kall: den FØRSTE før-verdien og det SISTE stempelet. */
     const record = (o: Obj, entry: Row, role: string, r: Row | null) => {
-      ctx.w.undo.push({ op: 'reminder', obj: o.id, objType: OBJ_TYPE[o.type]!, ...entry } as never);
+      const prev = ctx.w.undo.find((u) => u.op === 'reminder' && u.id === entry.id) as Row | undefined;
+      if (prev) {
+        prev.ts = entry.ts;
+        // Laget og slettet i det samme kallet: ingenting å angre.
+        if (prev.before === null && prev.ts === null) ctx.w.undo.splice(ctx.w.undo.indexOf(prev as never), 1);
+      } else {
+        ctx.w.undo.push({ op: 'reminder', obj: o.id, objType: OBJ_TYPE[o.type]!, ...entry } as never);
+      }
       ctx.w.touch(TABLE_OF[o.type], o.id, o.name, role);
       if (r) mine.set(String(r.id), r);
     };

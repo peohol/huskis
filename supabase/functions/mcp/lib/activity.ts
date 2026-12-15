@@ -16,7 +16,7 @@ import { TABLE_NAME, type Row } from './model.ts';
 import { type UndoEntry, Writer } from './write.ts';
 import { loadNote, writeNote } from './notes.ts';
 import { ToolError } from './util.ts';
-import { deleteReminder, listReminders, snoozeReminder, upsertReminder } from './tools/reminders.ts';
+import { deleteReminder, lockedReminder, snoozeReminder, upsertReminder } from './tools/reminders.ts';
 
 const STAMP: Row = { content: ['ts', 'org'], pos: ['pos_ts', 'pos_org'], lab: ['lab_ts', 'lab_org'] };
 
@@ -274,7 +274,8 @@ async function undoReminder(w: Writer, e: Row): Promise<boolean> {
     cur = (await upsertReminder(w, id, e.objType, e.obj, b as never)).reminder;
     if (future(b!.snoozeMs)) cur = (await snoozeReminder(w, id, future(b!.snoozeMs))).reminder;
   } else {
-    cur = (await listReminders(w, e.objType, e.obj)).find((r) => r.id === e.id);
+    // Låst før stempelet sjekkes: en samtidig endring fra brukeren kan ikke smette imellom.
+    cur = await lockedReminder(w, e.id, e.objType, e.obj);
     if (!cur || Number(cur.ts) !== Number(e.ts)) return false;
     if (!b) {
       await deleteReminder(w, e.id);
