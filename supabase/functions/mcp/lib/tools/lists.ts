@@ -5,7 +5,7 @@ import type { ExtType, Obj, Row } from '../model.ts';
 import { S } from '../shared.ts';
 import { fail } from '../util.ts';
 import {
-  checkDue, cleanName, ID, MAX_BATCH, mutating, need, normText, normTime, POSITION, posIn,
+  checkDue, cleanName, CONFIRM, confirmExposure, exposure, ID, MAX_BATCH, mutating, need, normText, normTime, POSITION, posIn,
   REQUEST_ID, resolvePref, siblings, TIME, userTz,
 } from './common.ts';
 
@@ -192,6 +192,7 @@ const manageItems: ToolDef = {
     "Gjør mange endringer i én liste i én operasjon (alt eller ingenting). Velg lista med list_id, eller list: 'shopping'/'todo' for brukerens standardlister.",
     "add: legg til punkter (tekst eller objekt med category, due, start, responsible). Dubletter: et punkt som allerede står åpent på lista legges ikke til på nytt (meldes i already_on_list); et avkrysset punkt med samme tekst tas fram igjen (reactivated). Lignende punkter (flertall/entall o.l.) legges til, men meldes i possible_duplicates — spør brukeren, ikke slå sammen selv. on_duplicate: 'add' legger til uansett.",
     "operations: { op: 'update', id, text?, done?, due?, start?, responsible?, category? } · { op: 'check' | 'uncheck', id } · { op: 'move', id, to_list_id?, category? (navn/id, null = ut av kategori), position? } · { op: 'delete', id } (til søppelkassen) · { op: 'add_category', name, position? } · { op: 'rename_category', id, name } · { op: 'dissolve_category', id } (punktene blir stående i lista, kategorien forsvinner).",
+    'Flytting til en liste som gjør punktene synlige for flere (delt innhold), krever bekreftelse (confirmation_required).',
   ].join('\n'),
   inputSchema: {
     type: 'object',
@@ -213,6 +214,7 @@ const manageItems: ToolDef = {
           required: ['op'],
         },
       },
+      confirm_token: CONFIRM,
       request_id: REQUEST_ID,
     },
     additionalProperties: false,
@@ -220,6 +222,12 @@ const manageItems: ToolDef = {
   annotations: { ...mutating, destructiveHint: true, idempotentHint: false }, perm: null, mutating: true,
   async run(ctx, a) {
     const list = await resolveList(ctx, a);
+    // Flytting til en liste flere ser, krever bekreftelse — før noe skrives.
+    const m0 = await ctx.model();
+    const c = await confirmExposure(ctx, { list: list.id, operations: a.operations || [] },
+      (a.operations || []).filter((op: Row) => op.op === 'move' && op.to_list_id && op.to_list_id !== list.id)
+        .map((op: Row) => exposure(m0, 'move', need(m0, op.id, ['item', 'item_category']), need(m0, op.to_list_id, ['list']))));
+    if (c) return c;
     const report = { added: [] as Row[], already_on_list: [] as Row[], reactivated: [] as Row[], possible_duplicates: [] as Row[], changed: [] as Row[] };
     if ((a.add || []).length) ctx.need('create');
     for (const it of a.add || []) {

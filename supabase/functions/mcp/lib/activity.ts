@@ -7,7 +7,10 @@
 // ingenting; `partial` angrer det som kan angres og lister resten.
 //
 // Angringen kjører SOM brukeren, så rettighetene sjekkes på nytt: har brukeren
-// mistet tilgangen siden, går det ikke.
+// mistet tilgangen siden, går det ikke. Fra en assistent (`guard`) gjelder i
+// tillegg tilkoblingens GJELDENDE fullmakter og avgrensning: bare egne
+// handlinger, bare objekter tilkoblingen ser nå (også det en flytting skulle
+// tilbake til), og angring av en oppretting eller sletting krever «slette».
 import { asUser, type Sql } from './db.ts';
 import { TABLE_NAME, type Row } from './model.ts';
 import { type UndoEntry, Writer } from './write.ts';
@@ -16,9 +19,19 @@ import { ToolError } from './util.ts';
 
 const STAMP: Row = { content: ['ts', 'org'], pos: ['pos_ts', 'pos_org'], lab: ['lab_ts', 'lab_org'] };
 
-export async function undoActivity(t: Sql, uid: string, activityId: string, opts: { partial?: boolean; grantId?: string | null; label?: string } = {}): Promise<Row> {
+export type UndoGuard = {
+  /** Kaster om tilkoblingen mangler fullmakten nå. */
+  need(perm: 'edit' | 'delete'): void;
+  /** Ser tilkoblingen dette objektet nå (innenfor avgrensningen, delt innhold bare med «shared»)? */
+  sees(id: string): boolean;
+};
+
+export async function undoActivity(t: Sql, uid: string, activityId: string,
+  opts: { partial?: boolean; grantId?: string | null; label?: string; guard?: UndoGuard } = {}): Promise<Row> {
+  const g = opts.guard;
   const rows = await t`select * from public.mcp_activity
                         where id = ${activityId} and user_id = ${uid}
+                          and (${!g}::boolean or grant_id = ${opts.grantId ?? null})
                           and created_at > now() - interval '30 days' for update`;
   const a = rows[0];
   if (!a) throw new ToolError('not_found', 'Fant ikke handlingen i aktivitetsloggen.');
@@ -40,6 +53,14 @@ export async function undoActivity(t: Sql, uid: string, activityId: string, opts
       if (handled.has(i)) continue;
       const e = entries[i] as Row;
       try {
+        if (g) {
+          // Hvert objekt oppføringen rører — og hver forelder den skulle flyttes tilbake til.
+          const ids = e.op === 'link' ? [e.row.note, e.row.list]
+            : [e.id, ...Object.entries(e.before || {}).filter(([c, v]) => c.endsWith('_id') && v).map(([, v]) => v)];
+          if (ids.some((id) => !g.sees(String(id)))) { conflicts.push({ id: null, reason: 'outside_access' }); continue; }
+          g.need(e.op === 'insert' || (e.op === 'update' && e.reg === 'content' && 'trashed' in (e.before || {}) &&
+            !!(await lockOrNull(sp, e.table, e.id))?.trashed !== !!e.before.trashed) ? 'delete' : 'edit');
+        }
         if (e.op === 'note_version') {
           // Notatinnholdet: tilbake til bildet tatt før agentens endring —
           // gjennom CRDT-en, som alle andre skrivinger.
@@ -92,7 +113,7 @@ export async function undoActivity(t: Sql, uid: string, activityId: string, opts
           done++;
         }
       } catch (err) {
-        if (err instanceof ToolError) { conflicts.push({ id: e.id, reason: err.code, message: err.message }); continue; }
+        if (err instanceof ToolError && err.code !== 'permission_missing') { conflicts.push({ id: e.id, reason: err.code, message: err.message }); continue; }
         throw err;
       }
     }

@@ -8,13 +8,15 @@ import { getPrefs, mutating, need, PREF_LABEL, PREF_TYPES, REQUEST_ID } from './
 const undo: ToolDef = {
   name: 'undo_agent_action',
   title: 'Angre en agenthandling',
-  description: 'Angrer en hel handling en KI-assistent har gjort (alt det ene verktøykallet endret). Uten activity_id angres den siste handlingen fra denne tilkoblingen som kan angres. Har brukeren eller andre endret det samme siden, angres ingenting og du får en liste over konfliktene; partial: true angrer da det som går.',
+  description: 'Angrer en hel handling DENNE tilkoblingen har gjort (alt det ene verktøykallet endret), innenfor tilkoblingens nåværende fullmakter og avgrensning. Uten activity_id angres den siste handlingen som kan angres. Har brukeren eller andre endret det samme siden, angres ingenting og du får en liste over konfliktene; partial: true angrer da det som går.',
   inputSchema: {
     type: 'object',
     properties: { activity_id: { type: 'string' }, partial: { type: 'boolean' }, request_id: REQUEST_ID },
     additionalProperties: false,
   },
   annotations: { ...mutating, destructiveHint: true, idempotentHint: false }, perm: null, mutating: true,
+  // «Angre den siste» to ganger på rad er to angringer, ikke et gjentatt kall.
+  autoDedupe: false,
   async run(ctx, a) {
     let id = a.activity_id;
     if (id !== undefined && !isUuid(id)) fail('invalid', 'Ugyldig activity_id.');
@@ -25,8 +27,12 @@ const undo: ToolDef = {
       if (!r[0]) fail('nothing_to_undo', 'Fant ingen handling fra denne tilkoblingen som kan angres.');
       id = r[0].id;
     }
+    // Tilkoblingens fullmakter og avgrensning slik de er NÅ — ikke da handlingen ble gjort.
+    ctx.need('edit');
+    const m = await ctx.model();
+    const guard = { need: (p: string) => ctx.need(p), sees: (oid: string) => !!m.get(oid) };
     // Angringen gjør selv rollebyttet til brukeren og fører sin egen aktivitetsrad.
-    const out = await ctx.system(() => undoActivity(ctx.t, ctx.uid, id, { partial: !!a.partial, grantId: ctx.grant.id, label: ctx.grant.label }));
+    const out = await ctx.system(() => undoActivity(ctx.t, ctx.uid, id, { partial: !!a.partial, grantId: ctx.grant.id, label: ctx.grant.label, guard }));
     ctx.refresh();
     return out;
   },

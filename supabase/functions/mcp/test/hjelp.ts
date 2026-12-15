@@ -25,9 +25,11 @@ export async function asUser(uid: string, fn: (t: any) => Promise<any>): Promise
 }
 
 /** Full OAuth-flyt: registrering, autorisasjon, samtykke som brukeren, token. */
+let klienter = 0;
 export async function connect(uid: string, perms = ['read', 'create', 'edit', 'delete', 'shared'], scope: unknown[] = [], name = 'Testassistent') {
   const redirect = 'https://klient.test/callback';
-  const reg = await call('POST', '/mcp/oauth/register', { redirect_uris: [redirect], client_name: name });
+  // Hver testklient fra sin egen adresse: registreringens takt per IP testes for seg (oauth.test.ts).
+  const reg = await call('POST', '/mcp/oauth/register', { redirect_uris: [redirect], client_name: name }, { 'x-real-ip': '10.0.' + (++klienter >> 8 & 255) + '.' + (klienter & 255) });
   if (reg.status !== 201) throw new Error('register ' + reg.status + JSON.stringify(reg.body));
   const clientId = reg.body.client_id;
   const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));

@@ -127,6 +127,25 @@ export class Writer {
    * register som IKKE er med i `patch`, skrives med sin nåværende verdi (raden
    * er låst, så verdien er fersk). Kaster `forbidden` om databasen avviste.
    */
+  /**
+   * Én angreoppføring per register og rad i et kall: skrives det samme
+   * registeret flere ganger, beholdes førverdien fra FØR kallet og stempelet
+   * fra den SISTE skrivingen — ellers ville angringen sett sitt eget
+   * mellomstempel som en konflikt. En rad kallet selv laget, angres ved å
+   * legges i søppelkassen; da følger bare innholdsstempelet med.
+   */
+  private recordUpdate(table: Table, id: string, reg: 'content' | 'pos' | 'lab', cur: Row, ts: number) {
+    const ins = this.undo.find((e) => e.op === 'insert' && e.table === table && e.id === id) as Row | undefined;
+    if (ins) { if (reg === 'content') ins.ts = ts; return; }
+    const prev = this.undo.find((e) => e.op === 'update' && e.table === table && e.id === id && e.reg === reg) as Row | undefined;
+    if (prev) { prev.ts = ts; prev.org = this.org; return; }
+    const [tc, oc] = STAMP[reg];
+    const before: Row = {};
+    for (const c of REGISTERS[table][reg]) before[c] = cur[c];
+    before[tc] = cur[tc]; before[oc] = cur[oc];
+    this.undo.push({ op: 'update', table, id, reg, before, ts, org: this.org });
+  }
+
   async update(table: Table, id: string, patch: Row, role = 'updated', cur?: Row): Promise<Row> {
     cur = cur || await this.lock(table, id);
     const regs = (Object.keys(REGISTERS[table]) as ('content' | 'pos' | 'lab')[])
@@ -143,10 +162,7 @@ export class Writer {
       stamps[r] = ts;
       for (const c of REGISTERS[table][r]) if (c in patch) set[c] = patch[c];
       set[tc] = ts; set[oc] = this.org;
-      const before: Row = {};
-      for (const c of REGISTERS[table][r]) before[c] = cur[c];
-      before[tc] = cur[tc]; before[oc] = cur[oc];
-      this.undo.push({ op: 'update', table, id, reg: r, before, ts, org: this.org });
+      this.recordUpdate(table, id, r, cur, ts);
     }
     const cols = Object.keys(set);
     const vals = cols.map((c) => set[c]);

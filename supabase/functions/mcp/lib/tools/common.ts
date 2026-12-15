@@ -233,6 +233,23 @@ export function audienceChanges(m: Model, o: Obj, target: Obj): boolean {
   return from !== to && to !== 'private';
 }
 
+/** Én oppføring i forhåndsvisningen når en flytting/overføring gjør innhold synlig for flere — ellers null. */
+export function exposure(m: Model, op: string, o: Obj, target: Obj): Row | null {
+  return audienceChanges(m, o, target)
+    ? { op, object: m.ref(o), to: m.ref(target), reason: 'Innholdet blir synlig for dem som har tilgang til målet.' }
+    : null;
+}
+
+/**
+ * Felles regel for alle verktøy som flytter eller overfører innhold: gjør det
+ * innhold synlig for flere, kreves brukerens bekreftelse FØR noe skrives —
+ * uansett hvilket verktøy assistenten velger.
+ */
+export async function confirmExposure(ctx: Ctx, op: unknown, risky: (Row | null)[]): Promise<Row | null> {
+  const changes = risky.filter(Boolean) as Row[];
+  return changes.length ? await ctx.confirm(op, { changes }) : null;
+}
+
 // ---------------------------------------------------------------- tilgjengelige handlinger
 
 /** Rettighetene brukeren har på objektet (databasens egne capability-funksjoner) snittet med tilkoblingens fullmakter. */

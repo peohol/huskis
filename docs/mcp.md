@@ -148,16 +148,23 @@ veiledningen.
 ## Bekreftelser, idempotens og angring
 
 - **Bekreftelse:** sletting av beholdere med innhold, over 25 objekter, når
-  søppelkassen tømmes innen en time, eller når delt innhold berøres; flytting
-  eller kopiering som endrer hvem som ser innholdet. Svaret er
+  søppelkassen tømmes innen en time, eller når delt innhold berøres; flytting,
+  kopiering eller overføring (også listepunkter og idéer) som gjør innhold
+  synlig for flere. Regelen bor ett sted (`confirmExposure` i
+  `lib/tools/common.ts`) og gjelder uansett hvilket verktøy som brukes. Svaret er
   `status: confirmation_required` med en forhåndsvisning og et `confirm_token`
   (15 min, bundet til tilkoblingen, verktøyet og argumentene). Et oppdiktet
   eller gjenbrukt token avvises.
 - **Idempotens:** `request_id` gir samme svar ved et nytt forsøk i 24 timer;
-  identiske kall innen 60 s uten `request_id` slås også sammen.
+  identiske kall innen 60 s uten `request_id` slås også sammen — unntatt
+  `undo_agent_action`, der «angre den siste» to ganger er to angringer.
 - **Aktivitet og angring:** hvert skrivende kall logges i `mcp_activity` med
-  sammendrag, objekter og angredata (30 dager). Angring kjører som brukeren
-  og nekter å overskrive nyere endringer; da tilbys en delvis angring. Angredata
+  sammendrag, objekter og angredata (30 dager), én oppføring per register og
+  rad selv om kallet skrev det flere ganger. Angring kjører som brukeren og
+  nekter å overskrive nyere endringer; da tilbys en delvis angring. Fra en
+  assistent gjelder i tillegg tilkoblingens fullmakter og avgrensning slik de
+  er NÅ: bare egne handlinger, bare objekter (og tidligere plasseringer)
+  tilkoblingen ser, og «slette» for å angre en oppretting eller sletting. Angredata
   fjernes når objektet slettes for godt.
 
 ## Sikkerhet

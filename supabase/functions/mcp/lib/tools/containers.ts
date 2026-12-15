@@ -6,7 +6,7 @@ import type { ExtType, Obj, Row, Table } from '../model.ts';
 import { fail } from '../util.ts';
 import { loadNote } from '../notes.ts';
 import {
-  audience, audienceChanges, checkDue, cleanName, CONFIRM, ID, MAX_BATCH, mutating, need, POSITION, posIn,
+  audience, checkDue, cleanName, CONFIRM, confirmExposure, exposure, ID, MAX_BATCH, mutating, need, POSITION, posIn,
   REQUEST_ID, resolvePref, siblings, TYPE_LABEL,
 } from './common.ts';
 import { dissolveCategory } from './lists.ts';
@@ -300,14 +300,12 @@ const organize: ToolDef = {
   async run(ctx, a) {
     // Først: trenger noe av dette en bekreftelse? (alt sjekkes før noe skrives)
     const m0 = await ctx.model();
-    const risky: Row[] = [];
+    const risky: (Row | null)[] = [];
     for (const op of a.operations) {
       if ((op.op === 'move' || op.op === 'copy') && op.to_id && op.to_id !== 'ideas') {
         const o = need(m0, op.id);
         const t = need(m0, op.to_id);
-        if (audienceChanges(m0, o, t)) {
-          risky.push({ op: op.op, object: m0.ref(o), to: m0.ref(t), reason: 'Innholdet blir synlig for dem som har tilgang til målet.' });
-        }
+        risky.push(exposure(m0, op.op, o, t));
         if (op.op === 'move' && o.type === 'folder') {
           const area = t.type === 'folder_category' ? m0.objs.get(t.parent!) : t;
           const from = m0.objs.get(o.parent!);
@@ -317,10 +315,8 @@ const organize: ToolDef = {
         }
       }
     }
-    if (risky.length) {
-      const c = await ctx.confirm(a.operations, { changes: risky });
-      if (c) return c;
-    }
+    const c = await confirmExposure(ctx, a.operations, risky);
+    if (c) return c;
     const results: Row[] = [];
     for (const op of a.operations) {
       const m = await ctx.model();

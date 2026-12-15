@@ -4,7 +4,9 @@ import type { Ctx, ToolDef } from '../mcp.ts';
 import type { Obj, Row } from '../model.ts';
 import { fail } from '../util.ts';
 import { flatOfMarkdown, fromFlat, loadNote, toFlat, writeNote } from '../notes.ts';
-import { cleanName, ID, MAX_BATCH, mutating, need, normText, POSITION, posIn, REQUEST_ID, resolvePref, siblings } from './common.ts';
+import {
+  cleanName, CONFIRM, confirmExposure, exposure, ID, MAX_BATCH, mutating, need, normText, POSITION, posIn, REQUEST_ID, resolvePref, siblings,
+} from './common.ts';
 import { addItem, dissolveCategory } from './lists.ts';
 
 function ideasAllowed(ctx: Ctx) {
@@ -31,6 +33,7 @@ const manageIdeas: ToolDef = {
     "{ op: 'add', text, category? (navn/id; opprettes om den mangler), position? } · { op: 'update', id, text } · { op: 'move', id, category (null = ut av kategori), position? } · { op: 'delete', id } · { op: 'add_category', name } · { op: 'dissolve_category', id }",
     "{ op: 'transfer_to_list', id, list_id? | list: 'shopping'|'todo', keep? } — blir et listepunkt; idéen legges i søppelkassen med mindre keep er satt.",
     "{ op: 'transfer_to_note', id, note_id? (legges til sist i notatet) | notebook_id?/shelf_id? (nytt notat), keep? }",
+    'En overføring til en liste eller et notat andre ser (delt innhold), krever bekreftelse (confirmation_required).',
   ].join('\n'),
   inputSchema: {
     type: 'object',
@@ -48,6 +51,7 @@ const manageIdeas: ToolDef = {
           required: ['op'],
         },
       },
+      confirm_token: CONFIRM,
       request_id: REQUEST_ID,
     },
     required: ['operations'], additionalProperties: false,
@@ -55,6 +59,22 @@ const manageIdeas: ToolDef = {
   annotations: { ...mutating, destructiveHint: true, idempotentHint: false }, perm: null, mutating: true,
   async run(ctx, a) {
     ideasAllowed(ctx);
+    // Idéene er private: en overføring dit andre ser, krever bekreftelse — før noe skrives.
+    const m0 = await ctx.model();
+    const risky: (Row | null)[] = [];
+    for (const op of a.operations) {
+      if (op.op !== 'transfer_to_list' && op.op !== 'transfer_to_note') continue;
+      const o = need(m0, op.id, ['idea']);
+      const target = op.op === 'transfer_to_list'
+        ? (op.list_id ? need(m0, op.list_id, ['list']) : await resolvePref(ctx, op.list === 'todo' ? 'todo_list' : 'shopping_list', false))
+        : op.note_id ? need(m0, op.note_id, ['note'])
+        : op.notebook_id ? need(m0, op.notebook_id, ['notebook'])
+        : op.shelf_id ? need(m0, op.shelf_id, ['shelf'])
+        : (await resolvePref(ctx, 'note_folder', false)) || (await resolvePref(ctx, 'note_project', false));
+      if (target) risky.push(exposure(m0, op.op, o, target));
+    }
+    const c = await confirmExposure(ctx, a.operations, risky);
+    if (c) return c;
     const out: Row[] = [];
     for (const op of a.operations) {
       const m = await ctx.model();

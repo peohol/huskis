@@ -45,6 +45,8 @@ export type ToolDef = {
   annotations: { readOnlyHint?: boolean; destructiveHint?: boolean; idempotentHint?: boolean; openWorldHint?: boolean };
   perm: string | null;              // fullmakten kallet krever i tillegg til 'read'
   mutating: boolean;
+  /** false: like argumenter betyr ikke samme handling (f.eks. «angre den siste»), så bare request_id gir idempotens. */
+  autoDedupe?: boolean;
   run(ctx: Ctx, args: Row): Promise<Row>;
 };
 
@@ -201,8 +203,8 @@ export async function callTool(def: ToolDef, args: Row, tokenHash: string, iss: 
       // Idempotens: et gjentatt kall gir det lagrede svaret, ikke en ny jobb.
       let key: string | null = null;
       let explicit = false;
-      if (def.mutating) {
-        const rid = typeof args.request_id === 'string' ? args.request_id.slice(0, 200) : '';
+      const rid = typeof args.request_id === 'string' ? args.request_id.slice(0, 200) : '';
+      if (def.mutating && (rid || def.autoDedupe !== false)) {
         explicit = !!rid;
         const rest = { ...args }; delete rest.request_id; delete rest.confirm_token;
         key = await sha256Hex(def.name + '\n' + (rid ? 'rid:' + rid : stableJson(rest)));
