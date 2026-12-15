@@ -283,12 +283,18 @@ samme nested `state` som før; synken går slik (`cloudCycle`):
    finnes begge steder; et NOTATDOKUMENT flettes som ÉN verdi på
    innholdsregisteret, men det er PROJEKSJONEN som flettes der — selve
    dokumentet er en CRDT med sin egen logg, og den går ikke gjennom fletteren i
-   det hele tatt (se «Samskriving i ett notat» under); en
+   det hele tatt (se «Samskriving i ett notat» under); et OPPSKRIFTSDOKUMENT
+   flettes derimot tre-veis, linje for linje, mot radens base
+   (`mergeRecipeContent` → `RECIPE.mergeRecipe`), og en oppdatering bærer
+   stempelet til serverversjonen den er flettet mot (`recipe_base`) —
+   [`oppskrifter.md`](oppskrifter.md), «Samtidige endringer»; en
    KOBLING har ingen felter å flette (`mergeLink` tar serverens rad uendret),
    så den skriver aldri en update — der er det gravsteinene som avgjør;
    eksistens avgjøres 3-veis (base skiller «lokalt slettet» fra
    «fjern-opprettet»). `opts` bærer de tre vaktene under (gravsteiner, kjent
-   base, fremmede rader).
+   base, fremmede rader). For en oppskrift er basen den siste versjonen
+   serveren har BEKREFTET å ha tatt imot fra oss (`ackRecipeWrite`), lagret
+   sammen med resten av basen.
 3. **Push**: rad-CRUD (`insert`/`update`/`delete`) mot tabellene for radene der
    vår tilstand vant. Serveren håndhever RLS + felt-LWW (BEFORE UPDATE-
    triggere), så klienten stempler bare registrene som før og lar serveren

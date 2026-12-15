@@ -1506,6 +1506,13 @@
                             'There is nowhere else to move it.'],
     'recipes.copyText':    ['Kopier som tekst', 'Copy as text'],
     'recipes.copied':      ['Oppskriften er kopiert.', 'The recipe was copied.'],
+    /* Historikken for en oppskrift er notatenes (docs/oppskrifter.md,
+       «Historikk»); bare tekstene som nevner hva objektet er, er egne. */
+    'recipes.historyEmpty': ['Ingen tidligere versjoner ennå. Huskis tar vare på oppskriften når du redigerer den, og når noen andre skriver over den.',
+                             'No earlier versions yet. Huskis keeps track of the recipe when you edit it, and when someone else writes over it.'],
+    'recipes.historyNoText': ['tom oppskrift', 'empty recipe'],
+    'recipes.historyNoBefore': ['Fikk ikke lagret oppskriften slik den er nå, så ingenting ble gjenopprettet. Prøv igjen.',
+                                'Could not save the recipe as it is now, so nothing was restored. Try again.'],
     'recipes.dissolveChapter':     ['Løs opp kapittelet', 'Dissolve the chapter'],
     'recipes.dissolveChapterHint': ['Oppskriftene blir liggende rett i kokeboken',
                                     'The recipes stay directly in the cookbook'],

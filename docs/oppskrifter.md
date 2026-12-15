@@ -82,9 +82,10 @@ Line = ingrediens: { id, q, q2, f, qs, u, t }
   «2–3»), atskilt fra enheten (`u`) og navnet (`t`). `f` sier at mengden ble
   skrevet som brøk. En mengde som ikke er et tall («en klype») ligger i `qs` og
   skaleres aldri.
-- Dokumentet rir på innholdsregisteret (`ts`/`org`) sammen med tittelen: to
-  samtidige redigeringer av den SAMME oppskriften gir én vinner per dokument.
-  Oppskrifter har ingen samskriving eller historikk slik notatene har.
+- Dokumentet rir på innholdsregisteret (`ts`/`org`) sammen med tittelen. To
+  samtidige redigeringer av den SAMME oppskriften flettes linje for linje — se
+  «Samtidige endringer». Oppskrifter har ingen sanntids samskriving slik
+  notatene har, men de har den samme historikken.
 - `sanitizeRecipe()` normaliserer alt som kommer inn (synk, offentlig svar) og
   er deterministisk: to kjøringer på samme dokument gir byte-likt svar.
 
@@ -107,6 +108,70 @@ den som de andre underinndelingenes.
 
 Rekkefølgen bevares: å løse opp en underinndeling legger linjene først i
 `items`, nøyaktig der de stod i lesestrømmen.
+
+## Samtidige endringer
+
+To personer (eller to enheter) som redigerer den samme oppskriften, skal ikke
+kunne ta hverandres arbeid. Det sikres i tre lag:
+
+**1. Flettingen** (`mergeRecipe(base, a, b)` i `recipe-core.js` — delt kode, så
+alt som fletter oppskrifter bruker den samme regelen). Appens synk fletter oppskriften TRE-VEIS mot
+serverversjonen den sist flettet mot (`mergeRecipeContent` i `reconcile`):
+
+- Linjene og underinndelingene har egne id-er og flettes hver for seg, og hver
+  ingredienslinje FELT FOR FELT: mengden med enheten (ett felt, så «3 dl» mot
+  «2 l» aldri blir «3 l») og navnet. To
+  endringer i ulike linjer — eller ulike felt i samme linje — overlever begge.
+- Endret begge det SAMME feltet til hver sin verdi, står den nyeste versjonen
+  av linjen, og den andre står som en egen linje rett under. Brukeren ser begge
+  og sletter den som skal bort. Id-en er avledet av innholdet, så alle enheter
+  lager den samme linjen, og en fletting lager den aldri på nytt.
+- En endring vinner over en sletting: en linje som er slettet på den ene siden
+  og endret på den andre, blir stående. En underinndeling som er slettet på den
+  ene siden, blir stående hvis den andre har gitt den nytt navn eller lagt en
+  linje i den — men bare med det som er nytt.
+- Beskrivelsen begge skrev om, blir begge tekstene etter hverandre.
+- Den som stokket om en liste, bestemmer rekkefølgen; nye linjer settes inn
+  etter naboen de hadde.
+- Tittelen, porsjonstallet og navnet på en underinndeling er én verdi: der
+  vinner den nyeste, og den tapende versjonen legges i historikken. Kutter
+  grensene noe av det flettede (to lange beskrivelser, for mange linjer),
+  legges begge versjonene der. Versjonen legges FØR resultatet tas i bruk i
+  enhetens varige kø av historikkbilder (`keepLosingRecipes`, den samme køen som
+  notatenes strandede utkast), og slippes først når serveren har bekreftet den.
+  Sier enhetens lagring nei, venter synk-runden.
+- Er resultatet noe ingen av sidene hadde, stemples raden nyere enn begge.
+- Utgangspunktet (basen) er den siste versjonen enheten VET at serveren tok imot:
+  svarer serveren på en skriving med vårt eget stempel, byttes raden inn i den
+  lagrede basen med en gang (`ackRecipeWrite`). Lander en skriving uten at neste
+  runde gjør det, og en annen enhet så sletter eller retter noe, kommer det
+  slettede ikke tilbake — heller ikke etter en omstart. Og det vi skrev mens
+  skrivingen var underveis, ser ikke ut som en konflikt med oss selv.
+
+**2. Ingen blind overskriving** (`recipe_base` i `notes_before_update`). Klienten
+sender stempelet (`ts:org`) til serverversjonen den flettet mot. Har noen andre
+rukket å lagre imellom, beholdes raden som den er — som når LWW-vakten avviser en
+eldre skriving — og neste runde fletter mot den nye versjonen. Argumentet lagres
+aldri (`notes_recipe_base_transient_chk`). Uten argument — en eldre app — gjelder
+LWW som før.
+
+**3. Historikken.** Skriver en ANNEN enhet eller klient (`org`) over en
+oppskrift, legger databasen den forrige versjonen i historikken
+(`notes_recipe_keep`). Det er sikkerhetsnettet for alt flettingen ikke dekker: en
+eldre app, en KI-assistent, en sletting man angrer på.
+
+## Historikk
+
+Oppskriftene bruker notatenes historikk (`note_versions`, de samme RPC-ene, den
+samme uttynningen og den samme modalen — [notater-plan.md](notater-plan.md),
+«Historikk»). Et bilde er oppskriftsdokumentet og tittelen. Bildene tas når
+redigeringen begynner og slutter, når historikken åpnes, når en annen enhet
+skriver over oppskriften (serveren) og når denne enhetens versjon taper i en
+fletting. «Historikk» står i oppskriftens meny for alle som kan lese den; en
+åpen rad viser versjonen i lesevisningen (uten sammenligningsbryteren, som er
+bygget for notatenes blokker). «Gjenopprett» krever skriverett, legger
+tilstanden slik den er nå i historikken først, skriver versjonen inn som en
+vanlig redigering og kan angres fra toasten.
 
 ## Porsjonsskaleringen
 
@@ -440,7 +505,7 @@ tekst-treff etter navnetreffene, som notatenes. Se
 
 | Fil | Innhold |
 |---|---|
-| `recipe-core.js` | dokumentet, mengder, skalering, underinndelinger, `renderReader` — ingen DOM-tilstand; brukes av appen, den offentlige siden og node-testene |
+| `recipe-core.js` | dokumentet, mengder, skalering, underinndelinger, flettingen (`mergeRecipe`), `renderReader` — ingen DOM-tilstand; brukes av appen, den offentlige siden og node-testene |
 | `app.js`, seksjonen OPPSKRIFTER | fanen, kokebokmenyen, oppskriftsflaten, redigeringen, dra-og-slipp |
 | `oppskrift.html`, `recipe-public.js` | den offentlige lesevisningen |
 | `app.js`, del-modalen (`openLibraryShare`) | delingen av hele biblioteket, og bibliotekinvitasjonene i innboksen |
@@ -449,13 +514,16 @@ tekst-treff etter navnetreffene, som notatenes. Se
 ## Tester
 
 - `tests/recipe-core.test.js` — dokumentet, mengdetolking, skalering, «Øvrige»
-  (node).
+  og flettingen, mot en fasit skrevet for hånd (node).
+- `tests/recipe-concurrent.test.js` — to personer redigerer samtidig, med og
+  uten nett, i ulike linjer og i samme linje; en utdatert og en blind skriving;
+  historikken med gjenoppretting og angre (nettleser).
 - `tests/recipes.test.js` — fanen, kokebokmenyen, dra-og-slipp (også blokkerte
   slipp), oppløsning, lesevisning, redigering, søk, deling med arv og den
   offentlige lenken (nettleser, desktop + mobil).
 - `supabase/tests/test-recipes.sql` — `kind`-vaktene og lenkene: hvem som kan
-  lage dem, hva anon får se, og når de dør; og at «Løs opp kapittelet» er alt
-  eller ingenting.
+  lage dem, hva anon får se, og når de dør; at «Løs opp kapittelet» er alt
+  eller ingenting; og `recipe_base` og historikken ved overskriving.
 - `supabase/tests/test-recipe-race.sh` — det én økt ikke kan bevise, med to
   ekte tilkoblinger: en lenke som skulle vært død, overlever aldri et kappløp
   med en degradering eller flytting (i begge rekkefølger), og en oppløsning

@@ -496,13 +496,27 @@ exception when duplicate_object then null; end $$;
 -- `recipe` er oppskriftens innhold — beskrivelse, porsjoner, ingredienser og
 -- fremgangsmåte — som ETT strukturert dokument. Formen er klientens
 -- (`recipe-core.js`); databasen lagrer den som jsonb og tolker den ikke. Den
--- rir på innholdsregisteret (`ts`/`org`) sammen med tittelen, akkurat som et
--- notatdokument gjorde før samskrivingen: to samtidige redigeringer av den
--- SAMME oppskriften gir én vinner per dokument. `null` for notater.
+-- rir på innholdsregisteret (`ts`/`org`) sammen med tittelen. To samtidige
+-- redigeringer FLETTES linje for linje av klienten (`mergeRecipe`), og
+-- databasen sørger for at ingen av dem skriver blindt over den andre — se
+-- `recipe_base` under og «Samtidige endringer» i docs/oppskrifter.md.
+-- `null` for notater.
+--
+-- `recipe_base` er ikke data, men et ARGUMENT til oppdateringen: stempelet
+-- (`ts:org`) til serverversjonen klienten flettet mot. `notes_before_update`
+-- sammenligner det med raden og nuller det, så kolonnen er alltid tom på en
+-- lagret rad (sjekken under håndhever det). Sender en klient den ikke — en
+-- eldre app — skrives oppskriften som før, og den overskrevne versjonen legges
+-- i historikken (`notes_recipe_keep`).
 alter table public.note_projects add column if not exists kind text not null default 'note';
 alter table public.note_folders  add column if not exists kind text not null default 'note';
 alter table public.notes         add column if not exists kind text not null default 'note';
 alter table public.notes         add column if not exists recipe jsonb;
+alter table public.notes         add column if not exists recipe_base text;
+do $$ begin
+  alter table public.notes add constraint notes_recipe_base_transient_chk
+    check (recipe_base is null);
+exception when duplicate_object then null; end $$;
 do $$ begin
   alter table public.note_projects add constraint note_projects_kind_chk
     check (kind in ('note','recipe'));
@@ -2991,7 +3005,7 @@ create or replace function public.notes_before_update()
 returns trigger language plpgsql security definer set search_path = public as $$
 declare
   uid uuid := auth.uid(); can_content boolean := true; can_reorder boolean := true;
-  v_project uuid; v_moved boolean;
+  v_project uuid; v_moved boolean; v_stale boolean;
 begin
   if new.owner_id is distinct from old.owner_id and not public.in_privileged_op() then
     raise exception 'owner_id (oppretter) kan ikke endres';
@@ -3032,7 +3046,18 @@ begin
       raise exception 'mangler tilgang til målet';
     end if;
   end if;
-  if (uid is not null and not can_content and not public.in_privileged_op())
+  /* EN OPPSKRIFT SKRIVES BARE OVER DEN VERSJONEN DEN ER FLETTET MOT
+     (docs/oppskrifter.md, «Samtidige endringer»). Klienten fletter mot det den
+     hentet, og skriver i samme runde — men har noen andre rukket å lagre
+     imellom, ville en blind skriving tatt deres endring. Da beholdes raden som
+     den er, akkurat som når LWW-vakten avviser en eldre skriving, og klienten
+     fletter på nytt mot den nye versjonen i neste runde. Uten påstand (en
+     eldre klient) gjelder LWW som før. Argumentet lagres aldri. */
+  v_stale := old.kind = 'recipe' and new.recipe_base is not null
+             and new.recipe_base is distinct from (old.ts::text || ':' || old.org);
+  new.recipe_base := null;
+  if v_stale
+     or (uid is not null and not can_content and not public.in_privileged_op())
      or not public.reg_newer(new.ts, new.org, old.ts, old.org) then
     new.title := old.title; new.body := old.body; new.recipe := old.recipe;
     new.trashed := old.trashed; new.archived := old.archived;
@@ -3097,6 +3122,70 @@ create trigger note_folders_guard before update on public.note_folders
 drop trigger if exists notes_guard on public.notes;
 create trigger notes_guard before update on public.notes
   for each row execute function public.notes_before_update();
+
+/* DEN OVERSKREVNE OPPSKRIFTEN LEGGES I HISTORIKKEN (docs/oppskrifter.md,
+   «Historikk»). Når en oppskrift skrives over av en ANNEN enhet eller klient
+   enn den som skrev forrige versjon (`org`), tas den forrige versjonen vare på
+   i `note_versions` — notatenes historikk, med oppskriftsdokumentet som bilde.
+   Det er sikkerhetsnettet for alt flettingen ikke dekker: en eldre app som
+   skriver blindt, en KI-assistent, eller to som skriver om det samme. Den
+   samme låsen og det samme fingeravtrykket som `note_version_save`, så et
+   bilde av en tilstand som alt ligger øverst, ikke blir en ny rad. */
+-- Den lesbare teksten i et oppskriftsdokument, i lesestrømmens rekkefølge
+-- (beskrivelsen, så hver seksjon: underinndelingene med linjene sine, og
+-- hovednivået sist). Bare for utdraget og tegntallet i historikken. Tåler et
+-- dokument med feil form — et bilde skal aldri kunne stoppe en skriving.
+create or replace function public.recipe_json_array(p jsonb)
+returns jsonb language sql immutable set search_path = public as $$
+  select case when jsonb_typeof(p) = 'array' then p else '[]'::jsonb end
+$$;
+create or replace function public.recipe_plain_text(p_doc jsonb)
+returns text language sql immutable set search_path = public as $$
+  with sec as (
+    select s.n, case when jsonb_typeof(s.v) = 'object' then s.v else '{}'::jsonb end as v
+      from jsonb_array_elements(jsonb_build_array(p_doc -> 'ing', p_doc -> 'step')) with ordinality s(v, n)
+  ), sub as (
+    select sec.n as s, u.n, case when jsonb_typeof(u.v) = 'object' then u.v else '{}'::jsonb end as v
+      from sec, jsonb_array_elements(public.recipe_json_array(sec.v -> 'subs')) with ordinality u(v, n)
+  ), deler as (
+    select sub.s, sub.n as u, 0::bigint as i, sub.v ->> 'name' as txt from sub
+    union all
+    select sub.s, sub.n, l.n, concat_ws(' ', coalesce(l.v ->> 'q', nullif(l.v ->> 'qs', '')),
+                                        nullif(l.v ->> 'u', ''), l.v ->> 't')
+      from sub, jsonb_array_elements(public.recipe_json_array(sub.v -> 'items')) with ordinality l(v, n)
+    union all
+    select sec.n, 2147483647, l.n, concat_ws(' ', coalesce(l.v ->> 'q', nullif(l.v ->> 'qs', '')),
+                                             nullif(l.v ->> 'u', ''), l.v ->> 't')
+      from sec, jsonb_array_elements(public.recipe_json_array(sec.v -> 'items')) with ordinality l(v, n)
+  )
+  select concat_ws(E'\n', nullif(case when jsonb_typeof(p_doc) = 'object' then p_doc ->> 'desc' end, ''),
+                   (select string_agg(txt, E'\n' order by s, u, i) from deler where coalesce(txt, '') <> ''))
+$$;
+create or replace function public.notes_recipe_keep()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare fp text; siste text; tekst text;
+begin
+  if old.kind <> 'recipe' or old.recipe is null or new.org is not distinct from old.org
+     or (new.recipe is not distinct from old.recipe and new.title is not distinct from old.title) then
+    return null;
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended('note_version:' || old.id::text, 0));
+  fp := md5(coalesce(old.title, '') || E'\n' || old.recipe::text);
+  select v.fingerprint into siste from public.note_versions v
+   where v.note_id = old.id order by v.created_at desc, v.id desc limit 1;
+  if siste is distinct from fp then
+    tekst := coalesce(public.recipe_plain_text(old.recipe), '');
+    insert into public.note_versions (id, note_id, author_id, title, doc, excerpt, chars, fingerprint)
+    values (gen_random_uuid(), old.id, null, left(coalesce(old.title, ''), 2000), old.recipe,
+            left(regexp_replace(tekst, '\s+', ' ', 'g'), 400), length(tekst), fp);
+    perform public.note_versions_prune(old.id);
+  end if;
+  return null;
+end;
+$$;
+drop trigger if exists notes_recipe_keep on public.notes;
+create trigger notes_recipe_keep after update on public.notes
+  for each row execute function public.notes_recipe_keep();
 -- Navnet er valgt slik at den kjører ETTER `notes_insert_guard` (BEFORE-
 -- triggere fyrer i navnerekkefølge): gravsteinsvakten skal få avvise en
 -- gjenoppstanden rad før vi begynner å utlede foreldre for den.
