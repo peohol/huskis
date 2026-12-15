@@ -2144,6 +2144,7 @@ let synketAntall = 0;
 let synketGuard = false;
 let synketÅpne = 0;
 let synketAnker = 0;
+let synketRetur = 0;
 if (fs.existsSync(SYNKET)) {
   for (const q of distFiler(SYNKET, true)) {
     synketAntall++;
@@ -2187,6 +2188,8 @@ if (fs.existsSync(SYNKET)) {
         const etter = tekst.slice(m.index, m.index + 40);
         if (!synketGuard && rel === path.join('android', 'app', 'src', 'main', 'assets', 'public', 'index.html')
           && /location\.replace\(\s*target\s*\)/.test(etter)) { synketGuard = true; continue; }
+        // Returen til KI-assistenten: samme telte fritak som i kilden og dist.
+        if (rel === path.join(path.relative(ROOT, SYNKET), RETUR_FIL) && erReturen(tekst, m.index)) { synketRetur++; continue; }
         synketTreff.push(rel + ':' + linjeFor(m.index) + ' (navigasjon) ' + etter.split('\n')[0].trim());
       }
     }
@@ -2194,6 +2197,8 @@ if (fs.existsSync(SYNKET)) {
   check('web-assetene cap sync KOPIERTE inn i APK-en har ingen utgående lenke',
     synketAntall > 0 && synketTreff.length === 0,
     synketTreff.join(', ') || synketAntall + ' filer skannet');
+  check('… og nøyaktig ÉN retur til KI-assistenten i den kopierte builden',
+    synketRetur === 1, synketRetur + ' i ' + RETUR_FIL);
   check('… og nøyaktig ÉN tillatt åpning i den kopierte builden',
     synketÅpne === 1, synketÅpne + ' i den synkede ' + ÅPNE_FIL);
   check('… og nøyaktig ÉTT tillatt anker i den kopierte builden',
