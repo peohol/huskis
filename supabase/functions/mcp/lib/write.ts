@@ -103,7 +103,7 @@ export class Writer {
     if (table === 'card') Object.assign(row, { lab_ts: ts, lab_org: this.org });
     if (table === 'note' && !row.body) row.body = { v: 1, blocks: [{ t: 'p', c: [] }] };
     const cols = Object.keys(row);
-    const vals = cols.map((c) => JSON_COLS.has(c) && row[c] != null ? JSON.stringify(row[c]) : row[c]);
+    const vals = cols.map((c) => row[c]);   // jsonb-kolonner: postgres.js serialiserer selv (typen er kjent)
     const ph = cols.map((c, i) => JSON_COLS.has(c) ? `$${i + 1}::jsonb` : `$${i + 1}`);
     // Uten RETURNING: lesepolicyen gjelder ved RETURNING, og eierens rolle på
     // et nytt område/en ny bokhylle legges først inn av en AFTER-trigger.
@@ -149,7 +149,7 @@ export class Writer {
       this.undo.push({ op: 'update', table, id, reg: r, before, ts, org: this.org });
     }
     const cols = Object.keys(set);
-    const vals = cols.map((c) => JSON_COLS.has(c) && set[c] != null ? JSON.stringify(set[c]) : set[c]);
+    const vals = cols.map((c) => set[c]);
     let out: Row;
     try {
       out = (await this.t.savepoint((sp: Sql) => sp.unsafe(
@@ -182,7 +182,7 @@ export class Writer {
     const ph = args.map((_, i) => `$${i + 1}${cast[i] ? '::' + cast[i] : ''}`).join(', ');
     try {
       const rows = await this.t.savepoint((sp: Sql) => sp.unsafe(`select public.${name}(${ph}) as r`,
-        args.map((a) => a !== null && typeof a === 'object' && !Array.isArray(a) ? JSON.stringify(a) : a)));
+        args));
       return rows[0].r;
     } catch (e) {
       throw dbError(e, 'edit');

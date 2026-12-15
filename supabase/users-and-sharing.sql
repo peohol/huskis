@@ -8550,7 +8550,9 @@ create or replace function public.mcp_scope_clean(p_scope jsonb, p_uid uuid)
 returns jsonb language plpgsql stable security definer set search_path = public as $$
 declare e jsonb; t text; i uuid; out jsonb := '[]'::jsonb;
 begin
-  if p_scope is null or jsonb_typeof(p_scope) <> 'array' then return '[]'::jsonb; end if;
+  if p_scope is null then return '[]'::jsonb; end if;
+  -- Noe annet enn en liste er en feil, ALDRI «ingen avgrensning» (= alt).
+  if jsonb_typeof(p_scope) <> 'array' then raise exception 'avgrensningen må være en liste' using errcode = '22023'; end if;
   if jsonb_array_length(p_scope) > 50 then raise exception 'for mange avgrensninger'; end if;
   for e in select * from jsonb_array_elements(p_scope) loop
     t := e ->> 'type';
