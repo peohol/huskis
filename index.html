@@ -1708,6 +1708,11 @@
        SAMME fila som den offentlige lesevisningen og node-testene bruker.
        MÅ lastes før app.js. Se docs/oppskrifter.md. -->
   <script src="recipe-core.js"></script>
+  <!-- Notatdokumentet (modell, Markdown, Yjs-broen) og tidsplanen (tidsverdier,
+       fristinvarianten): ren logikk som MCP-serveren deler med appen. MÅ lastes
+       før app.js. Se docs/mcp.md. -->
+  <script src="note-core.js"></script>
+  <script src="schedule-core.js"></script>
   <script src="app.js"></script>
   <!-- Oppdager en nyere produksjonsdeploy og laster klienten på nytt når det er
        trygt (app.js → __huskis.updateSafety()). Avslått uten en ekte build-ID. -->

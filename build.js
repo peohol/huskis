@@ -94,7 +94,7 @@ function deployKind(env) {
 }
 
 // Filene index.html laster lokalt, og som derfor får `?b=<build-ID>`.
-const VERSIONED = ['theme.js', 'config.js', 'icons.js', 'i18n.js', 'recipe-core.js', 'app.js', 'update-check.js',
+const VERSIONED = ['theme.js', 'config.js', 'icons.js', 'i18n.js', 'recipe-core.js', 'note-core.js', 'schedule-core.js', 'app.js', 'update-check.js',
   'recipe-public.js', 'styles.css'];
 // Sider ved siden av appen, som får den samme behandlingen av testmodusen og
 // filversjonene — men ingen build-identitet (de har ingen oppdateringssjekk).
