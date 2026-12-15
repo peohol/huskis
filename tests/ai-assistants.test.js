@@ -261,7 +261,9 @@ async function run(navn, viewport, mobil) {
     window.HK_MOCK._saveDB(db);
   }, s.uid);
   await p.locator('#ai-activity-list .ai-activity-row', { hasText: 'Endret punkter' }).locator('button', { hasText: 'Angre' }).click();
-  await p.waitForFunction(() => document.querySelector('#ai-activity-list .ai-activity-row.is-undone'), null, { timeout: 5000 });
+  // A4 er allerede angret over: vent på akkurat denne handlingen, ikke en hvilken som helst angret rad.
+  await p.waitForFunction((id) => window.HK_MOCK._loadDB().mcp.activity.find((x) => x.id === id).undone_at, s.ids.A1, { timeout: 5000 });
+  await p.waitForFunction(() => document.querySelectorAll('#ai-activity-list .ai-activity-row.is-undone').length >= 2, null, { timeout: 5000 });
   m = await mcpDb(p);
   log(tag('angring markeres og logges'), !!m.activity.find((x) => x.id === s.ids.A1).undone_at && m.activity.some((x) => x.undo_of === s.ids.A1));
   // Konflikt: spørsmålet kommer, «Angre resten» angrer delvis.
