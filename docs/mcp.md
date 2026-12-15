@@ -90,7 +90,7 @@ samtykket og endret under Konto → KI-assistenter:
 | `edit` | endre, flytte, sortere, krysse av |
 | `delete` | legge i søppelkassen og gjenopprette |
 | `shared` | se og røre innhold andre eier eller som er delt med andre |
-| `reminders` | personlige påminnelser (Leveranse 2) |
+| `reminders` | lese og sette brukerens personlige påminnelser, og angre egne påminnelsesendringer |
 
 Avgrensningen er «hele Huskis» eller en liste av områder, mapper, bokhyller,
 notatbøker, kokebøker, kapitler og/eller idéene. `mcp_scope_clean` avviser alt
@@ -125,6 +125,8 @@ fortsatt avgjør alt annet (låste områder, roller, tapt medlemskap).
 | `organize_content` | omdøp, flytt, kopier, sorter, oppløs — flere operasjoner i rekkefølge |
 | `trash_content`, `restore_content` | søppelkassen |
 | `manage_links` | koblinger mellom notater og lister |
+| `get_reminders` | påminnelser (alle eller for ett objekt) med neste varsel, om det ringer, og leveringsstatus |
+| `manage_reminders` | sett, endre, utsett og fjern påminnelser på lister, kategorier og listepunkter |
 | `undo_agent_action` | angre en logget handling |
 | `update_preferences` | standardplasseringer (handleliste, gjøremålsliste, mappe, bokhylle, notatbok, kokebok, kapittel, idékategori) og tidssone |
 
@@ -195,6 +197,19 @@ veiledningen.
   (og tidligere plasseringer) tilkoblingen ser, og «slette» for å angre en
   oppretting eller sletting. `get_agent_activity` viser bare egen tilkobling,
   og navn bare på det tilkoblingen ser nå.
+- **Påminnelser** (`lib/tools/reminders.ts`) er et tynt lag over RPC-ene
+  `reminder_upsert/_delete/_snooze/_list` og `reminder_delivery_status`
+  (`docs/varsler.md`), som er den ene regelen for app, server og assistent.
+  Tilkoblingen ser og rører bare påminnelser på objekter den ser selv.
+  Tidspunkter tolkes i påminnelsenes sone (`reminder_zone`). Hvert svar har
+  `delivery`: `push_when_closed` er `closedDelivery`, og `guidance` sier hva
+  agenten trygt kan love. Uten en kanal som når en lukket app, lover den
+  ingen push. Når bare Android-bakgrunnshentingen leverer og varselet er nært,
+  sier den «innen ca. et kvarter». En påminnelse som ikke vil ringe, sies som
+  den er, med grunnen. Serverens feil `22023`/`P0002` blir `invalid`/`not_found`.
+  Angring følger den samme stempelregelen. En slettet påminnelse er en
+  gravstein og lages på nytt med de samme innstillingene og en ny id. Angring
+  av påminnelser krever «påminnelser», ikke «redigere».
 - **Ingen skjulte kopier:** når noe slettes for godt (`mcp_forget_object`),
   forsvinner navnet og angredataene som nevner det. Det eneste innholdet
   angredataene kan holde, er en oppskrifts strukturerte innhold fra før en
@@ -252,7 +267,5 @@ Påvirker den fullmakter eller avgrensning? Mangler MCP-støtte, si det i PR-en.
 
 ## Begrensninger nå
 
-- Påminnelser (`reminders`-fullmakten og `manage_reminders`) kommer med
-  Leveranse 2.
 - Testet mot protokollen og en ekte database; tilkobling fra ChatGPT og Claude
   med en ekte konto er Leveranse 3 (`mcp-plan.md`).

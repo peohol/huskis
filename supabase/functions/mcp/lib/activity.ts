@@ -16,12 +16,13 @@ import { TABLE_NAME, type Row } from './model.ts';
 import { type UndoEntry, Writer } from './write.ts';
 import { loadNote, writeNote } from './notes.ts';
 import { ToolError } from './util.ts';
+import { deleteReminder, lockedReminder, snoozeReminder, upsertReminder } from './tools/reminders.ts';
 
 const STAMP: Row = { content: ['ts', 'org'], pos: ['pos_ts', 'pos_org'], lab: ['lab_ts', 'lab_org'] };
 
 export type UndoGuard = {
   /** Kaster om tilkoblingen mangler fullmakten nå. */
-  need(perm: 'edit' | 'delete'): void;
+  need(perm: 'edit' | 'delete' | 'reminders'): void;
   /** Ser tilkoblingen dette objektet nå (innenfor avgrensningen, delt innhold bare med «shared»)? */
   sees(id: string): boolean;
 };
@@ -79,9 +80,11 @@ export async function undoActivity(t: Sql, uid: string, activityId: string,
         if (g) {
           // Hvert objekt oppføringen rører — og hver forelder den skulle flyttes tilbake til.
           const ids = e.op === 'link' ? [e.row.note, e.row.list]
+            : e.op === 'reminder' ? [e.obj]
             : [e.id, ...Object.entries(e.before || {}).filter(([c, v]) => c.endsWith('_id') && v).map(([, v]) => v)];
           if (ids.some((id) => !g.sees(String(id)))) { conflicts.push({ id: null, reason: 'outside_access' }); continue; }
-          g.need(e.op === 'insert' || (e.op === 'update' && e.reg === 'content' && 'trashed' in (e.before || {}) &&
+          if (e.op === 'reminder') g.need('reminders');
+          else g.need(e.op === 'insert' || (e.op === 'update' && e.reg === 'content' && 'trashed' in (e.before || {}) &&
             !!(await lockOrNull(sp, e.table, e.id))?.trashed !== !!e.before.trashed) ? 'delete' : 'edit');
         }
         if (e.op === 'note_version') {
@@ -114,6 +117,11 @@ export async function undoActivity(t: Sql, uid: string, activityId: string,
                             values ($1, $2, $3, $4, $5, 'mcp-undo')`, [crypto.randomUUID(), uid, e.row.note, e.row.list, w.stamp()]));
           }
           done++;
+          continue;
+        }
+        if (e.op === 'reminder') {
+          if (await undoReminder(w, e as Row)) done++;
+          else conflicts.push({ id: e.obj, reason: 'changed_since' });
           continue;
         }
         if (e.op === 'insert') {
@@ -248,4 +256,38 @@ async function laterWorkInside(t: Sql, table: keyof typeof TABLE_NAME, id: strin
 async function lockOrNull(t: Sql, table: keyof typeof TABLE_NAME, id: string): Promise<Row | null> {
   const r = await t.unsafe(`select * from public.${TABLE_NAME[table]} where id = $1 for update`, [id]);
   return r[0] || null;
+}
+
+/**
+ * Én påminnelse tilbake til det den var før agentens endring. Den samme
+ * regelen som for alt annet: bare hvis den fortsatt står slik agenten
+ * etterlot den (samme stempel). En påminnelse agenten slettet, er en
+ * gravstein og kan ikke vekkes; den lages på nytt med de samme innstillingene.
+ * Svarer false ved konflikt.
+ */
+async function undoReminder(w: Writer, e: Row): Promise<boolean> {
+  const b = e.before as Row | null;
+  const future = (ms: unknown) => ms != null && Number(ms) > Date.now() ? Number(ms) : null;
+  let cur: Row | undefined;
+  if (e.ts === null) {
+    const id = crypto.randomUUID();
+    cur = (await upsertReminder(w, id, e.objType, e.obj, b as never)).reminder;
+    if (future(b!.snoozeMs)) cur = (await snoozeReminder(w, id, future(b!.snoozeMs))).reminder;
+  } else {
+    // Låst før stempelet sjekkes: en samtidig endring fra brukeren kan ikke smette imellom.
+    cur = await lockedReminder(w, e.id, e.objType, e.obj);
+    if (!cur || Number(cur.ts) !== Number(e.ts)) return false;
+    if (!b) {
+      await deleteReminder(w, e.id);
+    } else {
+      const same = ['anchor', 'at', 'offsetMin', 'clock'].every((k) => (cur![k] ?? null) === (b[k] ?? null));
+      if (!same) cur = (await upsertReminder(w, e.id, e.objType, e.obj, b as never)).reminder;
+      if (future(b.snoozeMs) !== (cur!.snoozeMs == null ? null : Number(cur!.snoozeMs))) {
+        cur = (await snoozeReminder(w, e.id, future(b.snoozeMs))).reminder;
+      }
+    }
+  }
+  const table = e.objType === 'card' ? 'card' : 'item';
+  w.touch(table, e.obj, cur?.name ?? '', 'reminder_restored');
+  return true;
 }
