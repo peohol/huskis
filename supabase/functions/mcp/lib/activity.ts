@@ -27,7 +27,7 @@ export type UndoGuard = {
 };
 
 export async function undoActivity(t: Sql, uid: string, activityId: string,
-  opts: { partial?: boolean; grantId?: string | null; label?: string; guard?: UndoGuard } = {}): Promise<Row> {
+  opts: { partial?: boolean; grantId?: string | null; label?: string; guard?: UndoGuard; allowPurge?: boolean } = {}): Promise<Row> {
   const g = opts.guard;
   const rows = await t`select * from public.mcp_activity
                         where id = ${activityId} and user_id = ${uid}
@@ -45,10 +45,27 @@ export async function undoActivity(t: Sql, uid: string, activityId: string,
   const entries: UndoEntry[] = [...a.undo.entries].reverse();
   const handled = new Set<number>();
 
+  // Slettevernet gjelder også angring: legger den noe i en søppelkasse som
+  // tømmes (nesten) med en gang, er det en sletting for godt, og den gjøres
+  // bare etter et uttrykkelig ja.
+  const trashes = entries.some((e) => e.op === 'insert' || (e.op === 'update' && (e as Row).before?.trashed === true));
+  if (trashes && !opts.allowPurge) {
+    const r = await t`select extract(epoch from public.trash_retention(${uid}))::int as s`;
+    const s = Number(r[0]?.s ?? 2592000);
+    if (s < 3600) {
+      throw new ToolError('purge_confirm', s === 0
+        ? 'Angringen legger noe i søppelkassen, og brukeren har valgt at den tømmes umiddelbart: det slettes da for godt. Det krever brukerens ja.'
+        : 'Angringen legger noe i søppelkassen, som tømmes etter under en time. Det krever brukerens ja.', { retention_seconds: s });
+    }
+  }
+
+  // Det handlingen selv skrev, og det av det som er i konflikt i denne angringen.
+  const mine = new Set(entries.map((e) => (e as Row).id).filter(Boolean).map(String));
+  const blocked = new Set<string>();
+  const actMs = new Date(a.created_at).getTime();
+
   // Alt arbeid skjer på savepoint-håndtaket: en feil der ruller bare det
   // tilbake, og bokføringen nedenfor gjøres på den ytre transaksjonen.
-  // Rader handlingen selv la inn — barn av dem er ikke «senere arbeid».
-  const own = new Set(entries.filter((e) => e.op === 'insert').map((e) => (e as Row).id));
 
   await t.savepoint((sp: Sql) => asUser(sp, uid, async () => {
     w = new Writer(sp, uid, 'mcp-undo');
@@ -57,6 +74,7 @@ export async function undoActivity(t: Sql, uid: string, activityId: string,
     for (let i = 0; i < entries.length; i++) {
       if (handled.has(i)) continue;
       const e = entries[i] as Row;
+      const clashes = conflicts.length;
       try {
         if (g) {
           // Hvert objekt oppføringen rører — og hver forelder den skulle flyttes tilbake til.
@@ -101,11 +119,13 @@ export async function undoActivity(t: Sql, uid: string, activityId: string,
         if (e.op === 'insert') {
           const cur = await lockOrNull(sp, e.table, e.id);
           if (!cur || cur.trashed) continue;          // allerede borte
-          if (!(Number(cur.ts) === Number(e.ts) && cur.org === e.org)) {
+          // Innhold OG plassering: en rad brukeren har flyttet siden, er også senere arbeid.
+          if (!(Number(cur.ts) === Number(e.ts) && cur.org === e.org &&
+                Number(cur.pos_ts) === Number(e.pos_ts ?? e.ts) && cur.pos_org === e.org)) {
             conflicts.push({ id: e.id, name: cur.name ?? cur.title ?? cur.text, reason: 'changed_since' }); continue;
           }
-          // Har noen lagt noe NYTT inn i det agenten laget, ville angringen tatt det med i søppelkassen.
-          if (await hasForeignChildren(sp, e.table, e.id, own)) {
+          // Har noen lagt noe nytt inn i det agenten laget, ville angringen tatt det med i søppelkassen.
+          if (await laterWorkInside(sp, e.table, e.id, { mine, blocked, snapshot: new Set(), actMs })) {
             conflicts.push({ id: e.id, name: cur.name ?? cur.title ?? cur.text, reason: 'has_new_content' }); continue;
           }
           await w.update(e.table, e.id, { trashed: true }, 'deleted', cur);
@@ -121,12 +141,21 @@ export async function undoActivity(t: Sql, uid: string, activityId: string,
           }
           const patch = { ...e.before };
           delete patch[tc]; delete patch[oc];
+          // Tilbake til søppelkassen (angring av en gjenoppretting): det som
+          // står inni nå, må være det som stod der da — uendret siden.
+          if (patch.trashed === true && !cur.trashed &&
+              await laterWorkInside(sp, e.table, e.id, { mine, blocked, snapshot: e.kids ? new Set(e.kids) : null, actMs })) {
+            conflicts.push({ id: e.id, name: cur.name ?? cur.title ?? cur.text, reason: 'has_new_content' }); continue;
+          }
           await w.update(e.table, e.id, patch, 'restored', cur);
           done++;
         }
       } catch (err) {
         if (err instanceof ToolError && err.code !== 'permission_missing') { conflicts.push({ id: e.id, reason: err.code, message: err.message }); continue; }
         throw err;
+      } finally {
+        // Står noe igjen i konflikt, skal ingen forelder av det i søppelkassen.
+        if (conflicts.length > clashes && e.id) blocked.add(String(e.id));
       }
     }
     if (conflicts.length && !opts.partial) {
@@ -182,12 +211,36 @@ const CHILDREN: Partial<Record<keyof typeof TABLE_NAME, [keyof typeof TABLE_NAME
   note_folder: [['note', 'folder_id']],
 };
 
-/** Finnes det levende barn som IKKE kom fra denne handlingen? (Svaret er bare ja/nei.) */
-async function hasForeignChildren(t: Sql, table: keyof typeof TABLE_NAME, id: string, own: Set<string>): Promise<boolean> {
-  for (const [child, col] of CHILDREN[table] || []) {
-    const r = await t.unsafe(`select id from public.${TABLE_NAME[child]} where ${col} = $1 and trashed = false and id <> $1 and not (id = any($2::uuid[])) limit 1`,
-      [id, [...own]]);
-    if (r.length) return true;
+/**
+ * Ville det å legge `id` i søppelkassen ta med seg senere arbeid? Alle levende
+ * etterkommere, på alle nivåer, sjekkes: noe som er i konflikt i denne
+ * angringen, eller noe handlingen ikke skrev, og som enten ikke stod der da
+ * (`snapshot`) eller er endret etter handlingen. Uten bilde av hva som stod
+ * der (eldre data) avgjør stempelet alene. Svaret er bare ja/nei.
+ */
+async function laterWorkInside(t: Sql, table: keyof typeof TABLE_NAME, id: string,
+  c: { mine: Set<string>; blocked: Set<string>; snapshot: Set<string> | null; actMs: number }): Promise<boolean> {
+  const seen = new Set<string>([id]);
+  let level: [keyof typeof TABLE_NAME, string[]][] = [[table, [id]]];
+  while (level.length) {
+    const next = new Map<keyof typeof TABLE_NAME, string[]>();
+    for (const [tb, ids] of level) {
+      for (const [child, col] of CHILDREN[tb] || []) {
+        const rows = await t.unsafe(`select id, ts, pos_ts from public.${TABLE_NAME[child]} where ${col} = any($1::uuid[]) and trashed = false`, [ids]);
+        for (const r of rows) {
+          const rid = String(r.id);
+          if (seen.has(rid)) continue;
+          seen.add(rid);
+          if (seen.size > 20000 || c.blocked.has(rid)) return true;
+          if (!c.mine.has(rid)) {
+            const newer = Math.max(Number(r.ts) || 0, Number(r.pos_ts) || 0) > c.actMs;
+            if (newer || (c.snapshot && !c.snapshot.has(rid))) return true;
+          }
+          next.set(child, [...(next.get(child) || []), rid]);
+        }
+      }
+    }
+    level = [...next.entries()];
   }
   return false;
 }

@@ -49,8 +49,8 @@ const DEFAULTS: Record<Table, Row> = {
 const JSON_COLS = new Set(['body', 'recipe']);
 
 export type UndoEntry =
-  | { op: 'insert'; table: Table; id: string; ts: number; org: string }
-  | { op: 'update'; table: Table; id: string; reg: 'content' | 'pos' | 'lab'; before: Row; ts: number; org: string }
+  | { op: 'insert'; table: Table; id: string; ts: number; org: string; pos_ts?: number }
+  | { op: 'update'; table: Table; id: string; reg: 'content' | 'pos' | 'lab'; before: Row; ts: number; org: string; kids?: string[] }
   | { op: 'note_version'; id: string; version: string | null; upds: string[]; ts: number; org: string }
   | { op: 'link'; action: 'insert' | 'delete'; row: Row }
   | { op: 'irreversible'; reason: string };
@@ -141,7 +141,7 @@ export class Writer {
    */
   private recordUpdate(table: Table, id: string, reg: 'content' | 'pos' | 'lab', cur: Row, ts: number, patch: Row) {
     const ins = this.undo.find((e) => e.op === 'insert' && e.table === table && e.id === id) as Row | undefined;
-    if (ins) { if (reg === 'content') ins.ts = ts; return; }
+    if (ins) { if (reg === 'content') ins.ts = ts; if (reg === 'pos') ins.pos_ts = ts; return; }
     const cols = REGISTERS[table][reg].filter((c) => c in patch && !(table === 'note' && c === 'body'));
     const prev = this.undo.find((e) => e.op === 'update' && e.table === table && e.id === id && e.reg === reg) as Row | undefined;
     if (prev) {

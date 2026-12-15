@@ -25702,7 +25702,7 @@
       sel.disabled = !aiPrefs;
       const none = document.createElement('option');
       none.value = '';
-      none.textContent = tr('ai.prefNone');
+      none.textContent = tr(def.kind === 'tz' ? 'ai.prefTzAuto' : 'ai.prefNone');
       sel.appendChild(none);
       const cur = aiPrefs && aiPrefs[def.key];
       const opts = aiPrefOptions(def.kind);
@@ -25831,21 +25831,31 @@
     return { error: (error && error.message) || 'failed' };
   }
 
-  async function undoAiActivity(a, partial, btn) {
+  async function undoAiActivity(a, partial, btn, confirmPurge) {
     const client = acli();
     if (!client || !client.functions) return;
     if (btn) btn.disabled = true;
-    const { data, error } = await client.functions.invoke('mcp/api/undo', { body: { activity_id: a.id, partial: !!partial } });
+    const { data, error } = await client.functions.invoke('mcp/api/undo',
+      { body: { activity_id: a.id, partial: !!partial, confirm_purge: !!confirmPurge } });
     if (error) {
       const body = await fnErrorBody(error);
-      if (body.error === 'undo_conflict') {
+      if (body.error === 'purge_confirm') {
+        // Søppelkassen tømmes straks: angringen sletter da for godt.
+        const ok = await askConfirm({
+          title: tr('ai.undoPurgeTitle'),
+          message: tr('ai.undoPurgeMsg'),
+          okLabel: tr('ai.undo'),
+          danger: true,
+        });
+        if (ok) return undoAiActivity(a, partial, btn, true);
+      } else if (body.error === 'undo_conflict') {
         const n = ((body.details && body.details.conflicts) || []).length;
         const ok = await askConfirm({
           title: tr('ai.undoConflictTitle'),
           message: tr('ai.undoConflictMsg', { n }),
           okLabel: tr('ai.undoRest'),
         });
-        if (ok) return undoAiActivity(a, true, btn);
+        if (ok) return undoAiActivity(a, true, btn, confirmPurge);
       } else {
         showToast(body.error === 'already_undone' ? tr('ai.alreadyUndone') : tr('ai.undoFailed'));
       }

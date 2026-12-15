@@ -92,4 +92,50 @@ Deno.test('automatisk sammenslåing: kryss av – ta av – kryss av er tre hand
   eq(e.activity_id, d.activity_id, 'peker på handlingen som ble gjort');
 });
 
+Deno.test('angre en gjenoppretting: stopper når brukeren har lagt noe nytt inn, ellers tilbake i søppelkassen', opts, async () => {
+  const { u, c, folderId } = await oppsett('gjenopp');
+  const annen = await connect(u, undefined, undefined, 'Annen');
+  for (const nytt of [true, false]) {
+    const l = await tool(c.access, 'create_list', { name: 'L' + nytt, folder_id: folderId, items: ['melk'] });
+    await tool(c.access, 'trash_content', { ids: [l.created.id] });
+    const r = await tool(c.access, 'restore_content', { ids: [l.created.id] });
+    assert(!r.isError, json(r));
+    if (nytt) await tool(annen.access, 'manage_list_items', { list_id: l.created.id, add: ['brød'] });
+    const und = await tool(c.access, 'undo_agent_action', {});
+    const g = await tool(c.access, 'get_content', { id: l.created.id });
+    if (nytt) {
+      eq(und.error?.code, 'undo_conflict', 'stopper: ' + json(und));
+      assert(!g.in_trash && g.items.some((i: any) => i.text === 'brød'), 'lista og brødet står: ' + json(g));
+    } else {
+      assert(!und.isError, json(und));
+      eq(g.in_trash, true, 'tilbake i søppelkassen');
+    }
+  }
+});
+
+Deno.test('delvis angring legger aldri forelderen til noe i konflikt i søppelkassen', opts, async () => {
+  const { u, c, folderId } = await oppsett('delvis');
+  const l = await tool(c.access, 'create_list', { name: 'Uke', folder_id: folderId, items: ['melk', 'brød'] });
+  const items = (await tool(c.access, 'get_content', { id: l.created.id })).items;
+  const melk = items.find((i: any) => i.text === 'melk').id;
+  const annen = await connect(u, undefined, undefined, 'Annen');
+  await tool(annen.access, 'manage_list_items', { list_id: l.created.id, operations: [{ op: 'update', id: melk, text: 'lettmelk' }] });
+  const und = await tool(c.access, 'undo_agent_action', { partial: true });
+  assert(!und.isError && und.conflicts.length >= 1, json(und));
+  const g = await tool(c.access, 'get_content', { id: l.created.id });
+  assert(!g.in_trash, 'lista står: ' + json(g));
+  eq(g.items.map((i: any) => i.text), ['lettmelk'], 'lettmelk står synlig, brød er angret');
+});
+
+Deno.test('angring som ville slettet for godt (søppelkassen tømmes straks), krever ja', opts, async () => {
+  const { u, c, folderId } = await oppsett('tommes');
+  const l = await tool(c.access, 'create_list', { name: 'Kort', folder_id: folderId, items: ['a'] });
+  await sql`update auth.users set raw_user_meta_data = coalesce(raw_user_meta_data, '{}'::jsonb) || '{"trash_retention": 0}'::jsonb where id = ${u}`;
+  const p = await tool(c.access, 'undo_agent_action', {});
+  eq(p.status, 'confirmation_required', json(p));
+  assert(!(await tool(c.access, 'get_content', { id: l.created.id })).in_trash, 'ingenting angret før ja');
+  const ok = await tool(c.access, 'undo_agent_action', { confirm_token: p.confirm_token });
+  assert(!ok.isError && ok.undone >= 1, json(ok));
+});
+
 Deno.test({ name: 'rydd', ...opts, fn: async () => { await sql.end(); await closeDb(); } });

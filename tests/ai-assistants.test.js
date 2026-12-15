@@ -39,13 +39,13 @@ const U = () => 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
 function seed() {
   const uid = U(), UA = U(), UB = U(), GA = U(), LA = U(), IA = U(), REQ = U(), REQ2 = U(), GR = U(), A1 = U(), A2 = U();
   // Delt med meg: Olas mappe med en liste; egne bokhyller, kokebok og idékategori.
-  const OLA = U(), UO = U(), GF = U(), LF = U(), NP = U(), NF = U(), N1 = U(), KB = U(), KC = U(), R1 = U(), IC = U(), A3 = U();
+  const OLA = U(), UO = U(), GF = U(), LF = U(), NP = U(), NF = U(), N1 = U(), KB = U(), KC = U(), R1 = U(), IC = U(), A3 = U(), A4 = U();
   const base = (x) => Object.assign({ trashed: false, locked: false, unlocked: false, invite_policy: 'inherit',
     collapsed: false, is_cat: false, cat_id: null, ts: 1, org: 'a', pos: 0, pos_ts: 1, pos_org: 'a' }, x);
   const now = Date.now();
   const iso = (ms) => new Date(ms).toISOString();
   return {
-    uid, ids: { UA, UB, GA, LA, IA, REQ, REQ2, GR, A1, A2, GF, LF, NP, NF, N1, KB, KC, R1, IC },
+    uid, ids: { UA, UB, GA, LA, IA, REQ, REQ2, GR, A1, A2, A4, GF, LF, NP, NF, N1, KB, KC, R1, IC },
     db: {
       _rolesBackfilled: true,
       profiles: [{ id: uid, email: 'k@x.no', display_name: 'Kari', user_metadata: {} },
@@ -98,6 +98,8 @@ function seed() {
           { id: A2, user_id: uid, grant_id: GR, client_label: 'Claude', tool: 'create_list', summary: { verb: 'create_list', n: 1 },
             objects: [{ id: LA, type: 'card', name: 'Handleliste', role: 'created' }], undo: { entries: [{ op: 'insert' }] },
             mock_conflict: [{ id: LA, reason: 'changed_since' }], created_at: iso(now - 1200000) },
+          { id: A4, user_id: uid, grant_id: GR, client_label: 'Claude', tool: 'create_note', summary: { verb: 'create_note', n: 1 },
+            objects: [{ id: N1, type: 'note', name: 'Dagbok', role: 'created' }], undo: { entries: [{ op: 'insert' }] }, created_at: iso(now - 2400000) },
           // Brukeren angret selv fra appen: ingen tilkobling.
           { id: A3, user_id: uid, grant_id: null, client_label: '', tool: 'undo', summary: { verb: 'undo', n: 1 },
             objects: [], undo: null, undo_of: A2, created_at: iso(now - 1800000) },
@@ -236,9 +238,29 @@ async function run(navn, viewport, mobil) {
 
   // ---- 5. aktivitet + angring ----
   const acts = await p.$$eval('#ai-activity-list .ai-activity-row', (els) => els.map((e) => e.textContent));
-  log(tag('aktiviteten vises'), acts.length === 3 && /Endret punkter/.test(acts[0]) && /melk/.test(acts[0]), acts.join(' | '));
+  log(tag('aktiviteten vises'), acts.length === 4 && /Endret punkter/.test(acts[0]) && /melk/.test(acts[0]), acts.join(' | '));
   log(tag('det brukeren selv angret, står som «Du»'), /^Angret.*Du, /.test(acts[2]) && !/KI-assistent/.test(acts[2]), acts[2]);
-  await p.locator('#ai-activity-list .ai-activity-row').first().locator('button', { hasText: 'Angre' }).click();
+  // Søppelkassen tømmes straks: angringen sletter for godt og spør først.
+  await p.evaluate((id) => {
+    const db = window.HK_MOCK._loadDB();
+    db.profiles.find((x) => x.id === id).user_metadata.trash_retention = 0;
+    window.HK_MOCK._saveDB(db);
+  }, s.uid);
+  await p.locator('#ai-activity-list .ai-activity-row', { hasText: 'Dagbok' }).locator('button', { hasText: 'Angre' }).click();
+  await p.waitForSelector('#confirm-modal:not([hidden])', { timeout: 5000 });
+  const pt = await p.textContent('#confirm-title');
+  log(tag('angring som sletter for godt, spør først'), /for godt/.test(pt), pt);
+  m = await mcpDb(p);
+  log(tag('ingenting angret før ja'), !m.activity.find((x) => x.id === s.ids.A4).undone_at);
+  await p.click('#confirm-ok');
+  await p.waitForFunction((id) => window.HK_MOCK._loadDB().mcp.activity.find((x) => x.id === id).undone_at, s.ids.A4, { timeout: 5000 });
+  log(tag('angret etter ja'), true);
+  await p.evaluate((id) => {
+    const db = window.HK_MOCK._loadDB();
+    delete db.profiles.find((x) => x.id === id).user_metadata.trash_retention;
+    window.HK_MOCK._saveDB(db);
+  }, s.uid);
+  await p.locator('#ai-activity-list .ai-activity-row', { hasText: 'Endret punkter' }).locator('button', { hasText: 'Angre' }).click();
   await p.waitForFunction(() => document.querySelector('#ai-activity-list .ai-activity-row.is-undone'), null, { timeout: 5000 });
   m = await mcpDb(p);
   log(tag('angring markeres og logges'), !!m.activity.find((x) => x.id === s.ids.A1).undone_at && m.activity.some((x) => x.undo_of === s.ids.A1));

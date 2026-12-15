@@ -32,7 +32,7 @@ export async function handleAppApi(req: Request, path: string): Promise<Response
   if (path === 'undo') {
     if (!isUuid(body.activity_id)) return json({ error: 'invalid', message: 'activity_id mangler' }, 400);
     try {
-      const out = await tx((t) => undoActivity(t, uid, body.activity_id, { partial: !!body.partial }));
+      const out = await tx((t) => undoActivity(t, uid, body.activity_id, { partial: !!body.partial, allowPurge: body.confirm_purge === true }));
       return json(out);
     } catch (e) {
       if (e instanceof ToolError) return json({ error: e.code, message: e.message, details: e.details ?? null }, 409);

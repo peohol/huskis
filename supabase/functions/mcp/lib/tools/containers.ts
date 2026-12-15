@@ -452,7 +452,13 @@ const restoreContent: ToolDef = {
     }
     // Ytterst først, så de innerste aldri står under en slettet forelder.
     objs.sort((x, y) => x.chain.length - y.chain.length);
-    for (const o of objs) await ctx.w.update(o.table, o.id, { trashed: false }, 'restored');
+    for (const o of objs) {
+      await ctx.w.update(o.table, o.id, { trashed: false }, 'restored');
+      // Hva som lå inni (også det tilkoblingen ikke ser): en angring legger
+      // det bare tilbake i søppelkassen hvis ingenting nytt er kommet til.
+      const e = ctx.w.undo.find((x) => x.op === 'update' && x.table === o.table && x.id === o.id && x.reg === 'content');
+      if (e && e.op === 'update') e.kids = m.allDescendants(o.id).filter((d) => !d.trashed).map((d) => d.id);
+    }
     ctx.summary = { verb: 'restore', n: objs.length };
     const mm = await ctx.model();
     return { restored: objs.map((o) => mm.ref(mm.get(o.id)!)) };

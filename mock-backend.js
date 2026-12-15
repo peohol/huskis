@@ -4098,6 +4098,13 @@
               };
               if (!a) return feil('not_found');
               if (a.undone_at || !a.undo || a.undo_of) return feil('not_undoable');
+              // Slettevernet ved angring (activity.ts): legger angringen noe i en
+              // søppelkasse som tømmes innen en time, kreves et uttrykkelig ja.
+              var kaster = (a.undo.entries || []).some(function (e) {
+                return e.op === 'insert' || (e.op === 'update' && e.before && e.before.trashed === true);
+              });
+              var frist = trashRetentionS(db, u.id);
+              if (kaster && frist < 3600 && body.confirm_purge !== true) return feil('purge_confirm', { retention_seconds: frist });
               if (a.mock_conflict && !body.partial) return feil('undo_conflict', { conflicts: clone(a.mock_conflict) });
               a.undone_at = new Date().toISOString();
               m.activity.push({ id: newUuid(), user_id: u.id, grant_id: null, client_label: '', tool: 'undo',

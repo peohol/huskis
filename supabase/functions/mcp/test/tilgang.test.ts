@@ -130,7 +130,7 @@ Deno.test('aktivitetsloggen viser bare egen tilkobling og bare det den ser nå',
   assert(!mv.isError, json(mv));
   const act = await tool(s.access, 'get_agent_activity');
   assert(!act.isError && act.activity.length === 1, 'bare egen handling: ' + json(act));
-  for (const bad of ['bonusavtale', 'Hemmelig', 'Handleliste', hjem.listId]) assert(!json(act).includes(bad), `lekker «${bad}»: ` + json(act));
+  for (const bad of ['bonusavtale', 'Hemmelig', 'Handleliste', 'brød', hjem.listId]) assert(!json(act).includes(bad), `lekker «${bad}»: ` + json(act));
 });
 
 Deno.test('gjenoppretting lekker ikke navn eller id på en slettet forelder utenfor avgrensningen', opts, async () => {

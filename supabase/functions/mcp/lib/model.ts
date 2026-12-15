@@ -196,6 +196,19 @@ export class Model {
       .filter((o) => o.visible && (opts.includeDead || !o.trashed));
   }
 
+  /**
+   * ALLE etterkommere, også dem tilkoblingen ikke ser (delt innhold uten
+   * «delt», noe utenfor avgrensningen). Bare til vern — aldri til svar.
+   */
+  allDescendants(id: string): Obj[] {
+    const out: Obj[] = [];
+    const walk = (pid: string) => {
+      for (const k of this.kids.get(pid) || []) { out.push(this.objs.get(k)!); walk(k); }
+    };
+    walk(id);
+    return out;
+  }
+
   /** Alle etterkommere (strukturelle og kategorimedlemmer), synlige. */
   descendants(id: string): Obj[] {
     const out: Obj[] = [];

@@ -126,7 +126,7 @@ fortsatt avgjør alt annet (låste områder, roller, tapt medlemskap).
 | `trash_content`, `restore_content` | søppelkassen |
 | `manage_links` | koblinger mellom notater og lister |
 | `undo_agent_action` | angre en logget handling |
-| `update_preferences` | standardplasseringer (handleliste, gjøremålsliste, mappe, notatbok, kapittel) |
+| `update_preferences` | standardplasseringer (handleliste, gjøremålsliste, mappe, bokhylle, notatbok, kokebok, kapittel, idékategori) og tidssone |
 
 Det finnes **ingen** verktøy for permanent sletting, tømming av søppelkassen,
 SQL, medlemskap, invitasjoner, deling, passord eller kontoinnstillinger. Det
@@ -155,7 +155,9 @@ veiledningen.
   (`trash_content`, sletting og «fjern avkryssede» i lister, idéer som slettes
   eller overføres uten `keep`, oppløste kategorier) når en beholder med innhold
   slettes, over 25 objekter berøres, søppelkassen tømmes innen en time, eller
-  noe delt forsvinner for andre. Vanlige listepunkter i en delt liste er unntatt
+  noe delt forsvinner for andre — også når det delte ligger dypt inni. Inneholder
+  det som slettes noe tilkoblingen ikke ser (delt innhold uten «delt», noe
+  utenfor avgrensningen), avvises slettingen helt, uten å nevne hva det er. Vanlige listepunkter i en delt liste er unntatt
   den siste grunnen: å stryke og rydde er selve bruken av en delt liste. Reglene
   bor ett sted (`deletionRisk`, `exposure` og `confirmRisks` i
   `lib/tools/common.ts`) og vurderes FØR noe skrives; ett kall gir én samlet
@@ -181,7 +183,12 @@ veiledningen.
   agentens stempel, agentens rader i notatets CRDT-logg må fortsatt stå sist
   (ellers, også når loggen er komprimert, er det en konflikt), og noe agenten
   laget, legges ikke i søppelkassen hvis noen har lagt nytt innhold i det.
-  Ved konflikt tilbys en delvis angring. «Angre den siste» gjelder den faktisk
+  Det samme gjelder alt en angring ville lagt i søppelkassen (også en angret
+  gjenoppretting): står det noe inni, på et hvilket som helst nivå, som er
+  nytt, endret etter handlingen eller i konflikt i den samme angringen, blir
+  det en konflikt i stedet. Ved konflikt tilbys en delvis angring. Ville
+  angringen slettet for godt (brukerens søppelkasse tømmes innen en time),
+  kreves et ja: `confirmation_required` fra assistenten, en bekreftelse i appen. «Angre den siste» gjelder den faktisk
   siste handlingen; kan den ikke angres (slettet for godt, kopiert til nye
   id-er), angres ingenting. Fra en assistent gjelder i tillegg tilkoblingens
   fullmakter og avgrensning slik de er NÅ: bare egne handlinger, bare objekter

@@ -174,4 +174,22 @@ Deno.test('fristregelen gjelder flytting inn i kategorier og mellom lister, i al
   eq(mc2.error?.code, 'due_conflict', 'samme i manage_list_items: ' + json(mc2));
 });
 
+Deno.test('slettevern: et privat område med en delt mappe inni slettes ikke av en tilkobling uten «delt», og krever ja med', opts, async () => {
+  const u = await user('deltinni');
+  const full = await connect(u);
+  const area = await tool(full.access, 'create_container', { type: 'area', name: 'Privat' });
+  const folder = await tool(full.access, 'create_container', { type: 'folder', name: 'DeltMappe', parent_id: area.created.id });
+  await tool(full.access, 'create_list', { name: 'Felles', folder_id: folder.created.id, items: ['x'] });
+  const b = await user('deltinni-b');
+  await sql`insert into public.memberships (user_id, group_id, role) values (${b}, ${folder.created.id}, 'member')`;
+  const uten = await connect(u, ['read', 'create', 'edit', 'delete']);
+  const r = await tool(uten.access, 'trash_content', { ids: [area.created.id] });
+  eq(r.error?.code, 'outside_access', 'avvist uten «delt»: ' + json(r));
+  assert(!json(r).includes('DeltMappe') && !json(r).includes(folder.created.id), 'nevner ikke det skjulte');
+  assert(!(await tool(full.access, 'get_content', { id: area.created.id })).in_trash, 'området står');
+  const p = await tool(full.access, 'trash_content', { ids: [area.created.id] });
+  eq(p.status, 'confirmation_required', 'med «delt»: bekreftelse');
+  assert(p.preview.reasons.some((x: string) => /delt/.test(x)), 'grunnen er delt innhold: ' + json(p.preview));
+});
+
 Deno.test('rydd', opts, async () => { await closeDb(); await sql.end(); });

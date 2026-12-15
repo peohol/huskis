@@ -266,14 +266,23 @@ const BIG = new Set(['area', 'folder_category', 'folder', 'shelf', 'notebook', '
  * kategorier). Bekreftelse kreves når hele beholdere med innhold slettes, når
  * mange objekter berøres, når brukerens søppelkasse tømmes innen en time, og
  * når noe delt forsvinner for andre — unntatt vanlige listepunkter, der det å
- * stryke og rydde er selve bruken av en delt liste.
+ * stryke og rydde er selve bruken av en delt liste. Det delte kan ligge
+ * hvor som helst inni det som slettes.
  * `dissolved`: objekter som forsvinner mens innholdet blir liggende (oppløsning).
  */
 export function deletionRisk(m: Model, trashed: Obj[], dissolved: Obj[] = []): Row | null {
   const objs = [...new Map([...trashed, ...dissolved].map((o) => [o.id, o])).values()];
   if (!objs.length) return null;
   const keep = new Set(dissolved.map((o) => o.id));
-  const inside = (o: Obj) => keep.has(o.id) ? 0 : m.descendants(o.id).filter((d) => !d.dead).length;
+  // Det som forsvinner med beholderen, vurderes HELT — også det tilkoblingen
+  // ikke ser. Inneholder den noe skjult (for eksempel en mappe som er delt
+  // uten at tilkoblingen har «delt»), slettes den ikke herfra i det hele tatt;
+  // svaret nevner ikke hva det skjulte er.
+  const live = (o: Obj) => keep.has(o.id) ? [] : m.allDescendants(o.id).filter((d) => !d.dead);
+  if (objs.some((o) => live(o).some((d) => !d.visible))) {
+    fail('outside_access', 'Dette inneholder noe denne tilkoblingen ikke har tilgang til (for eksempel innhold som er delt). Det kan bare slettes i Huskis.');
+  }
+  const inside = (o: Obj) => live(o).length;
   const inner = objs.reduce((n, o) => n + inside(o), 0);
   const retention = Number(m.doc.user?.trash_retention ?? 2592000);
   const reasons: string[] = [];
@@ -284,7 +293,8 @@ export function deletionRisk(m: Model, trashed: Obj[], dissolved: Obj[] = []): R
       ? 'Brukeren har valgt at søppelkassen tømmes umiddelbart: dette slettes for godt innen ett minutt og kan ikke angres.'
       : 'Søppelkassen tømmes etter under en time.');
   }
-  if (objs.some((o) => o.type !== 'item' && audience(m, o) !== 'private')) reasons.push('Noe av dette er delt med andre og forsvinner også for dem.');
+  const sharedOut = (o: Obj) => o.type !== 'item' && audience(m, o) !== 'private';
+  if (objs.some((o) => sharedOut(o) || live(o).some(sharedOut))) reasons.push('Noe av dette er delt med andre og forsvinner også for dem.');
   if (!reasons.length) return null;
   return {
     reasons,

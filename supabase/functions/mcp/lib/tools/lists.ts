@@ -328,7 +328,7 @@ const manageItems: ToolDef = {
 async function moveCategory(ctx: Ctx, cat: Obj, target: Obj, position: unknown) {
   const m = await ctx.model();
   checkPlacement(m, cat, target.id, null);
-  const memberIds = m.children(cat.id).map((x) => x.id);
+  const memberIds = m.children(cat.id, { includeDead: true }).map((x) => x.id);
   await ctx.w.update('item', cat.id, { card_id: target.id, cat_id: null, pos: posIn(siblings(m, 'item', target.id, null), position ?? 'end', cat.id) });
   for (const id of memberIds) await ctx.w.update('item', id, { card_id: target.id, cat_id: cat.id });
 }

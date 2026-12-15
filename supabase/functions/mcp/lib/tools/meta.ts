@@ -2,16 +2,16 @@
 import type { ToolDef } from '../mcp.ts';
 import type { Row } from '../model.ts';
 import { undoActivity } from '../activity.ts';
-import { fail, isUuid } from '../util.ts';
-import { getPrefs, mutating, need, PREF_LABEL, PREF_TYPES, REQUEST_ID } from './common.ts';
+import { fail, isUuid, ToolError } from '../util.ts';
+import { CONFIRM, confirmRisks, getPrefs, mutating, need, PREF_LABEL, PREF_TYPES, REQUEST_ID } from './common.ts';
 
 const undo: ToolDef = {
   name: 'undo_agent_action',
   title: 'Angre en agenthandling',
-  description: 'Angrer en hel handling DENNE tilkoblingen har gjort (alt det ene verktøykallet endret), innenfor tilkoblingens nåværende fullmakter og avgrensning. Uten activity_id gjelder det den siste handlingen; kan den ikke angres (for eksempel en sletting for godt), angres ingenting. Har brukeren eller andre endret det samme siden, angres ingenting og du får en liste over konfliktene; partial: true angrer da det som går.',
+  description: 'Angrer en hel handling DENNE tilkoblingen har gjort (alt det ene verktøykallet endret), innenfor tilkoblingens nåværende fullmakter og avgrensning. Uten activity_id gjelder det den siste handlingen; kan den ikke angres (for eksempel en sletting for godt), angres ingenting. Kan angringen slette noe for godt (brukerens søppelkasse tømmes straks), kreves bekreftelse. Har brukeren eller andre endret det samme siden, angres ingenting og du får en liste over konfliktene; partial: true angrer da det som går.',
   inputSchema: {
     type: 'object',
-    properties: { activity_id: { type: 'string' }, partial: { type: 'boolean' }, request_id: REQUEST_ID },
+    properties: { activity_id: { type: 'string' }, partial: { type: 'boolean' }, confirm_token: CONFIRM, request_id: REQUEST_ID },
     additionalProperties: false,
   },
   annotations: { ...mutating, destructiveHint: true, idempotentHint: false }, perm: null, mutating: true,
@@ -34,7 +34,17 @@ const undo: ToolDef = {
     const m = await ctx.model();
     const guard = { need: (p: string) => ctx.need(p), sees: (oid: string) => !!m.get(oid) };
     // Angringen gjør selv rollebyttet til brukeren og fører sin egen aktivitetsrad.
-    const out = await ctx.system(() => undoActivity(ctx.t, ctx.uid, id, { partial: !!a.partial, grantId: ctx.grant.id, label: ctx.grant.label, guard }));
+    const run = (allowPurge: boolean) => ctx.system(() => undoActivity(ctx.t, ctx.uid, id, {
+      partial: !!a.partial, grantId: ctx.grant.id, label: ctx.grant.label, guard, allowPurge }));
+    let out: Row;
+    try {
+      out = await run(false);
+    } catch (e) {
+      // Angringen ville slettet for godt (søppelkassen tømmes straks): brukerens ja først.
+      if (!(e instanceof ToolError && e.code === 'purge_confirm')) throw e;
+      await confirmRisks(ctx, { undo: id, partial: !!a.partial }, [], { reasons: [e.message], retention_seconds: e.details?.retention_seconds });
+      out = await run(true);
+    }
     ctx.refresh();
     return out;
   },
