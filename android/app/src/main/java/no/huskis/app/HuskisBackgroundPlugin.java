@@ -15,7 +15,8 @@ import com.getcapacitor.annotation.CapacitorPlugin;
  *
  * <ul>
  *   <li>{@code configure} — lagre hentenøkkelen, adressen og malen, og legg
- *       inn jobben. Uten {@code key} oppdateres bare malen (et språkbytte).</li>
+ *       inn jobben. Uten {@code key} oppdateres bare malen (et språkbytte)
+ *       og/eller de ventende påminnelsesendringene ({@code pending}).</li>
  *   <li>{@code clear} — glem alt og ta jobben ned.</li>
  *   <li>{@code status} — hvem jobben henter for, når nøkkelen ble utstedt,
  *       og hvordan siste runde gikk. Aldri selve nøkkelen.</li>
@@ -49,6 +50,16 @@ public class HuskisBackgroundPlugin extends Plugin {
              .putString(HuskisBackground.K_KEY, key)
              .putString(HuskisBackground.K_USER, user)
              .putLong(HuskisBackground.K_ISSUED_AT, call.getData().optLong("issuedAt", System.currentTimeMillis()));
+        }
+        /* De ventende endringene gjelder bare kontoen jobben henter for: et kall
+           fra en annen konto (et brukerbytte i farten) skal ikke fryse noe her. */
+        JSObject ventende = call.getObject("pending");
+        if (ventende != null) {
+            String eier = key != null ? call.getString("userId")
+                    : HuskisBackground.prefs(getContext()).getString(HuskisBackground.K_USER, null);
+            if (eier != null && eier.equals(call.getString("userId"))) {
+                e.putString(HuskisBackground.K_PENDING, ventende.toString());
+            }
         }
         JSObject mal = call.getObject("template");
         if (mal != null) {

@@ -36,6 +36,8 @@ final class HuskisBackground {
     static final String K_USER = "userId";
     static final String K_TEMPLATE = "template";
     static final String K_LANG = "lang";
+    /** Appens ventende påminnelsesendringer, rid → ts ({@link HuskisReminderSync#plan}). */
+    static final String K_PENDING = "pending";
     static final String K_LAST_RUN = "lastRunAt";
     static final String K_LAST_RESULT = "lastResult";
 

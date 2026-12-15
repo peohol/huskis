@@ -77,14 +77,34 @@ public final class HuskisReminderSync {
     }
 
     /**
+     * Gjelder et svar fortsatt? Bare når nøkkelen runden startet med, ennå er
+     * den lagrede: en utlogging, et brukerbytte eller en ny nøkkel mens
+     * nettkallet pågikk gjør svaret til en annens ({@link ReminderFetchJob}).
+     */
+    public static boolean answerApplies(String startedWith, String current) {
+        return startedWith != null && !startedWith.isEmpty() && startedWith.equals(current);
+    }
+
+    /** {@code plan} uten ventende endringer på telefonen. */
+    public static Plan plan(JSONObject response, JSONObject template, Map<String, String> stored,
+                            long now, TimeZone tz) throws JSONException {
+        return plan(response, template, stored, null, now, tz);
+    }
+
+    /**
      * @param response svaret fra {@code native_fetch} ({@code ok: true})
      * @param template malen fra appen: {@code alarm} (de faste feltene),
      *                 {@code labels} (tekst per type), {@code noName},
      *                 {@code horizonMs} og {@code maxAlarms}
      * @param stored   pluginens lagrede alarmer: id → JSON slik pluginen lagret den
+     * @param pending  appens ventende påminnelsesendringer: rid → ts (opprettet,
+     *                 endret eller slettet på telefonen, ennå ikke bekreftet av
+     *                 serveren). Har serveren en eldre versjon — eller ingen — av
+     *                 en slik påminnelse, er TELEFONEN fasiten for den: jobben
+     *                 verken avlyser, flytter eller legger inn alarmer for den.
      */
     public static Plan plan(JSONObject response, JSONObject template, Map<String, String> stored,
-                            long now, TimeZone tz) throws JSONException {
+                            JSONObject pending, long now, TimeZone tz) throws JSONException {
         Plan plan = new Plan();
         JSONObject labels = template.optJSONObject("labels");
         JSONObject alarmMal = template.optJSONObject("alarm");
@@ -93,14 +113,33 @@ public final class HuskisReminderSync {
         long horisont = now + template.optLong("horizonMs", 30L * 86400000L);
         int maks = template.optInt("maxAlarms", 120);
 
-        // Det serveren sier: forekomstene som skal ringe nå.
         JSONArray rems = response.optJSONArray("reminders");
+        // Hvilke påminnelser telefonen vet mer om enn serveren.
+        Map<String, Long> serverTs = new HashMap<>();
+        if (rems != null) {
+            for (int i = 0; i < rems.length(); i++) {
+                JSONObject r = rems.optJSONObject(i);
+                if (r != null) serverTs.put(r.optString("rid", "").toLowerCase(Locale.ROOT), r.optLong("ts", -1));
+            }
+        }
+        Set<String> fryst = new HashSet<>();
+        if (pending != null) {
+            for (java.util.Iterator<String> it = pending.keys(); it.hasNext(); ) {
+                String rid = it.next();
+                String k = rid.toLowerCase(Locale.ROOT);
+                Long hos = serverTs.get(k);
+                if (hos == null || pending.optLong(rid, Long.MAX_VALUE) > hos) fryst.add(k);
+            }
+        }
+
+        // Det serveren sier: forekomstene som skal ringe nå.
         Map<Integer, JSONObject> vil = new HashMap<>();
         List<JSONObject> ønsket = new ArrayList<>();
         if (rems != null) {
             for (int i = 0; i < rems.length(); i++) {
                 JSONObject r = rems.optJSONObject(i);
                 if (r == null) continue;
+                if (fryst.contains(r.optString("rid", "").toLowerCase(Locale.ROOT))) continue;
                 String key = r.optString("key", "");
                 long at = r.optLong("at", 0);
                 if (key.isEmpty() || !SERVER_KEY.matcher(key).matches()) continue;
@@ -143,7 +182,9 @@ public final class HuskisReminderSync {
             framtidige++;
             JSONObject extra = o.optJSONObject("extra");
             String key = extra == null ? "" : extra.optString("key", "");
-            if (!SERVER_KEY.matcher(key).matches()) continue;          // ikke en påminnelse fra serveren
+            java.util.regex.Matcher m = SERVER_KEY.matcher(key);
+            if (!m.matches()) continue;                                // ikke en påminnelse fra serveren
+            if (fryst.contains(m.group(1).toLowerCase(Locale.ROOT))) continue;   // telefonen er fasiten
             /* Avlys en påminnelsesalarm serveren ikke vil ha akkurat slik:
                påminnelsen er borte, ringer ikke lenger (avkrysset, tapt tilgang),
                eller har fått en annen forekomst (ny frist, ny tekst). */

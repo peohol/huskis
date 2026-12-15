@@ -124,6 +124,9 @@ select public.t_check('… og nøklene er DE SAMME som serverens planlegging bru
             select public.reminder_eval(r, ((:'h1')::jsonb ->> 'now')::bigint) e
               from public.reminders r where r.id = (x ->> 'rid')::uuid) q))
      from jsonb_array_elements((:'h1')::jsonb -> 'reminders') x));
+select public.t_check('… hver med serverens versjon (ts) av påminnelsen',
+  (select bool_and((x ->> 'ts')::bigint = (select r.ts from public.reminders r where r.id = (x ->> 'rid')::uuid))
+     from jsonb_array_elements((:'h1')::jsonb -> 'reminders') x));
 select public.t_check('… med navnet, men uten sti eller andre brukeres data',
   (select bool_and(x ? 'name' and not x ? 'path' and not x ? 'user_id')
      from jsonb_array_elements((:'h1')::jsonb -> 'reminders') x));
@@ -167,8 +170,15 @@ set role anon;
 select public.native_fetch(:'k1', 'Asia/Tokyo') as htk \gset
 reset role;
 select public.t_check('telefon i Tokyo: kl. HH:MM der er allerede forbi — bare rid',
-  (select x = jsonb_build_object('rid', :'R1')
+  (select x - 'ts' = jsonb_build_object('rid', :'R1')
      from jsonb_array_elements((:'htk')::jsonb -> 'reminders') x where x ->> 'rid' = :'R1'));
+select public.t_unthrottle(:'A');
+set role anon;
+select public.native_fetch(:'k1', 'GMT+02:00') as hgmt \gset
+reset role;
+select public.t_check('«GMT+02:00» (POSIX-fortegn i Postgres): planens sone',
+  (select x -> 'at' from jsonb_array_elements((:'hgmt')::jsonb -> 'reminders') x where x ->> 'rid' = :'R1')
+  = (select x -> 'at' from jsonb_array_elements((:'h1')::jsonb -> 'reminders') x where x ->> 'rid' = :'R1'));
 select public.t_unthrottle(:'A');
 set role anon;
 select public.native_fetch(:'k1', 'Mars/Olympus') as hug \gset
@@ -176,7 +186,7 @@ reset role;
 select public.t_check('ukjent sone: planens sone, som uten sone',
   (select x -> 'at' from jsonb_array_elements((:'hug')::jsonb -> 'reminders') x where x ->> 'rid' = :'R1')
   = (select x -> 'at' from jsonb_array_elements((:'h1')::jsonb -> 'reminders') x where x ->> 'rid' = :'R1')
-  and (select x = jsonb_build_object('rid', :'R3')
+  and (select x - 'ts' = jsonb_build_object('rid', :'R3')
          from jsonb_array_elements((:'hug')::jsonb -> 'reminders') x where x ->> 'rid' = :'R3'));
 set role authenticated;
 select set_config('request.jwt.claim.sub', :'A', false);
@@ -194,7 +204,7 @@ set role anon;
 select public.native_fetch(:'k1') as h2 \gset
 reset role;
 select public.t_check('avkrysset: påminnelsen er levende (rid), men uten forekomst',
-  (select x = jsonb_build_object('rid', :'R1')
+  (select x - 'ts' = jsonb_build_object('rid', :'R1')
      from jsonb_array_elements((:'h2')::jsonb -> 'reminders') x where x ->> 'rid' = :'R1'));
 select public.t_check('… og den andre ringer fortsatt',
   (select x ->> 'key' is not null
@@ -226,6 +236,8 @@ select set_config('request.jwt.claim.session_id', :'SA', false);
 set role authenticated;
 select public.native_fetch_key('tlf-1', 'https://localhost') ->> 'key' as k2 \gset
 reset role;
+-- Strupingen følger enheten, ikke nøkkelen: en fornyelse nuller den ikke.
+select public.t_unthrottle(:'A');
 set role anon;
 select public.t_check('ny nøkkel: den gamle er død', public.native_fetch(:'k1') ->> 'reason' = 'revoked');
 select public.t_check('… og den nye virker', public.native_fetch(:'k2') ->> 'ok' = 'true');
@@ -236,8 +248,14 @@ reset role;
 select set_config('request.jwt.claim.sub', :'A', false);
 set role authenticated;
 select public.native_notif_touch(false, 'Huskis', 'Android', 'https://localhost', 'tlf-1', true);
+reset role;
+select public.t_check('varsler slått av: hashen er borte i samme skriving (uten at noen henter)',
+  (select r ->> 'fetch_hash' is null and r ->> 'fetch_session' is null from public.t_fetchrow(:'A') r));
+-- Slå PÅ igjen uten en henting imellom: den gamle nøkkelen skal ikke våkne.
+select set_config('request.jwt.claim.sub', :'A', false);
+set role authenticated;
+select public.native_notif_touch(true, 'Huskis', 'Android', 'https://localhost', 'tlf-1', true);
 reset role; select public.t_unthrottle(:'A'); set role anon;
-select public.t_check('varsler slått av: nøkkelen er død', public.native_fetch(:'k2') ->> 'reason' = 'revoked');
 select public.t_check('… og forblir død når varslene slås på igjen (ny nøkkel må utstedes)',
   public.native_fetch(:'k2') ->> 'reason' = 'revoked');
 reset role;
@@ -246,7 +264,10 @@ set role authenticated;
 select public.native_notif_touch(true, 'Huskis', 'Android', 'https://localhost', 'tlf-1', true);
 select public.native_fetch_key('tlf-1', 'https://localhost') ->> 'key' as k3 \gset
 select public.native_notif_revoke((public.t_fetchrow(:'A') ->> 'id')::uuid);
-reset role; set role anon;
+reset role;
+select public.t_check('fjern-avslått: hashen er borte i samme skriving',
+  (select r ->> 'fetch_hash' is null from public.t_fetchrow(:'A') r));
+set role anon;
 select public.t_check('fjern-avslått: nøkkelen er død', public.native_fetch(:'k3') ->> 'reason' = 'revoked');
 reset role;
 -- 5c. Utlogging: økten forsvinner.
@@ -280,6 +301,21 @@ select public.t_check('når jobben har hentet: androidBackground teller, og clos
   (public.reminder_delivery_status() ->> 'androidBackground')::int = 1
   and public.reminder_delivery_status() ->> 'closedDelivery' = 'true');
 reset role;
+
+-- ---------- 6a. en nøkkel har en øvre alder ----------
+update public.native_notif_devices set fetch_at = fetch_at - 31::bigint * 86400000
+ where user_id = :'A' and fetch_hash is not null;
+select public.t_unthrottle(:'A');
+set role anon;
+select public.t_check('eldre enn 30 dager: nøkkelen er død', public.native_fetch(:'k5') ->> 'reason' = 'revoked');
+reset role;
+select set_config('request.jwt.claim.sub', :'A', false);
+select set_config('request.jwt.claim.session_id', :'SA', false);
+set role authenticated;
+select public.native_fetch_key('tlf-1', 'https://localhost') ->> 'key' as k5 \gset
+reset role;
+select public.t_check('en fornyelse beholder beviset på at jobben går (androidBackground faller ikke)',
+  (select (r ->> 'fetch_seen_at')::bigint > 0 from public.t_fetchrow(:'A') r));
 
 -- ---------- 6b. en utløpt økt teller som borte ----------
 -- Supabase rydder utløpte økter i etterkant; til da står raden med not_after

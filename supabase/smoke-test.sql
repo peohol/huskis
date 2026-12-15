@@ -809,6 +809,12 @@ begin
      or has_function_privilege('authenticated', to_regprocedure('public.native_fetch_hash(text)'), 'EXECUTE') then
     feil := array_append(feil, 'public.native_fetch_hash(text): kallbar som RPC (skal være intern)');
   end if;
+  -- En avslått enhet mister hentenøkkelen i samme skriving.
+  if not exists (select 1 from pg_trigger
+                  where tgname = 'native_notif_devices_fetch_off'
+                    and tgrelid = 'public.native_notif_devices'::regclass) then
+    feil := array_append(feil, 'trigger native_notif_devices_fetch_off mangler');
+  end if;
   foreach t in array array['public.recipe_obj_live(text, uuid)', 'public.recipe_link_row(text, uuid)',
                            'public.recipe_link_authorize(text, uuid)',
                            'public.recipe_public_items(uuid, uuid)',

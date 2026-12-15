@@ -55,6 +55,23 @@
      fra et nettbrudd er at serveren SVARTE. */
   var RPC_FAULTS = {};
   function failRpc(name, code, n, message) { RPC_FAULTS[name] = { code: code, n: n == null ? 1 : n, message: message }; }
+  /* SVAR SOM HENGER (`HK_MOCK.holdRpc(navn)` … `releaseRpc(navn)`): det neste
+     kallet til RPC-en UTFØRES som vanlig, men svaret leveres først når testen
+     slipper det — slik en test kan bytte konto eller slå av noe mens svaret
+     er underveis, og se at klienten ikke bruker et svar som ikke lenger gjelder. */
+  var RPC_HOLDS = {};
+  function holdRpc(name) {
+    var slipp;
+    var vent = new Promise(function (r) { slipp = r; });
+    RPC_HOLDS[name] = { vent: vent, slipp: slipp, brukt: false };
+  }
+  function releaseRpc(name) { var h = RPC_HOLDS[name]; delete RPC_HOLDS[name]; if (h) h.slipp(); }
+  function heldRpc(name) {
+    var h = RPC_HOLDS[name];
+    if (!h || h.brukt) return null;
+    h.brukt = true;
+    return h.vent;
+  }
 
   // Utfør et «server»-kall: run() kjøres ETTER forsinkelsen (som om forespørselen
   // var underveis), og resultatet leveres asynkront. Kastede feil → { error }.
@@ -1544,6 +1561,10 @@
       });
     });
   }
+  // native_fetch_off(): en avslått eller fjern-avslått enhet har ingen hentenøkkel.
+  function nativeFetchOff(row) {
+    if (!row.enabled || row.revoked_at) { row.fetch_hash = null; row.fetch_session = null; }
+  }
   function nativeNotifTouch(db, uid, p) {
     var dev = p.p_device_id, org = p.p_origin;
     if (!dev || !org) throw new Error('mangler klientkontekst');
@@ -1559,6 +1580,7 @@
       if (p.p_browser != null) row.browser = p.p_browser;
       if (p.p_platform != null) row.platform = p.p_platform;
       row.seen_at = Date.now();
+      nativeFetchOff(row);
       return { id: row.id, revoked: true, enabled: false };
     }
     // En klient som aldri har hatt varsler på trenger ingen rad (som serveren).
@@ -1574,6 +1596,7 @@
     row.seen_at = Date.now();
     // Bare et eksplisitt «slå PÅ» opphever en fjern-avslåing.
     if (p.p_explicit && vil) row.revoked_at = null;
+    nativeFetchOff(row);
     return { id: row.id, revoked: false, enabled: vil };
   }
   /* Fjern-avslåing av ÉN native klient — som pushRevoke(), men uten løkke over
@@ -1586,6 +1609,7 @@
     if (!row) return false;   // en fremmed id røper aldri at raden finnes
     row.revoked_at = row.revoked_at || Date.now();
     row.enabled = false;
+    nativeFetchOff(row);
     return true;
   }
   /* «Slå av varsler på alle andre enheter» — begge kanaltypene i én handling.
@@ -1619,7 +1643,6 @@
     row.fetch_hash = 'h:' + key;
     row.fetch_session = sess;
     row.fetch_at = Date.now();
-    row.fetch_seen_at = null;
     return { key: key, issuedAt: row.fetch_at };
   }
   function nativeFetch(db, key) {
@@ -1631,7 +1654,8 @@
       return x.id === row.fetch_session && x.user_id === row.user_id &&
         (x.not_after == null || Date.parse(x.not_after) > Date.now());
     });
-    if (!lever || !row.enabled || row.revoked_at) {
+    if (!lever || !row.enabled || row.revoked_at || !row.fetch_at ||
+        row.fetch_at < Date.now() - 30 * 86400000) {
       row.fetch_hash = null; row.fetch_session = null;
       return nei('revoked');
     }
@@ -1641,8 +1665,8 @@
     var ut = db.reminders.filter(function (r) { return r.user_id === row.user_id && !r.deleted_at; })
       .map(function (r) {
         var e = remEval(db, r, now);
-        if (e.reason != null) return { rid: r.id };
-        return { rid: r.id, key: e.key, type: e.type, objType: r.obj_type, objId: r.obj_id,
+        if (e.reason != null) return { rid: r.id, ts: r.ts };
+        return { rid: r.id, ts: r.ts, key: e.key, type: e.type, objType: r.obj_type, objId: r.obj_id,
                  name: e.name, value: e.value, at: e.at };
       });
     return { ok: true, now: now, reminders: ut };
@@ -3973,7 +3997,11 @@
           },
         };
       },
-      rpc: function (name, params) {
+      rpc: function rpc(name, params) {
+        var holdt = heldRpc(name);
+        if (holdt) {
+          return rpc(name, params).then(function (svar) { return holdt.then(function () { return svar; }); });
+        }
         return serverCall(function () {
           var feil = RPC_FAULTS[name];
           if (feil && feil.n > 0) {
@@ -4034,7 +4062,7 @@
     // Nettbrudd på bestilling — se serverCall(). Brukes av
     // tests/notes-collab.test.js til å måle reconnect etter et kort brudd.
     setOffline: setOffline, isOffline: function () { return OFFLINE; },
-    failRpc: failRpc,
+    failRpc: failRpc, holdRpc: holdRpc, releaseRpc: releaseRpc,
     /* Kjøreplanens tikk (`purge_expired_trash()` hvert minutt i produksjon).
        Mocken har ingen klokke som går av seg selv, så en test som vil se den
        automatiske tømmingen, tikker selv — gjerne etter å ha flyttet

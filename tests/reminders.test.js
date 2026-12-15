@@ -374,6 +374,7 @@ async function run() {
         window.__kanal.pending = window.__kanal.pending.filter((n) => !ny.has(n.id)).concat(o.notifications);
       },
       cancel: async (o) => {
+        window.__kanal.log.push('cancel');
         const vekk = new Set(o.notifications.map((n) => n.id));
         window.__kanal.pending = window.__kanal.pending.filter((n) => !vekk.has(n.id));
       },
@@ -384,11 +385,14 @@ async function run() {
     HuskisBackground: {
       configure: async (o) => {
         window.__kanal.bg.push('configure');
+        window.__kanal.log.push(o.key ? 'configure-key' : 'configure');
         const s = window.__kanal.bgState;
         if (o.key) Object.assign(s, { url: o.url, apiKey: o.apiKey, key: o.key, userId: o.userId, issuedAt: o.issuedAt });
         if (o.template) { s.template = o.template; s.lang = o.template.lang; }
+        // Som pluginen: køen tas bare imot for kontoen jobben henter for.
+        if (o.pending && o.userId && o.userId === s.userId) s.pending = o.pending;
       },
-      clear: async () => { window.__kanal.bg.push('clear'); window.__kanal.bgState = {}; },
+      clear: async () => { window.__kanal.bg.push('clear'); window.__kanal.log.push('clear'); window.__kanal.bgState = {}; },
       status: async () => {
         const s = window.__kanal.bgState;
         return { configured: !!(s.key && s.template), userId: s.userId || null,
@@ -396,6 +400,7 @@ async function run() {
       },
     } } };
     window.__kanal.bg = [];
+    window.__kanal.log = [];
     window.__kanal.bgState = {};
   });
   const n = await nctx.newPage();
@@ -466,12 +471,49 @@ async function run() {
     .map((x) => window.__huskis.nativeNotifId(x)));
   log('11f: alarmens ID er den samme i appen og i jobben (felles fasit)',
     JSON.stringify(ider) === JSON.stringify([0x640c292c, 0x3f9cf968, 496223108, 502767069]), ider);
+  /* En påminnelse som ennå ikke har nådd serveren: jobben får vite om den
+     (rid → ts), så en henting mens appen er lukket verken avlyser den,
+     flytter den tilbake eller legger inn en slettet igjen. */
+  await n.evaluate(() => window.HK_MOCK.failRpc('reminder_upsert', '57014', 50, 'tidsavbrudd'));
+  const uendt = await n.evaluate((oid) => window.__huskis.reminderSave(
+    { objType: 'item', objId: oid, anchor: 'due', offsetMin: 15 }), id.ITID);
+  await n.waitForFunction((rid) => !!(window.__kanal.bgState.pending || {})[rid], uendt.id,
+    { timeout: 8000, polling: 100 }).catch(() => {});
+  const kø = await n.evaluate(() => window.__kanal.bgState.pending || {});
+  log('11h: en påminnelse som ikke er bekreftet ennå, står i jobbens kø med sin versjon',
+    kø[uendt.id] === uendt.ts, { kø, uendt });
+  await n.evaluate(() => window.HK_MOCK.failRpc('reminder_upsert', '57014', 0));
+
+  // Nedriggingen tar jobben ned FØR alarmene avlyses — ellers kan en henting
+  // som blir ferdig imellom, legge forrige brukers alarmer tilbake.
+  const før = await n.evaluate(() => window.__kanal.log.length);
   await n.evaluate(() => window.__huskis.setNotifChannel(false));
   await n.waitForFunction(() => window.__kanal.bg.includes('clear'), null, { timeout: 8000 }).catch(() => {});
+  await n.waitForTimeout(300);
+  const rekkefølge = await n.evaluate((i) => window.__kanal.log.slice(i), før);
+  log('11i: nedriggingen tar bakgrunnsjobben ned før den avlyser alarmene',
+    rekkefølge.includes('cancel') && rekkefølge.indexOf('clear') > -1 &&
+    rekkefølge.indexOf('clear') < rekkefølge.indexOf('cancel'), rekkefølge);
   const etterAv = await n.evaluate((k) => window.HK_MOCK.createClient().rpc('native_fetch', { p_key: k })
     .then((r) => ({ svar: r.data, bg: window.__kanal.bgState })), bg.key);
   log('11g: varsler av: jobben glemmer nøkkelen, og serveren godtar den ikke lenger',
     !etterAv.bg.key && etterAv.svar && etterAv.svar.ok === false && etterAv.svar.reason === 'revoked', etterAv);
+
+  /* Utlogget MENS en ny nøkkel er på vei: svaret gjelder ingen, og jobben skal
+     ikke få den (vakten etter `native_fetch_key` i syncNativeFetch). */
+  await n.evaluate(() => window.HK_MOCK.holdRpc('native_fetch_key'));
+  await n.evaluate(() => window.__huskis.setNotifChannel(true));
+  const sendt = await n.waitForFunction(() => window.__kanal.bg.length > 0, null, { timeout: 8000 })
+    .then(() => true).catch(() => false);
+  await n.waitForTimeout(500);   // nøkkelkallet er nå på vei og holdes
+  const nøkkelFør = await n.evaluate(() => window.__kanal.log.length);
+  await n.evaluate(() => window.__huskis.logout());
+  await n.waitForTimeout(800);
+  await n.evaluate(() => window.HK_MOCK.releaseRpc('native_fetch_key'));
+  await n.waitForTimeout(800);
+  const etterUt = await n.evaluate((i) => ({ log: window.__kanal.log.slice(i), bg: window.__kanal.bgState }), nøkkelFør);
+  log('11j: utlogget mens nøkkelen var på vei: jobben får den aldri',
+    sendt && !etterUt.bg.key && !etterUt.log.includes('configure-key'), etterUt);
   await nctx.close();
 
   /* ---------- 9) Mobil ---------- */

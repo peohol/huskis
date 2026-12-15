@@ -93,7 +93,7 @@ public class ReminderFetchJob extends JobService {
                er den lagrede. Logget brukeren ut, byttet konto eller fikk en ny
                nøkkel mens vi ventet, er svaret en annens — det rører verken
                alarmene eller den nye tilstanden. */
-            if (!nøkkel.equals(p.getString(HuskisBackground.K_KEY, null))) return;
+            if (!HuskisReminderSync.answerApplies(nøkkel, p.getString(HuskisBackground.K_KEY, null))) return;
             if (svar == null) { record(p, "network"); return; }
             if (!svar.optBoolean("ok", false)) {
                 String grunn = svar.optString("reason", "");
@@ -112,13 +112,13 @@ public class ReminderFetchJob extends JobService {
                 if (o != null) lagret.put(id, o.toString());
             }
             JSONObject mal = new JSONObject(p.getString(HuskisBackground.K_TEMPLATE, "{}"));
+            JSONObject ventende = new JSONObject(p.getString(HuskisBackground.K_PENDING, "{}"));
             HuskisReminderSync.Plan plan = HuskisReminderSync.plan(
-                    svar, mal, lagret, System.currentTimeMillis(), tz);
+                    svar, mal, lagret, ventende, System.currentTimeMillis(), tz);
 
-            for (int id : plan.cancel) {
-                avlys(ctx, id);
-                storage.deleteNotification(String.valueOf(id));
-            }
+            /* Legg inn FØR avlysning: dør prosessen imellom, står det heller en
+               alarm for mye til neste runde enn at en flyttet påminnelse mangler.
+               (ID-ene er disjunkte: det som avlyses er det serveren ikke vil ha.) */
             if (!plan.schedule.isEmpty()) {
                 List<LocalNotification> nye = new ArrayList<>();
                 for (JSONObject a : plan.schedule) {
@@ -126,6 +126,10 @@ public class ReminderFetchJob extends JobService {
                 }
                 storage.appendNotifications(nye);
                 new LocalNotificationManager(storage, null, ctx, CapConfig.loadDefault(ctx)).schedule(null, nye);
+            }
+            for (int id : plan.cancel) {
+                avlys(ctx, id);
+                storage.deleteNotification(String.valueOf(id));
             }
             record(p, "ok:" + plan.schedule.size() + "+" + plan.cancel.size() + "-");
         }

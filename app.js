@@ -12384,6 +12384,9 @@
   let remindServer = [];
   let remindPending = new Map();
   let remindOwner = null;          // kontoen postene over tilhører
+  let nativePendingSent = null;    // det jobben sist fikk av køen (nativeFetchPending)
+  // Broen til bakgrunnshentingen; finnes bare i en Android-app med jobben (versionCode ≥ 6).
+  function nativeBg() { return nativePlugins.HuskisBackground; }
   function remindLoad() {
     const owner = authUser ? authUser.id : null;
     if (owner === remindOwner) return;
@@ -12407,6 +12410,7 @@
     } catch (e) {
       console.warn('[huskis] Påminnelsene ble ikke lagret på enheten.', e);
     }
+    nativeFetchPending();
   }
   function remindForget(owner) {
     try { localStorage.removeItem(REMIND_STORE + owner); } catch (e) { /* ignore */ }
@@ -14199,6 +14203,7 @@
          En NEDRIGGING er unntaket: da tas planen ned — en kanal å vise varsler
          i er det siste den runden trenger. */
       if (!nedrigging) await ensureNativeChannel(ln);
+      else await nativeFetchStop();
       const vil = new Map();
       plan.forEach((r) => vil.set(nativeNotifId(nativeNotifSig(r)), r));
       const pending = await ln.getPending();
@@ -14243,9 +14248,8 @@
          runde som ble utstedt før et brukerbytte skriver ikke i det hele tatt —
          alarmene den la inn er forrige brukers, og nedriggingen som står i kø
          bak den skal få rydde dem. */
-      /* Nedriggingen tar også bakgrunnsjobben ned: ingen henting for en bruker
-         som ikke lenger eier alarmene på telefonen. */
-      if (nedrigging) { setNativePlanOwner(null); await syncNativeFetch(false); }
+      /* Bakgrunnsjobben ble tatt ned først i nedriggingen (`nativeFetchStop`). */
+      if (nedrigging) setNativePlanOwner(null);
       else if (notifEpoch === epoke) setNativePlanOwner(eier);
     },
   };
@@ -14572,11 +14576,42 @@
     return { alarm: t, labels: notifExternalLabels(), noName: tr('common.noName'),
              lang: I18N.lang(), horizonMs: NOTIF_PLAN_HORIZON_MS, maxAlarms: NOTIF_CH_MAX };
   }
+  /* DET TELEFONEN VET MER OM ENN SERVEREN: påminnelser som er laget, flyttet
+     eller slettet her og ennå ikke bekreftet (`remindPending`, rid → ts).
+     Jobben lar alarmene for dem være i fred til serveren har en like ny
+     versjon — ellers ville en henting mens appen er lukket avlyst en påminnelse
+     laget uten nett, satt en flyttet tilbake eller lagt inn en slettet igjen.
+     Sendes hver gang køen endres; pluginen tar bare imot den for kontoen den
+     henter for. (`nativePendingSent` står ved køen, så den finnes før første
+     `remindPersist`.) */
+  function nativeFetchPendingMap() {
+    const m = {};
+    remindPending.forEach((p, id) => { m[id] = Number(p.ts) || 0; });
+    return m;
+  }
+  function nativeFetchPending() {
+    const bg = nativeBg();
+    if (!bg || !authUser || remindOwner !== authUser.id) return;
+    const m = nativeFetchPendingMap();
+    const tekst = authUser.id + JSON.stringify(m);
+    if (tekst === nativePendingSent) return;
+    nativePendingSent = tekst;
+    Promise.resolve(bg.configure({ pending: m, userId: authUser.id }))
+      .catch(() => { nativePendingSent = null; });
+  }
+  /* Nedriggingen tar jobben ned FØRST, direkte og ikke bak kjeden: når
+     `clear()` har svart, har pluginens lås sørget for at ingen henting lenger
+     kan armere en alarm — så avlysningen som følger, er den siste. */
+  function nativeFetchStop() {
+    const bg = nativeBg();
+    nativePendingSent = null;
+    return bg ? Promise.resolve(bg.clear()).catch(() => {}) : Promise.resolve();
+  }
   function syncNativeFetch(on) {
-    const bg = nativePlugins.HuskisBackground;
+    const bg = nativeBg();
     if (!bg) return Promise.resolve();
     const kjør = nativeFetchChain.then(async () => {
-      if (!on || !authUser) { await bg.clear(); return; }
+      if (!on || !authUser) { await nativeFetchStop(); return; }
       const st = (await bg.status()) || {};
       const mal = nativeAlarmTemplate();
       const fersk = st.userId === authUser.id && st.configured &&
@@ -14599,8 +14634,12 @@
       // Byttet kontoen eller valget mens vi ventet, gjelder nøkkelen ingen.
       if (epoke !== notifEpoch || !authUser || authUser.id !== eier) return;
       nativeFetchRetryAt = 0;
+      remindLoad();
+      const ventende = remindOwner === eier ? nativeFetchPendingMap() : {};
       await bg.configure({ url: cfg.url, apiKey: cfg.anonKey, key: data.key,
-                           issuedAt: data.issuedAt, userId: eier, template: mal });
+                           issuedAt: data.issuedAt, userId: eier, template: mal,
+                           pending: ventende });
+      nativePendingSent = eier + JSON.stringify(ventende);
     });
     nativeFetchChain = kjør.then(() => {}, () => {});
     return kjør.catch(() => {});

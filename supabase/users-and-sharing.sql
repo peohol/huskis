@@ -7069,20 +7069,43 @@ begin
   nøkkel := translate(rtrim(encode(extensions.gen_random_bytes(32), 'base64'), '='), '+/', '-_');
   update public.native_notif_devices
      set fetch_hash = public.native_fetch_hash(nøkkel), fetch_session = sess,
-         fetch_at = now_ms, fetch_seen_at = null
+         fetch_at = now_ms
    where id = rad.id;
   return jsonb_build_object('key', nøkkel, 'issuedAt', now_ms);
 end;
 $$;
 
+/* EN AVSLÅTT ENHET HAR INGEN NØKKEL. Hver vei som slår av en native klient —
+   «slå av» her, fjern-avslåing, «alle andre enheter», en ikke-eksplisitt runde
+   på en fjern-avslått rad — gjør det ved å sette `enabled = false` eller
+   `revoked_at`. Hentenøkkelen nulles i SAMME skriving, så den ikke bare sover
+   og våkner igjen ved neste «slå på» (da må appen få en ny). Én trigger i
+   stedet for én linje i hver av dem: en ny avslåingsvei kan ikke glemme det. */
+create or replace function public.native_fetch_off()
+returns trigger language plpgsql set search_path = public as $$
+begin
+  if not new.enabled or new.revoked_at is not null then
+    new.fetch_hash := null;
+    new.fetch_session := null;
+  end if;
+  return new;
+end;
+$$;
+drop trigger if exists native_notif_devices_fetch_off on public.native_notif_devices;
+create trigger native_notif_devices_fetch_off
+  before insert or update on public.native_notif_devices
+  for each row execute function public.native_fetch_off();
+
 /* BAKGRUNNSJOBBENS LESING. Ingen økt: nøkkelen er hele autorisasjonen.
 
    Svarer { ok: true, now, reminders: [...] } der hver levende påminnelse er
-   { rid } og, når den skal ringe, forekomsten (key, type, objType, objId,
+   { rid, ts } og, når den skal ringe, forekomsten (key, type, objType, objId,
    name, value, at) — de samme nøklene som serverens planlegging og appens
    egen plan bruker, så en alarm jobben legger inn er den SAMME alarmen appen
    ville lagt inn. Settet av `rid` er det jobben avlyser etter: en påminnelse
    som er slettet, krysset av eller ikke lenger lesbar har ingen forekomst.
+   `ts` er versjonen serveren har: en påminnelse telefonen har en NYERE, ennå
+   ikke sendt versjon av (appens ventende kø), lar jobben være i fred.
 
    Ellers { ok: false, reason }:
      revoked      nøkkelen finnes ikke eller virker ikke lenger — slutt å spørre
@@ -7099,7 +7122,10 @@ create or replace function public.native_fetch(p_key text, p_tz text default nul
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare
   now_ms bigint := (extract(epoch from now()) * 1000)::bigint;
-  sone   text := case when public.tz_valid(p_tz) then p_tz end;
+  -- Bare IANA-navn (Område/By): «GMT+02:00» og lignende er gyldige for
+  -- Postgres, men med motsatt fortegn (POSIX) — da gjelder heller planens sone.
+  sone   text := case when p_tz ~ '^[A-Za-z]+(/[A-Za-z0-9_+-]+)+$' and public.tz_valid(p_tz)
+                      then p_tz end;
   rad    public.native_notif_devices;
   lever  boolean;
   ut     jsonb;
@@ -7117,7 +7143,9 @@ begin
   exception when others then
     return jsonb_build_object('ok', false, 'reason', 'unavailable');
   end;
-  if not lever or not rad.enabled or rad.revoked_at is not null then
+  -- En nøkkel lever høyst 30 dager; appen fornyer den hvert døgn den er i bruk.
+  if not lever or not rad.enabled or rad.revoked_at is not null
+     or rad.fetch_at is null or rad.fetch_at < now_ms - 30::bigint * 86400000 then
     update public.native_notif_devices
        set fetch_hash = null, fetch_session = null
      where id = rad.id and fetch_hash = rad.fetch_hash;
@@ -7130,9 +7158,9 @@ begin
   -- `past` i planens sone kan være framtid i telefonens: avgjør på nytt.
   select coalesce(jsonb_agg(case when (e.reason is null or e.reason = 'past') and d.at > now_ms
              then jsonb_build_object(
-             'rid', r.id, 'key', e.key, 'type', e.type, 'objType', r.obj_type,
+             'rid', r.id, 'ts', r.ts, 'key', e.key, 'type', e.type, 'objType', r.obj_type,
              'objId', r.obj_id, 'name', e.name, 'value', e.value, 'at', d.at)
-           else jsonb_build_object('rid', r.id) end order by r.id), '[]'::jsonb)
+           else jsonb_build_object('rid', r.id, 'ts', r.ts) end order by r.id), '[]'::jsonb)
     into ut
     from public.reminders r
     cross join lateral public.reminder_eval(r, now_ms) e
@@ -9980,6 +10008,7 @@ grant execute on function public.recipe_public_get(text) to anon, authenticated;
 revoke all on function public.native_fetch(text, text) from public;
 grant execute on function public.native_fetch(text, text) to anon, authenticated;
 revoke all on function public.native_fetch_hash(text) from public, anon, authenticated;
+revoke all on function public.native_fetch_off() from public, anon, authenticated;
 
 -- TRIGGERFUNKSJONENE er ikke RPC-er. Alle er `security definer` og gjør
 -- privilegerte ting (vakter, gravsteiner, kaskader) uten en egen

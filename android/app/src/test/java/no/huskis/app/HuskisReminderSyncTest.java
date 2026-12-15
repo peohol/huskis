@@ -1,6 +1,7 @@
 package no.huskis.app;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import org.json.JSONArray;
@@ -26,7 +27,10 @@ public class HuskisReminderSyncTest {
     private static final long NOW = 1797336000000L;
     private static final String RID = "e1000000-0000-0000-0000-000000000001";
     private static final String RID2 = "e1000000-0000-0000-0000-000000000002";
-    private static final String KEY = "remindAt|item|4c000000-8888-0000-0000-000000000002|2026-12-15T15:00|r" + RID + ".1797300000000";
+    /** Serverens versjon av påminnelsen, og to nyere versjoner bare telefonen har. */
+    private static final long T1 = 1797300000000L, T2 = 1797310000000L, T3 = 1797320000000L;
+    private static final String KEY = "remindAt|item|4c000000-8888-0000-0000-000000000002|2026-12-15T15:00|r" + RID + "." + T1;
+    private static final String KEY_T2 = "remindAt|item|4c000000-8888-0000-0000-000000000002|2026-12-15T16:00|r" + RID + "." + T2;
 
     private static JSONObject mal() throws Exception {
         return new JSONObject()
@@ -49,7 +53,7 @@ public class HuskisReminderSyncTest {
     }
 
     private static JSONObject rem(String rid, String key, long at, String name) throws Exception {
-        return new JSONObject().put("rid", rid).put("key", key).put("type", "remindAt")
+        return new JSONObject().put("rid", rid).put("ts", T1).put("key", key).put("type", "remindAt")
                 .put("objType", "item").put("objId", "4c000000-8888-0000-0000-000000000002")
                 .put("name", name).put("value", "2026-12-15T15:00").put("at", at);
     }
@@ -167,5 +171,69 @@ public class HuskisReminderSyncTest {
                 m, s, NOW, OSLO);
         assertEquals(1, p.schedule.size());
         assertEquals("a", p.schedule.get(0).getString("title"));   // den tidligste først
+    }
+
+    // ---- Det telefonen vet mer om enn serveren (appens ventende kø) ----
+
+    @Test
+    public void lagetUtenNett_jobbenLarAlarmenStå() throws Exception {
+        long at = NOW + 4 * 3600000L;
+        Map<String, String> stored = new HashMap<>();
+        stored.put("77", lagret(77, KEY_T2, at));
+        // Uten køen ville jobben avlyst den (serveren kjenner den ikke) …
+        assertEquals(1, HuskisReminderSync.plan(svar(), mal(), stored, NOW, OSLO).cancel.size());
+        // … med køen står den.
+        HuskisReminderSync.Plan p = HuskisReminderSync.plan(
+                svar(), mal(), stored, new JSONObject().put(RID, T2), NOW, OSLO);
+        assertEquals(0, p.cancel.size());
+        assertEquals(0, p.schedule.size());
+    }
+
+    @Test
+    public void flyttetUtenNett_jobbenSetterIkkeDenGamleTilbake() throws Exception {
+        long gammel = NOW + 3 * 3600000L, ny = NOW + 4 * 3600000L;
+        Map<String, String> stored = new HashMap<>();
+        stored.put("77", lagret(77, KEY_T2, ny));
+        HuskisReminderSync.Plan p = HuskisReminderSync.plan(
+                svar(rem(RID, KEY, gammel, "Kjøpe gave")), mal(), stored,
+                new JSONObject().put(RID, T2), NOW, OSLO);
+        assertEquals(0, p.cancel.size());
+        assertEquals(0, p.schedule.size());
+    }
+
+    @Test
+    public void slettetUtenNett_jobbenLeggerDenIkkeInnIgjen() throws Exception {
+        long at = NOW + 3 * 3600000L;
+        HuskisReminderSync.Plan p = HuskisReminderSync.plan(
+                svar(rem(RID, KEY, at, "Kjøpe gave")), mal(), new HashMap<>(),
+                new JSONObject().put(RID, T3), NOW, OSLO);
+        assertEquals(0, p.schedule.size());
+    }
+
+    @Test
+    public void nårServerenHarTattIgjen_gjelderServerenIgjen() throws Exception {
+        long at = NOW + 3 * 3600000L;
+        // Køen er ikke ryddet ennå, men serveren har samme versjon: vanlig plan.
+        HuskisReminderSync.Plan p = HuskisReminderSync.plan(
+                svar(rem(RID, KEY, at, "Kjøpe gave")), mal(), new HashMap<>(),
+                new JSONObject().put(RID, T1), NOW, OSLO);
+        assertEquals(1, p.schedule.size());
+        // Og en ventende endring på ÉN påminnelse fryser ikke de andre.
+        Map<String, String> stored = new HashMap<>();
+        stored.put("88", lagret(88, KEY.replace(RID, RID2), at));
+        HuskisReminderSync.Plan q = HuskisReminderSync.plan(
+                svar(), mal(), stored, new JSONObject().put(RID, T2), NOW, OSLO);
+        assertEquals(1, q.cancel.size());
+    }
+
+    // ---- Svaret gjelder bare kontoen/nøkkelen runden startet med ----
+
+    @Test
+    public void svarEtterUtloggingEllerKontobytteForkastes() {
+        assertTrue(HuskisReminderSync.answerApplies("nøkkel-A", "nøkkel-A"));
+        assertFalse(HuskisReminderSync.answerApplies("nøkkel-A", "nøkkel-B"));   // byttet konto / ny nøkkel
+        assertFalse(HuskisReminderSync.answerApplies("nøkkel-A", null));         // logget ut (clear)
+        assertFalse(HuskisReminderSync.answerApplies(null, null));
+        assertFalse(HuskisReminderSync.answerApplies("", ""));
     }
 }
