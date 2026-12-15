@@ -645,7 +645,85 @@
             </div>
           </section>
 
-          <!-- 4. Å forlate kontoen: utlogging (gul: reversibel) og kontosletting
+          <!-- 4. KI-assistenter: ChatGPT, Claude og andre som er koblet til
+               Huskis over MCP (docs/mcp.md). Adressen å lime inn, tilkoblingene
+               med fullmakter og avgrensning, standardplasseringene og det
+               assistentene har gjort — med angring. Fylles av app.js når
+               skuffen åpnes. -->
+          <section class="menu-acc-group">
+            <button class="menu-acc-head" id="acc-ai-head" type="button"
+                    aria-expanded="false" aria-controls="acc-ai" data-acc-head="ai">
+              <span class="menu-acc-icon" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.5a2.5 2.5 0 0 1 2.5-2.5h10a2.5 2.5 0 0 1 2.5 2.5v7a2.5 2.5 0 0 1-2.5 2.5h-6l-4 3.5V16h0A2.5 2.5 0 0 1 4.5 13.5Z" fill="#9cc7bd"></path><path d="M12 6.8l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9Z" fill="#ffffff"></path></svg></span>
+              <span class="menu-acc-label" data-i18n="ai.section">KI-assistenter</span>
+              <span class="menu-acc-chev" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 5.5 16 12l-6.5 6.5"></path></svg></span>
+            </button>
+            <div class="menu-acc-sub is-closed" id="acc-ai" data-acc="ai"
+                 role="region" aria-labelledby="acc-ai-head" inert>
+              <div class="menu-acc-body">
+                <p class="device-lead" data-i18n="ai.lead">Gi ChatGPT, Claude eller en annen KI-assistent tilgang til Huskis. Du bestemmer hva den får gjøre, og du kan angre det den har gjort.</p>
+                <p class="device-error" id="ai-error" role="status" hidden></p>
+
+                <section class="device-group">
+                  <div class="panel-head">
+                    <span class="panel-title" data-i18n="ai.connect">Koble til</span>
+                  </div>
+                  <p class="device-lead" data-i18n="ai.connectLead">Lim inn denne adressen der assistenten ber om en MCP-server eller en egen tilkobling:</p>
+                  <div class="ai-address">
+                    <code class="ai-url" id="ai-mcp-url"></code>
+                    <button class="btn btn-ghost btn-small" id="ai-copy-url" type="button" data-i18n="ai.copy">Kopier</button>
+                  </div>
+                  <details class="ai-guide">
+                    <summary data-i18n="ai.guideTitle">Slik kobler du til</summary>
+                    <p class="ai-guide-head" data-i18n="ai.guideChatgpt">ChatGPT</p>
+                    <ol class="ai-guide-steps">
+                      <li data-i18n="ai.guideChatgpt1">Åpne Innstillinger › Apper og koblinger (krever utviklermodus under Avansert).</li>
+                      <li data-i18n="ai.guideChatgpt2">Velg «Opprett», gi den navnet Huskis og lim inn adressen over. Velg OAuth som autentisering.</li>
+                      <li data-i18n="ai.guideChatgpt3">Logg inn i Huskis når du blir sendt hit, og velg hva assistenten får gjøre.</li>
+                    </ol>
+                    <p class="ai-guide-head" data-i18n="ai.guideClaude">Claude</p>
+                    <ol class="ai-guide-steps">
+                      <li data-i18n="ai.guideClaude1">Åpne Innstillinger › Koblinger og velg «Legg til egen kobling».</li>
+                      <li data-i18n="ai.guideClaude2">Gi den navnet Huskis, lim inn adressen over og velg «Legg til».</li>
+                      <li data-i18n="ai.guideClaude3">Velg «Koble til», logg inn i Huskis og velg hva assistenten får gjøre.</li>
+                    </ol>
+                    <p class="device-lead" data-i18n="ai.guideOther">Andre assistenter som støtter MCP med innlogging, kobles til på samme måte.</p>
+                  </details>
+                </section>
+
+                <hr class="menu-divider" />
+
+                <section class="device-group">
+                  <div class="panel-head">
+                    <span class="panel-title" data-i18n="ai.grants">Tilkoblede assistenter</span>
+                  </div>
+                  <ul class="device-list" id="ai-grant-list" data-i18n-aria-label="ai.grants"></ul>
+                </section>
+
+                <hr class="menu-divider" />
+
+                <section class="device-group">
+                  <div class="panel-head">
+                    <span class="panel-title" data-i18n="ai.prefs">Standardplasseringer</span>
+                  </div>
+                  <p class="device-lead" data-i18n="ai.prefsLead">Hit legger assistenten ting når du ikke sier hvor.</p>
+                  <div class="ai-prefs" id="ai-prefs"></div>
+                </section>
+
+                <hr class="menu-divider" />
+
+                <section class="device-group">
+                  <div class="panel-head">
+                    <span class="panel-title" data-i18n="ai.activity">Aktivitet</span>
+                  </div>
+                  <p class="device-lead" data-i18n="ai.activityLead">Det assistentene har gjort de siste 30 dagene.</p>
+                  <ul class="device-list" id="ai-activity-list" data-i18n-aria-label="ai.activity"></ul>
+                  <button class="btn btn-ghost btn-small" id="ai-activity-more" type="button" data-i18n="ai.showMore" hidden>Vis flere</button>
+                </section>
+              </div>
+            </div>
+          </section>
+
+          <!-- 5. Å forlate kontoen: utlogging (gul: reversibel) og kontosletting
                (rød: endelig) i hver sin ende av samme rad — like lette å finne,
                umulige å forveksle. Bak en lukket skuff treffes ingen av dem ved
                et uhell på vei til noe annet. -->
@@ -1337,6 +1415,24 @@
   </div>
 
   <!-- Felles bekreftelses-modal (erstatter native confirm()): app-stilt ja/nei. -->
+  <!-- KI-assistent: godkjenn en ny tilkobling, eller endre en eksisterende.
+       Samme skjema i begge tilfeller — fullmakter og avgrensning — så det
+       brukeren godkjente og det hen senere endrer, ser likt ut (docs/mcp.md).
+       Ligger før bekreftelsesmodalen, så «Koble fra?» stables over den. -->
+  <div class="modal-overlay" id="ai-grant-modal" hidden>
+    <div class="modal ai-grant-modal" role="dialog" aria-modal="true" aria-labelledby="ai-grant-title">
+      <header class="modal-head">
+        <h2 id="ai-grant-title"></h2>
+        <button class="icon-btn" id="ai-grant-close" type="button" data-i18n-title="common.close" data-i18n-aria-label="common.close"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 6.5 17.5 17.5"></path><path d="M17.5 6.5 6.5 17.5"></path></svg></button>
+      </header>
+      <div class="modal-body ai-grant-body" id="ai-grant-body"></div>
+      <footer class="modal-foot confirm-foot">
+        <button class="btn btn-ghost" id="ai-grant-cancel" type="button"></button>
+        <button class="btn btn-solid btn-green" id="ai-grant-ok" type="button"></button>
+      </footer>
+    </div>
+  </div>
+
   <div class="modal-overlay" id="confirm-modal" hidden>
     <div class="modal confirm-modal" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-msg">
       <header class="modal-head">

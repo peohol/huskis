@@ -9364,7 +9364,9 @@
     const eventsEl = document.getElementById('events-modal');
     const notifEl = document.getElementById('notif-modal');
     const ideasEl = document.getElementById('ideas-modal');
+    const aiGrantEl = document.getElementById('ai-grant-modal');
     document.body.classList.toggle('modal-open',
+      (aiGrantEl && !aiGrantEl.hidden) ||
       !trashModal.hidden || !navModal.hidden ||
       !accountModal.hidden || (searchEl && !searchEl.hidden) ||
       (linksEl && !linksEl.hidden) || (histEl && !histEl.hidden) ||
@@ -9974,6 +9976,7 @@
     if (confirmModalEl && !confirmModalEl.hidden) { closeConfirm(false); return true; } // øverst
     const delAcc = document.getElementById('delete-account-modal');
     if (delAcc && !delAcc.hidden) { closeDeleteAccount(); return true; } // over konto-modalen
+    if (aiGrantModalEl && !aiGrantModalEl.hidden) { closeAiGrantModal(); return true; } // over konto-modalen
     if (avatarModal && !avatarModal.hidden) { closeAvatarEditor(); return true; } // over konto-modalen
     const share = document.getElementById('share-modal');
     const place = document.getElementById('place-modal');
@@ -10150,6 +10153,8 @@
        ÅPEN liste i takt (`refreshOpenDevices`) uten å røre en lukket. */
     devicesOpen = key === 'devices';
     if (devicesOpen) { paintDevices(); loadDevices(); }
+    aiOpen = key === 'ai';
+    if (aiOpen) { paintAi(); loadAi(); }
     accHeads.forEach((head) => {
       const sub = document.getElementById(head.getAttribute('aria-controls'));
       if (!sub) return;
@@ -14434,9 +14439,18 @@
     navigateToObject({ type: objType, id: objId });
   }
   function flushNotifPendingTarget() {
+    flushAiConsent();
     if (!notifPendingTarget || !authUser || !lastMy) return;
     const t = notifPendingTarget;
     notifPendingTarget = null;
+    openLinkTarget(t);
+  }
+  /* Et mål fra en adresse. Utover objektene i søket kan en lenke peke på
+     idéene (de har ingen plass i hierarkiet) og på veiledningen for
+     KI-assistenter (`?open=mcp-help`, som MCP-serveren lenker til). */
+  function openLinkTarget(t) {
+    if (t.type === 'idea' || t.type === 'ideas') { openIdeasModal(); return; }
+    if (t.type === 'mcp-help') { openAccount('ai'); return; }
     navigateToObject(t);
   }
 
@@ -14444,12 +14458,20 @@
      `?notif=<type>:<id>` når det ikke fantes en fane å gi meldingen til.
      Parameteren fjernes med det samme — en reload skal ikke navigere igjen. */
   function readNotifParam() {
+    /* `?open=<type>:<id>` er den samme pekeren, brukt av lenkene i svarene fra
+       KI-assistentene (docs/mcp.md). `?open=mcp-help` har ingen id. */
     let raw = null;
-    try { raw = new URLSearchParams(location.search).get('notif'); } catch (e) { return; }
+    let param = 'notif';
+    try {
+      const q = new URLSearchParams(location.search);
+      raw = q.get('notif');
+      if (!raw && q.get('open')) { raw = q.get('open'); param = 'open'; }
+    } catch (e) { return; }
     if (!raw) return;
+    if (raw === 'mcp-help' || raw === 'ideas') raw += ':-';
     try {
       const url = new URL(location.href);
-      url.searchParams.delete('notif');
+      url.searchParams.delete(param);
       history.replaceState(null, '', url.pathname + url.search + url.hash);
     } catch (e) { /* ignorer */ }
     const i = raw.indexOf(':');
@@ -24666,6 +24688,7 @@
      gang i stedet for å vente på et svar den uansett skal forkaste. */
   let devicesEpoch = 0;
   function resetDevices() {
+    resetAi();   // KI-assistentenes lister hører til kontoen på samme måte
     devicesEpoch++;
     devicesRows = null;
     devicesError = false;
@@ -24828,6 +24851,730 @@
       feil.textContent = devicesError ? tr('devices.loadFailed') : '';
     }
   }
+
+  /* ============================================================
+     KI-ASSISTENTER (MCP)
+     ------------------------------------------------------------
+     ChatGPT, Claude og andre assistenter kobles til Huskis over MCP med
+     brukerens egen innlogging (docs/mcp.md). Appens del er fire ting, og
+     ALL autorisasjon ligger på serveren — her vises og velges bare:
+
+       1. godkjenningen: assistenten sender brukeren hit med `?mcp_auth=<id>`;
+          brukeren velger fullmakter og avgrensning og sendes tilbake;
+       2. tilkoblingene: endre fullmakter/avgrensning, eller koble fra
+          (gjelder fra assistentens neste kall);
+       3. standardplasseringene: hvor «legg det på handlelista» havner;
+       4. aktiviteten: det assistentene har gjort, med angring.
+
+     Angringen går gjennom MCP-funksjonen (`mcp/api/undo`), ikke en RPC:
+     et notat angres gjennom CRDT-en, og den logikken bor der.
+     ============================================================ */
+  const AI_PERMS = ['create', 'edit', 'delete', 'shared', 'reminders'];   // «read» er alltid med
+  // Hele strenger (ikke 'ai.perm.' + p): tests/i18n.test.js finner bare
+  // nøkler som står skrevet ut.
+  const AI_PERM_LABEL = {
+    create: 'ai.perm.create', edit: 'ai.perm.edit', delete: 'ai.perm.delete',
+    shared: 'ai.perm.shared', reminders: 'ai.perm.reminders',
+  };
+  const AI_PERM_HINT = {
+    create: 'ai.permHint.create', edit: 'ai.permHint.edit', delete: 'ai.permHint.delete',
+    shared: 'ai.permHint.shared', reminders: 'ai.permHint.reminders',
+  };
+  const AI_PERM_SHORT = {
+    read: 'ai.permShort.read', create: 'ai.permShort.create', edit: 'ai.permShort.edit',
+    delete: 'ai.permShort.delete', shared: 'ai.permShort.shared', reminders: 'ai.permShort.reminders',
+  };
+  // Standardplasseringene som kan velges her. Bokhylle og kokebok som
+  // reserve settes av assistenten selv (update_preferences) og vises bare.
+  const AI_PREFS = [
+    { key: 'shopping_list', label: 'ai.pref.shopping', kind: 'card' },
+    { key: 'todo_list', label: 'ai.pref.todo', kind: 'card' },
+    { key: 'list_folder', label: 'ai.pref.listFolder', kind: 'group' },
+    { key: 'note_folder', label: 'ai.pref.noteFolder', kind: 'noteFolder' },
+    { key: 'recipe_chapter', label: 'ai.pref.recipeChapter', kind: 'recipeChapter' },
+  ];
+  const AI_ACTIVITY_PAGE = 20;
+  const AI_PENDING_KEY = 'huskis-mcp-auth';
+
+  let aiOpen = false;
+  let aiGrants = null;      // siste svar, eller null før første runde
+  let aiPrefs = null;
+  let aiActivity = null;
+  let aiActivityMore = false;
+  let aiError = false;
+  let aiEpoch = 0;          // som devicesEpoch: et svar fra forrige konto forkastes
+  let aiModal = null;       // { mode: 'consent' | 'edit', ... } mens skjemaet er åpent
+
+  function resetAi() {
+    aiEpoch++;
+    aiGrants = null; aiPrefs = null; aiActivity = null;
+    aiActivityMore = false; aiError = false;
+  }
+
+  const mcpUrl = () => canonicalAppUrl() + 'mcp';
+
+  async function loadAi() {
+    const client = acli();
+    if (!client || !authUser) return;
+    const epoke = aiEpoch;
+    try {
+      const [g, p, a] = await Promise.all([
+        client.rpc('mcp_grants_list'),
+        client.rpc('mcp_prefs_get'),
+        client.rpc('mcp_activity_list', { p_limit: AI_ACTIVITY_PAGE, p_before: null }),
+      ]);
+      if (epoke !== aiEpoch) return;
+      if (g.error || p.error || a.error) throw g.error || p.error || a.error;
+      aiGrants = g.data || [];
+      aiPrefs = p.data || {};
+      aiActivity = a.data || [];
+      aiActivityMore = aiActivity.length >= AI_ACTIVITY_PAGE;
+      aiError = false;
+    } catch (e) {
+      if (epoke === aiEpoch) aiError = true;
+    }
+    if (epoke === aiEpoch) paintAi();
+  }
+
+  async function loadMoreAiActivity() {
+    const client = acli();
+    if (!client || !aiActivity || !aiActivity.length) return;
+    const epoke = aiEpoch;
+    const last = aiActivity[aiActivity.length - 1];
+    const { data, error } = await client.rpc('mcp_activity_list', { p_limit: AI_ACTIVITY_PAGE, p_before: last.created_at });
+    if (epoke !== aiEpoch) return;
+    if (error) { showToast(tr('ai.loadFailed')); return; }
+    aiActivity = aiActivity.concat(data || []);
+    aiActivityMore = (data || []).length >= AI_ACTIVITY_PAGE;
+    paintAi();
+  }
+
+  /* ---- Navn på det en tilkobling er avgrenset til ---- */
+  function aiScopeTarget(e) {
+    if (e.type === 'ideas') return { icon: 'item', name: tr('ideas.title') };
+    if (e.type === 'universe') {
+      const loc = locateObject('universe', e.id);
+      return loc ? { icon: 'globe', name: loc.universe.name } : null;
+    }
+    if (e.type === 'group') {
+      const loc = locateObject('group', e.id);
+      return loc ? { icon: 'folder', name: loc.group.name } : null;
+    }
+    if (e.type === 'note_project') {
+      const p = anyNoteProject(e.id);
+      return p ? { icon: isRecipeObj(p) ? 'cookbook' : 'noteProject', name: p.name } : null;
+    }
+    if (e.type === 'note_folder') {
+      const f = anyNoteFolder(e.id);
+      return f ? { icon: isRecipeObj(f) ? 'chapter' : 'noteFolder', name: f.name } : null;
+    }
+    return null;
+  }
+  function aiScopeSummary(scope) {
+    if (!scope || !scope.length) return tr('ai.scopeAll');
+    const names = scope.map((e) => (aiScopeTarget(e) || { name: tr('ai.scopeGone') }).name);
+    return tr('ai.scopeOnly', { names: names.join(', ') });
+  }
+  function aiPermsSummary(perms) {
+    const p = ['read'].concat(AI_PERMS.filter((x) => (perms || []).indexOf(x) > -1));
+    return tr('ai.permsSummary', { list: p.map((x) => tr(AI_PERM_SHORT[x])).join(', ') });
+  }
+
+  function aiGrantRowEl(g, now) {
+    const li = document.createElement('li');
+    li.className = 'device-row ai-grant-row';
+    li.dataset.id = g.id;
+    const text = document.createElement('div');
+    text.className = 'device-text';
+    const name = document.createElement('span');
+    name.className = 'device-name';
+    name.textContent = g.label || g.client_name || tr('ai.unnamed');
+    text.appendChild(name);
+    if (g.client_name && g.client_name !== g.label) {
+      const o = document.createElement('span');
+      o.className = 'device-origin';
+      o.textContent = g.client_name;
+      text.appendChild(o);
+    }
+    const perms = document.createElement('span');
+    perms.className = 'device-seen';
+    perms.textContent = aiPermsSummary(g.perms) + ' · ' + aiScopeSummary(g.scope);
+    text.appendChild(perms);
+    const seen = document.createElement('span');
+    seen.className = 'device-seen';
+    const used = g.last_used_at ? Date.parse(g.last_used_at) : 0;
+    seen.textContent = used ? tr('ai.lastUsed', { when: fmtTimeRelDay(msTimeValue(used), now) }) : tr('ai.neverUsed');
+    if (used) seen.title = fmtTimeFull(msTimeValue(used));
+    text.appendChild(seen);
+    li.appendChild(text);
+
+    const edit = document.createElement('button');
+    edit.type = 'button';
+    edit.className = 'btn btn-ghost btn-small device-action';
+    edit.textContent = tr('ai.edit');
+    edit.addEventListener('click', () => openAiGrantEditor(g));
+    const off = document.createElement('button');
+    off.type = 'button';
+    off.className = 'btn btn-ghost btn-small device-action';
+    off.textContent = tr('ai.disconnect');
+    off.addEventListener('click', () => revokeAiGrant(g));
+    li.append(edit, off);
+    return li;
+  }
+
+  /* ---- Standardplasseringene ---- */
+  function aiPrefOptions(kind) {
+    const out = [];
+    const uni = (state.universes || []).filter((u) => live(u) && !u._virtual).sort(posCmp);
+    if (kind === 'card' || kind === 'group') {
+      uni.forEach((u) => groupsOf(u).filter((g) => live(g) && !g.isCat).sort(posCmp).forEach((g) => {
+        if (kind === 'group') { out.push({ id: g.id, label: u.name + ' › ' + g.name }); return; }
+        (g.cards || []).filter(live).sort(posCmp).forEach((c) => out.push({ id: c.id, label: g.name + ' › ' + c.title }));
+      }));
+      return out;
+    }
+    const books = kind === 'noteFolder' ? visibleNoteProjects() : recipeBooks().filter(noteVisible).sort(posCmp);
+    books.forEach((p) => liveFolders(p).forEach((f) => out.push({ id: f.id, label: p.name + ' › ' + f.name })));
+    return out;
+  }
+  function paintAiPrefs() {
+    const wrap = document.getElementById('ai-prefs');
+    if (!wrap) return;
+    wrap.innerHTML = '';
+    AI_PREFS.forEach((def) => {
+      const row = document.createElement('div');
+      row.className = 'menu-setting menu-setting-wrap ai-pref';
+      const id = 'ai-pref-' + def.key;
+      const label = document.createElement('label');
+      label.className = 'menu-setting-label';
+      label.htmlFor = id;
+      label.textContent = tr(def.label);
+      const sel = document.createElement('select');
+      sel.className = 'field lang-select ai-pref-select';
+      sel.id = id;
+      sel.disabled = !aiPrefs;
+      const none = document.createElement('option');
+      none.value = '';
+      none.textContent = tr('ai.prefNone');
+      sel.appendChild(none);
+      const cur = aiPrefs && aiPrefs[def.key];
+      const opts = aiPrefOptions(def.kind);
+      opts.forEach((o) => {
+        const opt = document.createElement('option');
+        opt.value = o.id; opt.textContent = o.label;
+        sel.appendChild(opt);
+      });
+      // En standard du ikke lenger ser (slettet, eller tilgangen er borte),
+      // vises som det den er — ikke som «ingen».
+      if (cur && !opts.some((o) => o.id === cur)) {
+        const gone = document.createElement('option');
+        gone.value = cur; gone.textContent = tr('ai.prefGone');
+        sel.appendChild(gone);
+      }
+      sel.value = cur || '';
+      sel.addEventListener('change', () => setAiPref(def.key, sel.value || null));
+      row.append(label, sel);
+      wrap.appendChild(row);
+    });
+  }
+  async function setAiPref(key, value) {
+    const client = acli();
+    if (!client) return;
+    const { data, error } = await client.rpc('mcp_prefs_set', { p: { [key]: value } });
+    if (error) { showToast(tr('ai.saveFailed')); paintAiPrefs(); return; }
+    aiPrefs = data || {};
+    showToast(tr('ai.prefSaved'));
+    paintAiPrefs();
+  }
+
+  /* ---- Aktiviteten ---- */
+  function aiActivityText(a) {
+    const s = a.summary || {};
+    const n = Number(s.n) || (a.objects || []).length || 1;
+    if (a.tool === 'undo') return tr('ai.act.undo');
+    const key = {
+      manage_list_items: 'ai.act.listItems', create_list: 'ai.act.createList', update_list: 'ai.act.updateList',
+      manage_schedule: 'ai.act.schedule', create_container: 'ai.act.create', organize_content: 'ai.act.organize',
+      trash_content: 'ai.act.trash', restore_content: 'ai.act.restore', manage_links: 'ai.act.links',
+      manage_ideas: 'ai.act.ideas', create_note: 'ai.act.createNote', edit_note: 'ai.act.editNote',
+      restore_note_version: 'ai.act.restoreVersion', create_recipe: 'ai.act.createRecipe',
+      edit_recipe: 'ai.act.editRecipe', manage_reminders: 'ai.act.reminders',
+    }[a.tool] || 'ai.act.other';
+    return tr(key, { n });
+  }
+  // Objekttypene i aktivitetsloggen er databasens (`item`, `note` …); appens
+  // navigering bruker sine egne navn.
+  const AI_NAV_TYPE = { universe: 'universe', group: 'group', card: 'card', item: 'item',
+    note_project: 'noteProject', note_folder: 'noteFolder', note: 'note' };
+  function aiNavTarget(o) {
+    const t = AI_NAV_TYPE[o.type];
+    if (!t) return null;
+    if (t === 'item') {
+      const loc = locateObject('item', o.id) || locateObject('category', o.id);
+      return loc ? { type: loc.item.isCat ? 'category' : 'item', id: o.id } : null;
+    }
+    if (t === 'noteProject' || t === 'noteFolder' || t === 'note') {
+      const obj = t === 'noteProject' ? anyNoteProject(o.id) : t === 'noteFolder' ? anyNoteFolder(o.id)
+        : (state.notes || []).find((x) => x.id === o.id);
+      if (!obj) return null;
+      if (isRecipeObj(obj)) return { type: { noteProject: 'recipeBook', noteFolder: 'recipeChapter', note: 'recipe' }[t], id: o.id };
+    }
+    return { type: t, id: o.id };
+  }
+
+  function aiActivityRowEl(a, now) {
+    const li = document.createElement('li');
+    li.className = 'device-row ai-activity-row' + (a.undone_at ? ' is-undone' : '');
+    const text = document.createElement('div');
+    text.className = 'device-text';
+    const what = document.createElement('span');
+    what.className = 'device-name';
+    what.textContent = aiActivityText(a);
+    text.appendChild(what);
+    const objs = (a.objects || []).slice(0, 6);
+    if (objs.length) {
+      const list = document.createElement('span');
+      list.className = 'ai-activity-objects';
+      objs.forEach((o, i) => {
+        if (i) list.appendChild(document.createTextNode(', '));
+        const target = aiNavTarget(o);
+        if (target && o.role !== 'deleted') {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'ai-obj-link';
+          b.textContent = o.name || tr('ai.unnamedObject');
+          b.addEventListener('click', () => { closeAccount(); navigateToObject(target); });
+          list.appendChild(b);
+        } else {
+          list.appendChild(document.createTextNode(o.name || tr('ai.unnamedObject')));
+        }
+      });
+      if ((a.objects || []).length > objs.length) {
+        list.appendChild(document.createTextNode(' ' + tr('ai.andMore', { n: a.objects.length - objs.length })));
+      }
+      text.appendChild(list);
+    }
+    const meta = document.createElement('span');
+    meta.className = 'device-seen';
+    const at = Date.parse(a.created_at);
+    const who = a.client_label || tr('ai.unnamed');
+    meta.textContent = a.undone_at ? tr('ai.undoneMeta', { who, when: fmtTimeRelDay(msTimeValue(at), now) })
+      : tr('ai.actMeta', { who, when: fmtTimeRelDay(msTimeValue(at), now) });
+    meta.title = fmtTimeFull(msTimeValue(at));
+    text.appendChild(meta);
+    li.appendChild(text);
+    if (a.undoable) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn btn-ghost btn-small device-action';
+      b.textContent = tr('ai.undo');
+      b.addEventListener('click', () => undoAiActivity(a, false, b));
+      li.appendChild(b);
+    }
+    return li;
+  }
+
+  /* Feilkroppen fra funksjonen: supabase-js gir svaret ≠ 2xx som
+     `error.context` (en Response), og mocken etterligner den. */
+  async function fnErrorBody(error) {
+    try {
+      if (error && error.context && typeof error.context.json === 'function') return await error.context.json();
+    } catch (e) { /* ikke JSON */ }
+    return { error: (error && error.message) || 'failed' };
+  }
+
+  async function undoAiActivity(a, partial, btn) {
+    const client = acli();
+    if (!client || !client.functions) return;
+    if (btn) btn.disabled = true;
+    const { data, error } = await client.functions.invoke('mcp/api/undo', { body: { activity_id: a.id, partial: !!partial } });
+    if (error) {
+      const body = await fnErrorBody(error);
+      if (body.error === 'undo_conflict') {
+        const n = ((body.details && body.details.conflicts) || []).length;
+        const ok = await askConfirm({
+          title: tr('ai.undoConflictTitle'),
+          message: tr('ai.undoConflictMsg', { n }),
+          okLabel: tr('ai.undoRest'),
+        });
+        if (ok) return undoAiActivity(a, true, btn);
+      } else {
+        showToast(body.error === 'already_undone' ? tr('ai.alreadyUndone') : tr('ai.undoFailed'));
+      }
+      if (btn) btn.disabled = false;
+      await loadAi();
+      return;
+    }
+    showToast(data && data.conflicts && data.conflicts.length ? tr('ai.undonePartly') : tr('ai.undone'));
+    // Endringen kommer inn med neste synk-runde; hent den nå i stedet for å vente.
+    scheduleCloud(0);
+    await loadAi();
+  }
+
+  function paintAi() {
+    const urlEl = document.getElementById('ai-mcp-url');
+    if (urlEl) urlEl.textContent = mcpUrl();
+    const now = Date.now();
+    const grants = document.getElementById('ai-grant-list');
+    if (grants) {
+      grants.innerHTML = '';
+      if (!aiGrants || !aiGrants.length) {
+        const li = document.createElement('li');
+        li.className = 'device-empty';
+        li.textContent = tr(aiGrants ? 'ai.noGrants' : 'devices.loading');
+        grants.appendChild(li);
+      } else {
+        aiGrants.forEach((g) => grants.appendChild(aiGrantRowEl(g, now)));
+      }
+    }
+    paintAiPrefs();
+    const act = document.getElementById('ai-activity-list');
+    if (act) {
+      act.innerHTML = '';
+      if (!aiActivity || !aiActivity.length) {
+        const li = document.createElement('li');
+        li.className = 'device-empty';
+        li.textContent = tr(aiActivity ? 'ai.noActivity' : 'devices.loading');
+        act.appendChild(li);
+      } else {
+        aiActivity.forEach((a) => act.appendChild(aiActivityRowEl(a, now)));
+      }
+    }
+    const more = document.getElementById('ai-activity-more');
+    if (more) more.hidden = !aiActivityMore;
+    const err = document.getElementById('ai-error');
+    if (err) { err.hidden = !aiError; err.textContent = aiError ? tr('ai.loadFailed') : ''; }
+  }
+
+  async function revokeAiGrant(g) {
+    const name = g.label || g.client_name || tr('ai.unnamed');
+    if (!await askConfirm({ title: tr('ai.disconnectTitle'), message: tr('ai.disconnectMsg', { name }),
+      okLabel: tr('ai.disconnect') })) return;
+    const client = acli();
+    const { data, error } = await client.rpc('mcp_grant_revoke', { p_id: g.id });
+    if (error) { showToast(tr('ai.saveFailed')); return; }
+    aiGrants = data || [];
+    showToast(tr('ai.disconnected', { name }));
+    paintAi();
+  }
+
+  /* ---- Skjemaet: fullmakter og avgrensning (godkjenning og endring) ---- */
+  const aiGrantModalEl = document.getElementById('ai-grant-modal');
+  const aiGrantBody = document.getElementById('ai-grant-body');
+
+  function aiScopeChoices() {
+    const out = [];
+    (state.universes || []).filter((u) => live(u) && !u._virtual).sort(posCmp)
+      .forEach((u) => out.push({ type: 'universe', id: u.id, icon: 'globe', name: u.name }));
+    visibleNoteProjects().forEach((p) => out.push({ type: 'note_project', id: p.id, icon: 'noteProject', name: p.name }));
+    recipeBooks().filter(noteVisible).sort(posCmp)
+      .forEach((p) => out.push({ type: 'note_project', id: p.id, icon: 'cookbook', name: p.name }));
+    out.push({ type: 'ideas', icon: 'item', name: tr('ideas.title') });
+    return out;
+  }
+
+  function aiSwitchRow(labelText, hintText, on, onToggle, disabled) {
+    const row = document.createElement('div');
+    row.className = 'menu-setting ai-switch-row';
+    const label = document.createElement('span');
+    label.className = 'menu-setting-label ai-switch-label';
+    const t = document.createElement('span');
+    t.className = 'ai-switch-title';
+    t.textContent = labelText;
+    label.appendChild(t);
+    if (hintText) {
+      const h = document.createElement('span');
+      h.className = 'ai-switch-hint';
+      h.textContent = hintText;
+      label.appendChild(h);
+    }
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'toggle-switch';
+    toggle.setAttribute('role', 'switch');
+    toggle.setAttribute('aria-checked', on ? 'true' : 'false');
+    toggle.setAttribute('aria-label', labelText);
+    if (disabled) toggle.disabled = true;
+    const knob = document.createElement('span');
+    knob.className = 'toggle-knob';
+    knob.setAttribute('aria-hidden', 'true');
+    toggle.appendChild(knob);
+    toggle.addEventListener('click', () => {
+      const next = toggle.getAttribute('aria-checked') !== 'true';
+      toggle.setAttribute('aria-checked', next ? 'true' : 'false');
+      onToggle(next);
+    });
+    row.append(label, toggle);
+    return row;
+  }
+
+  function paintAiGrantForm() {
+    const m = aiModal;
+    if (!m) return;
+    aiGrantBody.innerHTML = '';
+    if (m.mode === 'consent') {
+      const who = document.createElement('p');
+      who.className = 'ai-consent-lead';
+      who.textContent = tr('ai.consentLead', { name: m.clientName });
+      aiGrantBody.appendChild(who);
+      if (m.host) {
+        const host = document.createElement('p');
+        host.className = 'device-lead';
+        host.textContent = tr('ai.consentReturn', { host: m.host });
+        aiGrantBody.appendChild(host);
+      }
+      if (m.existing) {
+        const ex = document.createElement('p');
+        ex.className = 'device-lead';
+        ex.textContent = tr('ai.consentExisting');
+        aiGrantBody.appendChild(ex);
+      }
+    }
+
+    const nameForm = document.createElement('div');
+    nameForm.className = 'account-form';
+    const nl = document.createElement('label');
+    nl.className = 'account-form-label';
+    nl.htmlFor = 'ai-grant-label';
+    nl.textContent = tr('ai.nameLabel');
+    const ni = document.createElement('input');
+    ni.className = 'field';
+    ni.id = 'ai-grant-label';
+    ni.maxLength = 80;
+    ni.value = m.label;
+    ni.addEventListener('input', () => { m.label = ni.value; });
+    nameForm.append(nl, ni);
+    aiGrantBody.appendChild(nameForm);
+
+    const permHead = document.createElement('div');
+    permHead.className = 'panel-head';
+    permHead.innerHTML = '<span class="panel-title"></span>';
+    permHead.firstChild.textContent = tr('ai.permsTitle');
+    aiGrantBody.appendChild(permHead);
+    aiGrantBody.appendChild(aiSwitchRow(tr('ai.perm.read'), tr('ai.permHint.read'), true, () => {}, true));
+    AI_PERMS.forEach((p) => {
+      aiGrantBody.appendChild(aiSwitchRow(tr(AI_PERM_LABEL[p]), tr(AI_PERM_HINT[p]), m.perms.has(p), (on) => {
+        if (on) m.perms.add(p); else m.perms.delete(p);
+      }));
+    });
+
+    const scopeHead = document.createElement('div');
+    scopeHead.className = 'panel-head';
+    scopeHead.innerHTML = '<span class="panel-title" id="ai-scope-title"></span>';
+    scopeHead.firstChild.textContent = tr('ai.scopeTitle');
+    aiGrantBody.appendChild(scopeHead);
+    const seg = document.createElement('div');
+    seg.className = 'seg ai-scope-seg';
+    seg.setAttribute('role', 'radiogroup');
+    seg.setAttribute('aria-labelledby', 'ai-scope-title');
+    [['all', 'ai.scopeAllShort'], ['some', 'ai.scopeSome']].forEach(([v, k]) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'seg-btn';
+      b.setAttribute('role', 'radio');
+      b.dataset.scope = v;
+      b.textContent = tr(k);
+      b.addEventListener('click', () => { m.scopeMode = v; paintAiGrantForm(); });
+      seg.appendChild(b);
+    });
+    aiGrantBody.appendChild(seg);
+    paintSeg(seg, '.seg-btn', (b) => b.dataset.scope === m.scopeMode);
+
+    if (m.scopeMode === 'some') {
+      const list = document.createElement('div');
+      list.className = 'ai-scope-list';
+      const choices = aiScopeChoices();
+      // Det tilkoblingen allerede er avgrenset til, men som ikke vises her
+      // (for eksempel en mappe), skal ikke falle bort ved en lagring.
+      m.scope.forEach((e) => {
+        if (!choices.some((c) => c.type === e.type && c.id === e.id)) {
+          const t = aiScopeTarget(e);
+          if (t) choices.push({ type: e.type, id: e.id, icon: t.icon, name: t.name });
+        }
+      });
+      choices.forEach((c) => {
+        const has = () => m.scope.some((e) => e.type === c.type && (c.type === 'ideas' || e.id === c.id));
+        const row = aiSwitchRow(c.name, '', has(), (on) => {
+          m.scope = m.scope.filter((e) => !(e.type === c.type && (c.type === 'ideas' || e.id === c.id)));
+          if (on) m.scope.push(c.type === 'ideas' ? { type: 'ideas' } : { type: c.type, id: c.id });
+        });
+        const icon = document.createElement('span');
+        icon.className = 'menu-setting-icon';
+        icon.setAttribute('aria-hidden', 'true');
+        icon.innerHTML = ICONS[c.icon] || '';
+        row.firstChild.prepend(icon);
+        list.appendChild(row);
+      });
+      aiGrantBody.appendChild(list);
+      const hint = document.createElement('p');
+      hint.className = 'device-lead';
+      hint.textContent = tr('ai.scopeHint');
+      aiGrantBody.appendChild(hint);
+    }
+    const msg = document.createElement('p');
+    msg.className = 'account-msg error';
+    msg.id = 'ai-grant-msg';
+    msg.setAttribute('role', 'status');
+    msg.hidden = !m.error;
+    msg.textContent = m.error || '';
+    aiGrantBody.appendChild(msg);
+  }
+
+  function openAiGrantModal(m) {
+    aiModal = Object.assign({ error: '' }, m);
+    document.getElementById('ai-grant-title').textContent = m.mode === 'consent'
+      ? tr('ai.consentTitle', { name: m.clientName }) : tr('ai.editTitle', { name: m.label || m.clientName });
+    document.getElementById('ai-grant-cancel').textContent = tr(m.mode === 'consent' ? 'ai.deny' : 'common.cancel');
+    document.getElementById('ai-grant-ok').textContent = tr(m.mode === 'consent' ? 'ai.allow' : 'common.save');
+    paintAiGrantForm();
+    aiGrantModalEl.hidden = false;
+    updateModalOpenClass();
+    const first = aiGrantBody.querySelector('input, button');
+    if (first) first.focus();
+  }
+  function closeAiGrantModal() {
+    if (aiGrantModalEl.hidden) return;
+    // Å lukke godkjenningen er det samme som å avslå: assistenten skal få et
+    // svar, ikke bli stående og vente til forespørselen går ut.
+    const m = aiModal;
+    aiGrantModalEl.hidden = true;
+    aiModal = null;
+    updateModalOpenClass();
+    if (m && m.mode === 'consent') denyAiConsent(m);
+  }
+
+  function openAiGrantEditor(g) {
+    openAiGrantModal({
+      mode: 'edit', grantId: g.id, clientName: g.client_name || '', label: g.label || '',
+      perms: new Set(g.perms || []), scope: (g.scope || []).slice(), scopeMode: (g.scope || []).length ? 'some' : 'all',
+    });
+  }
+
+  function aiChosenScope(m) { return m.scopeMode === 'all' ? [] : m.scope; }
+
+  async function submitAiGrantModal() {
+    const m = aiModal;
+    if (!m) return;
+    if (m.scopeMode === 'some' && !m.scope.length) {
+      m.error = tr('ai.scopeEmpty'); paintAiGrantForm(); return;
+    }
+    const client = acli();
+    const okBtn = document.getElementById('ai-grant-ok');
+    okBtn.disabled = true;
+    const perms = ['read'].concat(AI_PERMS.filter((p) => m.perms.has(p)));
+    try {
+      if (m.mode === 'consent') {
+        const { data, error } = await client.rpc('mcp_auth_approve', {
+          p_id: m.requestId, p_perms: perms, p_scope: aiChosenScope(m), p_label: m.label || null,
+        });
+        if (error || !data || !data.redirect) throw error || new Error('no redirect');
+        clearAiPending();
+        aiModal = null;
+        aiGrantModalEl.hidden = true;
+        updateModalOpenClass();
+        showToast(tr('ai.connectedReturning', { name: m.label || m.clientName }));
+        location.assign(data.redirect);
+        return;
+      }
+      const { data, error } = await client.rpc('mcp_grant_update', {
+        p_id: m.grantId, p_perms: perms, p_scope: aiChosenScope(m), p_label: m.label || null,
+      });
+      if (error) throw error;
+      aiGrants = data || [];
+      aiModal = null;
+      aiGrantModalEl.hidden = true;
+      updateModalOpenClass();
+      showToast(tr('ai.saved'));
+      paintAi();
+    } catch (e) {
+      m.error = String((e && e.message) || '').indexOf('utløpt') > -1 ? tr('ai.consentExpired') : tr('ai.saveFailed');
+      paintAiGrantForm();
+    } finally {
+      okBtn.disabled = false;
+    }
+  }
+
+  async function denyAiConsent(m) {
+    clearAiPending();
+    const client = acli();
+    if (!client) return;
+    const { data } = await client.rpc('mcp_auth_deny', { p_id: m.requestId });
+    showToast(tr('ai.denied'));
+    if (data && data.redirect) location.assign(data.redirect);
+  }
+
+  /* ---- Godkjenningen: `?mcp_auth=<id>` ----
+     Parameteren tas ut av adressen med en gang og huskes i fanen
+     (sessionStorage), så den overlever innloggingen men ikke en ny fane.
+     Skjemaet åpnes når kontoen og innholdet er lastet — da finnes navnene
+     avgrensningen skal velges blant. */
+  function clearAiPending() { try { sessionStorage.removeItem(AI_PENDING_KEY); } catch (e) { /* ignorer */ } }
+  function readAiAuthParam() {
+    let id = null;
+    try { id = new URLSearchParams(location.search).get('mcp_auth'); } catch (e) { return; }
+    if (!id) return;
+    try {
+      const url = new URL(location.href);
+      url.searchParams.delete('mcp_auth');
+      history.replaceState(null, '', url.pathname + url.search + url.hash);
+    } catch (e) { /* ignorer */ }
+    if (!/^[0-9a-f-]{36}$/i.test(id)) return;
+    try { sessionStorage.setItem(AI_PENDING_KEY, id); } catch (e) { /* ignorer */ }
+  }
+  readAiAuthParam();
+  let aiConsentBusy = false;
+  async function flushAiConsent() {
+    let id = null;
+    try { id = sessionStorage.getItem(AI_PENDING_KEY); } catch (e) { return; }
+    if (!id || aiConsentBusy || !authUser || !lastMy || aiModal) return;
+    const client = acli();
+    if (!client) return;
+    aiConsentBusy = true;
+    try {
+      const { data, error } = await client.rpc('mcp_auth_request_get', { p_id: id });
+      if (error) return;   // prøves igjen ved neste runde
+      if (!data || data.status !== 'pending') {
+        clearAiPending();
+        showToast(tr('ai.consentExpired'));
+        return;
+      }
+      closeTopLayer(false);
+      const ex = data.existing;
+      openAiGrantModal({
+        mode: 'consent', requestId: data.id, host: data.redirect_host || '',
+        clientName: (data.client && data.client.name) || data.redirect_host || tr('ai.unnamed'),
+        label: (ex && ex.label) || (data.client && data.client.name) || '',
+        existing: !!ex,
+        // Standard for en ny tilkobling: lese, opprette og endre i hele Huskis.
+        // Sletting, delt innhold og påminnelser er brukerens eget valg.
+        perms: new Set(ex ? ex.perms : ['read', 'create', 'edit']),
+        scope: ex ? (ex.scope || []).slice() : [],
+        scopeMode: ex && (ex.scope || []).length ? 'some' : 'all',
+      });
+    } finally {
+      aiConsentBusy = false;
+    }
+  }
+
+  if (aiGrantModalEl) {
+    document.getElementById('ai-grant-close').addEventListener('click', closeAiGrantModal);
+    document.getElementById('ai-grant-cancel').addEventListener('click', closeAiGrantModal);
+    document.getElementById('ai-grant-ok').addEventListener('click', submitAiGrantModal);
+    aiGrantModalEl.addEventListener('click', (ev) => { if (ev.target === aiGrantModalEl && aiModal && aiModal.mode === 'edit') closeAiGrantModal(); });
+  }
+  const aiCopyBtn = document.getElementById('ai-copy-url');
+  if (aiCopyBtn) {
+    aiCopyBtn.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(mcpUrl());
+        showToast(tr('ai.copied'));
+      } catch (e) {
+        showToast(tr('ai.copyFailed'));
+      }
+    });
+  }
+  const aiMoreBtn = document.getElementById('ai-activity-more');
+  if (aiMoreBtn) aiMoreBtn.addEventListener('click', loadMoreAiActivity);
 
   /* Fjern-utlogging av ÉN økt. Bekreftelse, men den lette sorten: dette er en
      vanlig, reversibel handling (enheten kan logge inn igjen), og skal ikke ha

@@ -29,7 +29,7 @@ const NAV_TYPE: Record<ExtType, string> = {
   area: 'universe', folder_category: 'group', folder: 'group', list: 'card',
   item_category: 'category', item: 'item', idea_category: 'idea', idea: 'idea',
   shelf: 'noteProject', notebook: 'noteFolder', note: 'note',
-  cookbook: 'noteProject', chapter: 'noteFolder', recipe: 'note',
+  cookbook: 'recipeBook', chapter: 'recipeChapter', recipe: 'recipe',
 };
 
 // deno-lint-ignore no-explicit-any
@@ -221,6 +221,9 @@ export class Model {
   }
 
   link(o: Obj): string {
+    // Appen åpner `?open=<type>:<id>` med den samme navigeringen som søket
+    // bruker. En mappekategori er en overskrift, ikke et sted: lenken går til området.
+    if (o.type === 'folder_category' && o.parent) return `${this.iss}/?open=universe:${o.parent}`;
     return `${this.iss}/?open=${NAV_TYPE[o.type]}:${o.id}`;
   }
 

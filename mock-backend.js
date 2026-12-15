@@ -2947,6 +2947,92 @@
         return recipeChapterDissolve(db, p.p_folder, p.p_ts, p.p_org, uid);
       },
       get_my_doc: function () { return getMyDoc(db, uid); },
+      // KI-assistentene (seksjon 9i).
+      mcp_auth_request_get: function (p) {
+        var r = mcpRequest(db, p.p_id);
+        if (!r) return { status: 'expired' };
+        var m = mcpDb(db);
+        var c = m.clients.find(function (x) { return x.id === r.client_id; }) || {};
+        var g = m.grants.find(function (x) { return x.user_id === uid && x.client_id === r.client_id && !x.revoked_at; });
+        var host = (/^[a-z][a-z0-9+.-]*:\/\/([^/?#]+)/.exec(r.redirect_uri) || [])[1] || null;
+        return { status: 'pending', id: r.id, client: { id: c.id, kind: c.kind, name: c.name || '', uri: c.client_uri || null },
+          redirect_uri: r.redirect_uri, redirect_host: host, scope: r.scope || '', expires_at: r.expires_at,
+          existing: g ? { id: g.id, label: g.label, perms: g.perms.slice(), scope: clone(g.scope), created_at: g.created_at } : null };
+      },
+      mcp_auth_approve: function (p) {
+        var r = mcpRequest(db, p.p_id);
+        if (!r) throw new Error('forespørselen er utløpt — start tilkoblingen på nytt fra assistenten');
+        if (!mcpPermsValid(p.p_perms)) throw new Error('ugyldige fullmakter');
+        var scope = mcpScopeClean(db, p.p_scope, uid);
+        var m = mcpDb(db);
+        var c = m.clients.find(function (x) { return x.id === r.client_id; }) || {};
+        var label = String(p.p_label || '').trim();
+        var g = m.grants.find(function (x) { return x.user_id === uid && x.client_id === r.client_id && !x.revoked_at; });
+        var now = new Date().toISOString();
+        if (!g) {
+          g = { id: newUuid(), user_id: uid, client_id: r.client_id, label: (label || c.name || '').slice(0, 80),
+            perms: p.p_perms.slice(), scope: scope, created_at: now, updated_at: now };
+          m.grants.push(g);
+        } else {
+          Object.assign(g, { perms: p.p_perms.slice(), scope: scope, updated_at: now, label: (label || g.label).slice(0, 80) });
+        }
+        r.status = 'approved'; r.user_id = uid; r.grant_id = g.id;
+        return { redirect: mcpRedirect(r, 'code=mock-' + newUuid()), grant_id: g.id };
+      },
+      mcp_auth_deny: function (p) {
+        var r = mcpDb(db).requests.find(function (x) { return x.id === p.p_id; });
+        if (!r || r.status !== 'pending') return { redirect: null };
+        r.status = 'denied'; r.user_id = uid;
+        return { redirect: mcpRedirect(r, 'error=access_denied') };
+      },
+      mcp_grants_list: function () { return mcpGrantsList(db, uid); },
+      mcp_grant_update: function (p) {
+        if (!mcpPermsValid(p.p_perms)) throw new Error('ugyldige fullmakter');
+        var scope = mcpScopeClean(db, p.p_scope, uid);
+        var g = mcpDb(db).grants.find(function (x) { return x.id === p.p_id && x.user_id === uid && !x.revoked_at; });
+        if (!g) throw new Error('fant ikke tilkoblingen');
+        var label = String(p.p_label || '').trim();
+        Object.assign(g, { perms: p.p_perms.slice(), scope: scope, updated_at: new Date().toISOString(),
+          label: (label || g.label).slice(0, 80) });
+        return mcpGrantsList(db, uid);
+      },
+      mcp_grant_revoke: function (p) {
+        var g = mcpDb(db).grants.find(function (x) { return x.id === p.p_id && x.user_id === uid && !x.revoked_at; });
+        if (g) g.revoked_at = new Date().toISOString();
+        return mcpGrantsList(db, uid);
+      },
+      mcp_prefs_get: function () { return mcpPrefsGet(db, uid); },
+      mcp_prefs_set: function (p) {
+        var inn = p.p;
+        if (!inn || typeof inn !== 'object' || Array.isArray(inn)) throw new Error('ugyldig');
+        var m = mcpDb(db);
+        var cur = m.prefs[uid] || (m.prefs[uid] = {});
+        Object.keys(inn).forEach(function (k) {
+          var v = inn[k];
+          if (k === 'tz') { cur.tz = v || null; return; }
+          if (MCP_PREF_KEYS.indexOf(k) < 0) throw new Error('ukjent innstilling: ' + k);
+          if (v != null && !mcpPrefOk(db, k, v, uid)) throw new Error('plasseringen finnes ikke eller er ikke tilgjengelig');
+          cur[k] = v == null ? null : v;
+        });
+        cur.updated_at = new Date().toISOString();
+        return mcpPrefsGet(db, uid);
+      },
+      mcp_activity_list: function (p) {
+        var lim = Math.min(200, Math.max(1, Number(p.p_limit) || 50));
+        var før = p.p_before ? Date.parse(p.p_before) : Infinity;
+        var grense = Date.now() - 30 * 86400000;
+        return mcpDb(db).activity.filter(function (a) {
+          var t = Date.parse(a.created_at);
+          return a.user_id === uid && t < før && t > grense;
+        }).sort(function (a, b) { return Date.parse(b.created_at) - Date.parse(a.created_at); }).slice(0, lim)
+          .map(function (a) {
+            return { id: a.id, grant_id: a.grant_id || null, client_label: a.client_label || '', tool: a.tool,
+              summary: clone(a.summary || {}), objects: clone(a.objects || []),
+              undoable: !!a.undo && !a.undone_at && !a.undo_of, undone_at: a.undone_at || null,
+              undo_of: a.undo_of || null, created_at: a.created_at };
+          });
+      },
+
       recipe_library_invite: function (p) { return libInvite(db, uid, p.p_email, p.p_mutual); },
       recipe_library_accept: function (p) { return libAccept(db, uid, p.p_share, p.p_mutual); },
       recipe_library_decline: function (p) { return libDecline(db, uid, p.p_share); },
@@ -3457,6 +3543,75 @@
     };
   }
 
+
+  /* ---------------- KI-assistentene (users-and-sharing.sql seksjon 9i) ----------------
+     Speiler RPC-ene appen bruker: godkjenningen, tilkoblingene, standard-
+     plasseringene og aktiviteten. MCP-serveren selv finnes ikke i mocken; en
+     test legger inn en forespørsel eller en aktivitet med `_edit` og ser
+     hvordan appen viser den. Angringen (MCP-funksjonens /api/undo) speiles av
+     `functions.invoke` i klienten under. */
+  var MCP_PERMS = ['read', 'create', 'edit', 'delete', 'shared', 'reminders'];
+  var MCP_ISS = 'https://huskis.no';
+  function mcpDb(db) {
+    if (!db.mcp) db.mcp = { clients: [], grants: [], requests: [], prefs: {}, activity: [] };
+    return db.mcp;
+  }
+  function mcpPermsValid(p) {
+    return Array.isArray(p) && p.indexOf('read') > -1 && p.every(function (x) { return MCP_PERMS.indexOf(x) > -1; });
+  }
+  function mcpScopeClean(db, scope, uid) {
+    if (scope == null) return [];
+    if (!Array.isArray(scope)) throw new Error('avgrensningen må være en liste');
+    if (scope.length > 50) throw new Error('for mange avgrensninger');
+    var out = [];
+    scope.forEach(function (e) {
+      var t = e && e.type;
+      if (t === 'ideas') { if (!out.some(function (x) { return x.type === 'ideas'; })) out.push({ type: 'ideas' }); return; }
+      if (['universe', 'group', 'note_project', 'note_folder'].indexOf(t) < 0) throw new Error('ukjent avgrensning: ' + (t || '(tom)'));
+      var ok = t === 'note_project' ? canReadNoteProject(db, e.id, uid)
+        : t === 'note_folder' ? canReadNoteFolder(db, e.id, uid) : canReadAny(db, t, e.id, uid);
+      if (!ok) throw new Error('avgrensningen peker på noe du ikke har tilgang til');
+      if (!out.some(function (x) { return x.type === t && x.id === e.id; })) out.push({ type: t, id: e.id });
+    });
+    return out;
+  }
+  function mcpGrantsList(db, uid) {
+    var m = mcpDb(db);
+    return m.grants.filter(function (g) { return g.user_id === uid && !g.revoked_at; }).map(function (g) {
+      var c = m.clients.find(function (x) { return x.id === g.client_id; }) || {};
+      return { id: g.id, label: g.label, client_name: c.name || '', client_kind: c.kind || 'dcr', client_uri: c.client_uri || null,
+        perms: g.perms.slice(), scope: clone(g.scope), created_at: g.created_at, updated_at: g.updated_at,
+        last_used_at: g.last_used_at || null };
+    });
+  }
+  function mcpRequest(db, id) {
+    var r = mcpDb(db).requests.find(function (x) { return x.id === id; });
+    return r && r.status === 'pending' && Date.parse(r.expires_at) > Date.now() ? r : null;
+  }
+  function mcpRedirect(r, query) {
+    var st = r.state != null ? '&state=' + encodeURIComponent(r.state) : '';
+    return r.redirect_uri + (r.redirect_uri.indexOf('?') > -1 ? '&' : '?') + query + st + '&iss=' + encodeURIComponent(MCP_ISS);
+  }
+  var MCP_PREF_KEYS = ['shopping_list', 'todo_list', 'list_folder', 'note_project', 'note_folder',
+    'recipe_book', 'recipe_chapter', 'idea_category'];
+  function mcpPrefsGet(db, uid) {
+    var p = mcpDb(db).prefs[uid];
+    return p ? clone(p) : {};
+  }
+  function mcpPrefOk(db, k, v, uid) {
+    var np = findNP(db, v), nf = findNF(db, v);
+    switch (k) {
+      case 'shopping_list': case 'todo_list': return canReadCard(db, v, uid);
+      case 'list_folder': return canReadGroup(db, v, uid) && !findG(db, v).is_cat;
+      case 'note_project': return canReadNoteProject(db, v, uid) && (np.kind || 'note') === 'note';
+      case 'note_folder': return canReadNoteFolder(db, v, uid) && (nf.kind || 'note') === 'note';
+      case 'recipe_book': return canReadNoteProject(db, v, uid) && np.kind === 'recipe';
+      case 'recipe_chapter': return canReadNoteFolder(db, v, uid) && nf.kind === 'recipe';
+      case 'idea_category': return db.ideas.some(function (i) { return i.id === v && i.owner_id === uid && i.is_cat; });
+    }
+    return false;
+  }
+
   /* ---------------- Klient-fabrikk ---------------- */
   function createClient() {
     var authListeners = [];
@@ -3663,6 +3818,38 @@
             });
           },
         };
+      },
+      /* Edge-funksjonene. Bare MCP-funksjonens angring finnes i mocken: den
+         speiler /api/undo så langt appen ser den — handlingen markeres som
+         angret og en angrerad legges til. Selve angringen av radene er
+         serverens (supabase/functions/mcp/lib/activity.ts) og testes der. */
+      functions: {
+        invoke: function (name, opts) {
+          return serverCall(function () {
+            var u = getSess();
+            if (!u) return { data: null, error: { message: 'ikke innlogget' } };
+            if (name !== 'mcp/api/undo') return { data: null, error: { message: 'ukjent funksjon: ' + name } };
+            var body = (opts && opts.body) || {};
+            return transact(function (db) {
+              var m = mcpDb(db);
+              var a = m.activity.find(function (x) { return x.id === body.activity_id && x.user_id === u.id; });
+              // Feilen har samme form som supabase-js gir for et svar ≠ 2xx:
+              // `context` er svaret, og kroppen leses med `.json()`.
+              var feil = function (code, details) {
+                var b = { error: code, message: code, details: details || null };
+                return { data: null, error: { message: code, context: { json: function () { return Promise.resolve(b); } } } };
+              };
+              if (!a) return feil('not_found');
+              if (a.undone_at || !a.undo || a.undo_of) return feil('not_undoable');
+              if (a.mock_conflict && !body.partial) return feil('undo_conflict', { conflicts: clone(a.mock_conflict) });
+              a.undone_at = new Date().toISOString();
+              m.activity.push({ id: newUuid(), user_id: u.id, grant_id: null, client_label: '', tool: 'undo',
+                summary: { verb: 'undo', of_tool: a.tool }, objects: [], undo: null, undo_of: a.id,
+                created_at: new Date().toISOString() });
+              return { data: { undone: 1, conflicts: clone(a.mock_conflict || []), activity_id: a.id }, error: null };
+            });
+          });
+        },
       },
       rpc: function (name, params) {
         return serverCall(function () {
