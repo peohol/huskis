@@ -40,6 +40,7 @@ $PSQL --no-psqlrc --echo-errors -f tests/test-notifications.sql
 $PSQL --no-psqlrc --echo-errors -f tests/test-push.sql
 $PSQL --no-psqlrc --echo-errors -f tests/test-sessions.sql
 $PSQL --no-psqlrc --echo-errors -f tests/test-native-notif.sql
+$PSQL --no-psqlrc --echo-errors -f tests/test-mcp.sql
 
 # Låsen i push_subscribe() kan ikke bevises fra ÉN databaseøkt: den handler om
 # to samtidige. Denne kjører fornyelse og «slå av» mot hverandre i begge
