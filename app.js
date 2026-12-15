@@ -12384,6 +12384,9 @@
   let remindServer = [];
   let remindPending = new Map();
   let remindOwner = null;          // kontoen postene over tilhører
+  let nativePendingSent = null;    // det jobben sist fikk av køen (nativeFetchPending)
+  // Broen til bakgrunnshentingen; finnes bare i en Android-app med jobben (versionCode ≥ 6).
+  function nativeBg() { return nativePlugins.HuskisBackground; }
   function remindLoad() {
     const owner = authUser ? authUser.id : null;
     if (owner === remindOwner) return;
@@ -12407,6 +12410,7 @@
     } catch (e) {
       console.warn('[huskis] Påminnelsene ble ikke lagret på enheten.', e);
     }
+    nativeFetchPending();
   }
   function remindForget(owner) {
     try { localStorage.removeItem(REMIND_STORE + owner); } catch (e) { /* ignore */ }
@@ -14069,6 +14073,54 @@
     return nativeChJob;
   }
 
+  /* ÉN ALARM SLIK TELEFONEN LAGRER DEN. Brukes av speilingen her og beskrives
+     for bakgrunnsjobben (`nativeAlarmTemplate`): en alarm jobben legger inn mens
+     appen er lukket, skal være NØYAKTIG den samme som appen selv ville lagt inn
+     — samme id, tekst, kanal og `extra` — så neste speiling ser den som
+     «allerede planlagt» i stedet for å legge den inn på nytt. */
+  function nativeAlarm(id, r) {
+    return {
+      id,
+      title: notifExternalTitle(r),
+      body: notifExternalBody(r),
+      /* ISO-strengen eksplisitt, ikke et Date-objekt: pluginen parser
+         nøyaktig `yyyy-MM-dd'T'HH:mm:ss.SSS'Z'`, og da skal formatet komme
+         herfra og ikke fra brobibliotekets serialisering. */
+      schedule: { at: new Date(r.at).toISOString(), allowWhileIdle: true },
+      isExactNotification: false,
+      /* Det STORE ikonet i varselet: merket i full farge.
+
+         `smallIcon` (statuslinjen, `ic_stat_huskis` i
+         capacitor.config.json) er en alfamaske — Android kaster fargene —
+         og står støtt alene. Men et varsel uten stort ikon viser bare den
+         maskede glyfen, og da er merket borte. Ressursen er en PNG og ikke
+         en vector drawable fordi pluginen dekoder den med
+         `BitmapFactory.decodeResource`, som ikke kan lese en vector.
+         Navnet er ressursnavnet, uten mappe og uten filtype. */
+      largeIcon: 'ic_huskis_notification',
+      /* `wall` er alarmens tiltenkte lokale veggtid. Den native
+         tidssonemottakeren leser NØYAKTIG dette feltet og regner om — se
+         `notifWallClock`. */
+      extra: { objType: r.obj_type, objId: r.obj_id, key: r.key, wall: notifWallClock(r.at) },
+      /* Kanalen EKSPLISITT på hvert varsel. Uten feltet velger pluginen sin
+         egen `default`-kanal, og da er vi tilbake til et stille varsel. */
+      channelId: NATIVE_CH_ID,
+      /* … og PRIORITETEN, for Android 7 (API 24–25, som minSdk fortsatt
+         slipper inn). Der finnes kanaler ikke i det hele tatt, så hele
+         kanalen over er uten virkning — det er notifikasjonens egen prioritet
+         som avgjør om systemet viser den som et heads-up.
+
+         Feltet heter `foreground`, og navnet er iOS-ens: der betyr det «vis
+         varselet selv om appen er i forgrunnen». PÅ ANDROID GJØR DET KUN ÉN
+         TING — `setPriority(PRIORITY_HIGH)` i stedet for `PRIORITY_DEFAULT`
+         (pluginens `LocalNotificationManager.buildNotification`). Det er
+         altså ikke en levering til: Android 8+ ser bort fra prioriteten (der
+         er det kanalens viktighet som gjelder), og produktregelen om ÉN
+         synlig varsling bæres av diffen, som avlyser den armerte alarmen i
+         det terskelen passerer med appen åpen (docs/varsler.md). */
+      foreground: true,
+    };
+  }
   const androidChannel = {
     id: 'native',
     /* Kanalen eier planen sin SELV: alarmene ligger på telefonen, ingen server
@@ -14151,6 +14203,7 @@
          En NEDRIGGING er unntaket: da tas planen ned — en kanal å vise varsler
          i er det siste den runden trenger. */
       if (!nedrigging) await ensureNativeChannel(ln);
+      else await nativeFetchStop();
       const vil = new Map();
       plan.forEach((r) => vil.set(nativeNotifId(nativeNotifSig(r)), r));
       const pending = await ln.getPending();
@@ -14183,47 +14236,8 @@
          ikke skrive merket — runden som bygger planen opp igjen er den som
          faktisk setter alarmene på kanalen. */
       const migrer = !nedrigging && nativeChannelPending();
-      const nye = [...vil.entries()].filter(([id]) => migrer || !finnes.has(id)).map(([id, r]) => ({
-        id,
-        title: notifExternalTitle(r),
-        body: notifExternalBody(r),
-        /* ISO-strengen eksplisitt, ikke et Date-objekt: pluginen parser
-           nøyaktig `yyyy-MM-dd'T'HH:mm:ss.SSS'Z'`, og da skal formatet komme
-           herfra og ikke fra brobibliotekets serialisering. */
-        schedule: { at: new Date(r.at).toISOString(), allowWhileIdle: true },
-        isExactNotification: false,
-        /* Det STORE ikonet i varselet: merket i full farge.
-
-           `smallIcon` (statuslinjen, `ic_stat_huskis` i
-           capacitor.config.json) er en alfamaske — Android kaster fargene —
-           og står støtt alene. Men et varsel uten stort ikon viser bare den
-           maskede glyfen, og da er merket borte. Ressursen er en PNG og ikke
-           en vector drawable fordi pluginen dekoder den med
-           `BitmapFactory.decodeResource`, som ikke kan lese en vector.
-           Navnet er ressursnavnet, uten mappe og uten filtype. */
-        largeIcon: 'ic_huskis_notification',
-        /* `wall` er alarmens tiltenkte lokale veggtid. Den native
-           tidssonemottakeren leser NØYAKTIG dette feltet og regner om — se
-           `notifWallClock`. */
-        extra: { objType: r.obj_type, objId: r.obj_id, key: r.key, wall: notifWallClock(r.at) },
-        /* Kanalen EKSPLISITT på hvert varsel. Uten feltet velger pluginen sin
-           egen `default`-kanal, og da er vi tilbake til et stille varsel. */
-        channelId: NATIVE_CH_ID,
-        /* … og PRIORITETEN, for Android 7 (API 24–25, som minSdk fortsatt
-           slipper inn). Der finnes kanaler ikke i det hele tatt, så hele
-           kanalen over er uten virkning — det er notifikasjonens egen prioritet
-           som avgjør om systemet viser den som et heads-up.
-
-           Feltet heter `foreground`, og navnet er iOS-ens: der betyr det «vis
-           varselet selv om appen er i forgrunnen». PÅ ANDROID GJØR DET KUN ÉN
-           TING — `setPriority(PRIORITY_HIGH)` i stedet for `PRIORITY_DEFAULT`
-           (pluginens `LocalNotificationManager.buildNotification`). Det er
-           altså ikke en levering til: Android 8+ ser bort fra prioriteten (der
-           er det kanalens viktighet som gjelder), og produktregelen om ÉN
-           synlig varsling bæres av diffen, som avlyser den armerte alarmen i
-           det terskelen passerer med appen åpen (docs/varsler.md). */
-        foreground: true,
-      }));
+      const nye = [...vil.entries()].filter(([id]) => migrer || !finnes.has(id))
+        .map(([id, r]) => nativeAlarm(id, r));
       if (nye.length) await ln.schedule({ notifications: nye });
       if (migrer) setNativeChannelDone();
       /* … og HVEM alarmene på telefonen nå tilhører. En NEDRIGGING tar planen
@@ -14234,6 +14248,7 @@
          runde som ble utstedt før et brukerbytte skriver ikke i det hele tatt —
          alarmene den la inn er forrige brukers, og nedriggingen som står i kø
          bak den skal få rydde dem. */
+      /* Bakgrunnsjobben ble tatt ned først i nedriggingen (`nativeFetchStop`). */
       if (nedrigging) setNativePlanOwner(null);
       else if (notifEpoch === epoke) setNativePlanOwner(eier);
     },
@@ -14518,6 +14533,7 @@
       notifNativeMark = merke;
       notifNativeMarkAt = Date.now();
       notifNativeRetryAt = 0;
+      syncNativeFetch(på && !(svar.data && svar.data.revoked));
       /* Fjern-avslått fra en annen enhet. Da rigges kanalen ned her — de
          planlagte alarmene avlyses og bryteren går av — og ingen automatisk
          runde kan slå dem på igjen. */
@@ -14531,6 +14547,102 @@
          tilstanden en pause den ikke har fortjent. */
       if (gjelder()) notifNativeRetryAt = Date.now() + NOTIF_RETRY_MS;
     }
+  }
+
+  /* ---------------- Android: henting mens appen er lukket ----------------
+
+     Alarmene planlegges av appen, så en påminnelse som lages fra en annen
+     enhet eller av en KI-assistent mens appen er LUKKET, ville ellers ventet
+     til appen ble åpnet. Bakgrunnsjobben i skallet (`HuskisBackground`) spør
+     derfor serveren omtrent hvert kvarter med en HENTENØKKEL og legger inn
+     det som mangler (docs/varsler.md, «Android henter påminnelser mens appen
+     er lukket»).
+
+     Nøkkelen kan bare lese brukerens kommende påminnelser, er bundet til
+     økten, og fornyes én gang i døgnet mens appen er i bruk. Den gis bare til
+     en klient med varsler PÅ, og fjernes fra telefonen når kanalen rigges ned
+     (utlogging, brukerbytte, «slå av», fjern-avslåing) — og serveren slutter
+     uansett å godta den i det økten eller varslene forsvinner.
+
+     En eldre app uten jobben har ikke pluginen; da gjør dette ingenting. */
+  const NATIVE_FETCH_RENEW_MS = DAY_MS;
+  let nativeFetchRetryAt = 0;
+  let nativeFetchChain = Promise.resolve();
+  // Det jobben trenger for å bygge den SAMME alarmen som `nativeAlarm` — uten
+  // det som er per varsel (id, tekst, tidspunkt, `extra`).
+  function nativeAlarmTemplate() {
+    const t = nativeAlarm(0, { key: '', at: 0, type: '', name: '' });
+    ['id', 'title', 'body', 'extra'].forEach((k) => { delete t[k]; });
+    return { alarm: t, labels: notifExternalLabels(), noName: tr('common.noName'),
+             lang: I18N.lang(), horizonMs: NOTIF_PLAN_HORIZON_MS, maxAlarms: NOTIF_CH_MAX };
+  }
+  /* DET TELEFONEN VET MER OM ENN SERVEREN: påminnelser som er laget, flyttet
+     eller slettet her og ennå ikke bekreftet (`remindPending`, rid → ts).
+     Jobben lar alarmene for dem være i fred til serveren har en like ny
+     versjon — ellers ville en henting mens appen er lukket avlyst en påminnelse
+     laget uten nett, satt en flyttet tilbake eller lagt inn en slettet igjen.
+     Sendes hver gang køen endres; pluginen tar bare imot den for kontoen den
+     henter for. (`nativePendingSent` står ved køen, så den finnes før første
+     `remindPersist`.) */
+  function nativeFetchPendingMap() {
+    const m = {};
+    remindPending.forEach((p, id) => { m[id] = Number(p.ts) || 0; });
+    return m;
+  }
+  function nativeFetchPending() {
+    const bg = nativeBg();
+    if (!bg || !authUser || remindOwner !== authUser.id) return;
+    const m = nativeFetchPendingMap();
+    const tekst = authUser.id + JSON.stringify(m);
+    if (tekst === nativePendingSent) return;
+    nativePendingSent = tekst;
+    Promise.resolve(bg.configure({ pending: m, userId: authUser.id }))
+      .catch(() => { nativePendingSent = null; });
+  }
+  /* Nedriggingen tar jobben ned FØRST, direkte og ikke bak kjeden: når
+     `clear()` har svart, har pluginens lås sørget for at ingen henting lenger
+     kan armere en alarm — så avlysningen som følger, er den siste. */
+  function nativeFetchStop() {
+    const bg = nativeBg();
+    nativePendingSent = null;
+    return bg ? Promise.resolve(bg.clear()).catch(() => {}) : Promise.resolve();
+  }
+  function syncNativeFetch(on) {
+    const bg = nativeBg();
+    if (!bg) return Promise.resolve();
+    const kjør = nativeFetchChain.then(async () => {
+      if (!on || !authUser) { await nativeFetchStop(); return; }
+      const st = (await bg.status()) || {};
+      const mal = nativeAlarmTemplate();
+      const fersk = st.userId === authUser.id && st.configured &&
+        Date.now() - (Number(st.issuedAt) || 0) < NATIVE_FETCH_RENEW_MS;
+      if (fersk) {
+        // Språket byttet: teksten jobben skriver må følge med.
+        if (st.lang !== mal.lang) await bg.configure({ template: mal });
+        return;
+      }
+      if (Date.now() < nativeFetchRetryAt) return;
+      const client = acli();
+      const cfg = window.SUPABASE_CONFIG || {};
+      if (!client || !cfg.url || !cfg.anonKey) return;
+      const d = clientDescriptor();
+      const eier = authUser.id;
+      const epoke = notifEpoch;
+      const { data, error } = await client.rpc('native_fetch_key',
+        { p_device_id: d.deviceId, p_origin: d.origin });
+      if (error || !data || !data.key) { nativeFetchRetryAt = Date.now() + NOTIF_RETRY_MS; return; }
+      // Byttet kontoen eller valget mens vi ventet, gjelder nøkkelen ingen.
+      if (epoke !== notifEpoch || !authUser || authUser.id !== eier) return;
+      nativeFetchRetryAt = 0;
+      remindLoad();
+      const ventende = remindOwner === eier ? nativeFetchPendingMap() : {};
+      await bg.configure({ url: cfg.url, apiKey: cfg.anonKey, key: data.key,
+                           issuedAt: data.issuedAt, userId: eier, template: mal,
+                           pending: ventende });
+      nativePendingSent = eier + JSON.stringify(ventende);
+    });
+    nativeFetchChain = kjør.then(() => {}, () => {});
+    return kjør.catch(() => {});
   }
 
   /* ÉN kanal per enhet: den native når vi kjører i appen, nettleserens ellers.
@@ -28134,6 +28246,7 @@
       if (saveTimer && cacheDirty) return true; // brukerens buffer-skriving venter
       if (opQueue.busy()) return true;          // delings-/lås-/mount-operasjon
       if (!lastMy) return true;                 // ikke ett svar fra serveren ennå
+      if (remindPending.size) return true;      // en påminnelse serveren ikke har kvittert
       return saveSeq !== syncedSeq;             // endringer uten kvittering
     }
     function state() {

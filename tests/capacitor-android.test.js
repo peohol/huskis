@@ -266,6 +266,13 @@ const NATIV_KILDE = [
   'android/app/src/main/java/no/huskis/app/TimeZoneAlarmReceiver.java',
   'android/app/src/main/java/no/huskis/app/HuskisWallClock.java',
   'android/app/src/test/java/no/huskis/app/HuskisWallClockTest.java',
+  // Bakgrunnshentingen av påminnelser (docs/varsler.md). Uten disse ringer en
+  // påminnelse som ble laget mens appen var lukket først når appen åpnes.
+  'android/app/src/main/java/no/huskis/app/ReminderFetchJob.java',
+  'android/app/src/main/java/no/huskis/app/HuskisReminderSync.java',
+  'android/app/src/main/java/no/huskis/app/HuskisBackground.java',
+  'android/app/src/main/java/no/huskis/app/HuskisBackgroundPlugin.java',
+  'android/app/src/test/java/no/huskis/app/HuskisReminderSyncTest.java',
   'android/app/src/main/res/values/strings.xml',
   'android/app/src/main/res/xml/data_extraction_rules.xml',
 ];
@@ -339,6 +346,14 @@ check('android: manifestet ber om INTERNET',
    opprydding i signalene, ikke en datavei. */
 check('android: manifestet ber om ACCESS_NETWORK_STATE (navigator.onLine er død uten)',
   /android\.permission\.ACCESS_NETWORK_STATE/.test(manifest));
+
+/* Bakgrunnshentingen er en JobService. Bare systemets jobbplanlegger skal kunne
+   starte den (BIND_JOB_SERVICE), og ingen annen app skal kunne nå den. */
+const hentejobb = (manifest.match(/<service\b[^>]*ReminderFetchJob[^>]*>/) || [''])[0];
+check('android: bakgrunnshentingen er erklært som en JobService bak BIND_JOB_SERVICE, ikke eksportert',
+  /android:name="\.ReminderFetchJob"/.test(hentejobb)
+    && /android:permission="android\.permission\.BIND_JOB_SERVICE"/.test(hentejobb)
+    && /android:exported="false"/.test(hentejobb), hentejobb || 'mangler');
 
 /* Sikkerhetskopi. WebView-lagringen bærer BÅDE Supabase-sesjonen (med
    refresh-tokenet) og hele den lokale bufferen i klartekst, og med Androids
@@ -702,6 +717,15 @@ check('android: den native varselkoden ligger i skallet',
   nativVarsler.length === NATIV_VARSELKODE.length, nativVarsler.length + ' av ' + NATIV_VARSELKODE.length);
 check('android: versionCode er økt etter at den native varselkoden kom inn',
   nativVarsler.length < NATIV_VARSELKODE.length || versionCode > 3, String(versionCode));
+/* … og over 5 for bakgrunnshentingen av påminnelser: en jobb, en bro og
+   logikken bak dem, alt bakt inn i binæren. Den samme todelte sjekken. */
+const NATIV_HENTEKODE = [
+  'android/app/src/main/java/no/huskis/app/ReminderFetchJob.java',
+  'android/app/src/main/java/no/huskis/app/HuskisBackgroundPlugin.java',
+];
+const nativHenting = NATIV_HENTEKODE.filter((f) => finnes(f));
+check('android: versionCode er økt etter at bakgrunnshentingen kom inn',
+  nativHenting.length === 0 || versionCode > 5, String(versionCode));
 
 /* `publicKey` er den OFFENTLIGE halvdelen, og er FRA OG MED signeringsrunden et
    krav, ikke et valgfritt felt — den runden la den inn sammen med
@@ -858,9 +882,10 @@ check('pluginbroen kalles kun med de seks kjente metodene',
 /* Hvilke PLUGINER broen i det hele tatt leses for. Et rått antall ville måtte
    økes hver gang en linje flyttet seg; navnene er det som betyr noe — en ny
    plugin er en ny native avhengighet, og den skal ikke kunne snike seg inn
-   bak en telling. To er kjent: OTA-pluginen (fase 5) og varselpluginen
-   (PR 3B, docs/varsler.md). */
-const KJENTE_BROER = { LiveUpdate: 4, LocalNotifications: 5 };
+   bak en telling. Tre er kjent: OTA-pluginen (fase 5), varselpluginen
+   (PR 3B, docs/varsler.md) og appens EGEN bro til bakgrunnshentingen av
+   påminnelser (`HuskisBackgroundPlugin`, ingen npm-pakke, docs/varsler.md). */
+const KJENTE_BROER = { LiveUpdate: 4, LocalNotifications: 5, HuskisBackground: 1 };
 const broOppslag = (appKode.match(/nativePlugins\.(\w+)/g) || []).map((m) => m.slice(14));
 const ukjenteBroer = [...new Set(broOppslag)].filter((n) => !(n in KJENTE_BROER));
 check('pluginbroen leses kun for de kjente pluginene',
@@ -1187,6 +1212,12 @@ check('MainActivity registrerer en OnBackPressedCallback',
   /OnBackPressedCallback/.test(mainAct) && /getOnBackPressedDispatcher\(\)\.addCallback/.test(mainAct));
 check('MainActivity spør web-laget via __huskisSystemBack',
   /window\.__huskisSystemBack/.test(mainAct));
+/* Den lokale pluginen må registreres FØR broen startes i super.onCreate —
+   etterpå finnes den ikke for web-laget, og bakgrunnshentingen blir aldri satt
+   opp (uten at noe feiler). */
+const regPlugin = kode(mainAct).indexOf('registerPlugin(HuskisBackgroundPlugin.class)');
+check('MainActivity registrerer HuskisBackgroundPlugin før super.onCreate',
+  regPlugin > -1 && regPlugin < kode(mainAct).indexOf('super.onCreate('));
 /* Uten videresendingen ville et «nei» fra web-laget blitt et dødt tilbaketrykk:
    appen ville aldri kunne forlates med tilbakeknappen. */
 check('et ubesvart trykk sendes videre til OS, ikke svelges',

@@ -41,6 +41,7 @@ $PSQL --no-psqlrc --echo-errors -f tests/test-push.sql
 $PSQL --no-psqlrc --echo-errors -f tests/test-sessions.sql
 $PSQL --no-psqlrc --echo-errors -f tests/test-native-notif.sql
 $PSQL --no-psqlrc --echo-errors -f tests/test-reminders.sql
+$PSQL --no-psqlrc --echo-errors -f tests/test-native-fetch.sql
 
 # Låsen i push_subscribe() kan ikke bevises fra ÉN databaseøkt: den handler om
 # to samtidige. Denne kjører fornyelse og «slå av» mot hverandre i begge
@@ -113,5 +114,5 @@ echo "   gravsteiner, automatisk tømming av søppelkassene, idéer, notater, ar
    notathistorikk (òg samtidighet), oppskrifter, offentlige lenker og kokebokbiblioteket (òg samtidighet),
    kontosletting, varsler,"
 echo "   web push (òg samtidighet), økter,"
-echo "   native varselenheter, påminnelser,"
+echo "   native varselenheter, påminnelser, Android-bakgrunnshentingen,"
 echo "   migrering av gamle listedelinger, deploy-smoke-testen og driftsstempelet — alle tre løp)."

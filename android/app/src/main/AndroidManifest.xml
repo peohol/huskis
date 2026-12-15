@@ -78,6 +78,23 @@
             </intent-filter>
         </receiver>
 
+        <!-- Bakgrunnshentingen av påminnelser: en jobb i Androids egen
+             JobScheduler som omtrent hvert kvarter spør serveren om nye
+             påminnelser og legger inn de lokale alarmene som mangler — også
+             når Huskis er lukket. Se no.huskis.app.ReminderFetchJob og
+             docs/varsler.md, «Android henter påminnelser mens appen er lukket».
+
+             BIND_JOB_SERVICE: bare systemets jobbplanlegger kan starte den.
+             android:exported="false": ingen annen app kan nå den.
+
+             Ingen ny tillatelse og intet nytt bibliotek: JobScheduler er en
+             del av Android, og RECEIVE_BOOT_COMPLETED (som en jobb trenger for
+             å overleve en omstart) har appen allerede fra varselpluginen. -->
+        <service
+            android:name=".ReminderFetchJob"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="false" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

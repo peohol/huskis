@@ -226,6 +226,8 @@ begin
     'native_notif_devices:browser', 'native_notif_devices:platform',
     'native_notif_devices:enabled', 'native_notif_devices:created_at',
     'native_notif_devices:seen_at', 'native_notif_devices:revoked_at',
+    'native_notif_devices:fetch_hash', 'native_notif_devices:fetch_session',
+    'native_notif_devices:fetch_at', 'native_notif_devices:fetch_seen_at',
 
     -- Påminnelsene (docs/varsler.md): skrives kun av reminder_*-RPC-ene og
     -- leses gjennom get_my_doc(); kolonnene er kontrakten de to deler.
@@ -429,6 +431,8 @@ begin
     'public.push_revoke_others(text)',
     'public.native_notif_touch(boolean, text, text, text, text, boolean)',
     'public.native_notif_revoke(uuid)',
+    -- Android henter påminnelser mens appen er lukket (seksjon 8h).
+    'public.native_fetch_key(text, text)',
     'public.notif_revoke_others(text, text, text)',
     'public.session_touch(text, text, text, text)',
     'public.list_my_devices(text, text, text)',
@@ -793,6 +797,24 @@ begin
   elsif not has_function_privilege('anon', to_regprocedure('public.recipe_public_get(text)'), 'EXECUTE') then
     feil := array_append(feil, 'anon mangler EXECUTE på recipe_public_get (den offentlige oppskriftsvisningen)');
   end if;
+  -- … og bakgrunnsjobbens lesing på Android, som sjekker hentenøkkelen selv.
+  if to_regprocedure('public.native_fetch(text, text)') is null then
+    feil := array_append(feil, 'RPC public.native_fetch(text, text) mangler');
+  elsif not has_function_privilege('anon', to_regprocedure('public.native_fetch(text, text)'), 'EXECUTE') then
+    feil := array_append(feil, 'anon mangler EXECUTE på native_fetch (Android-appens bakgrunnshenting)');
+  end if;
+  if to_regprocedure('public.native_fetch_hash(text)') is null then
+    feil := array_append(feil, 'funksjon public.native_fetch_hash(text) mangler');
+  elsif has_function_privilege('anon', to_regprocedure('public.native_fetch_hash(text)'), 'EXECUTE')
+     or has_function_privilege('authenticated', to_regprocedure('public.native_fetch_hash(text)'), 'EXECUTE') then
+    feil := array_append(feil, 'public.native_fetch_hash(text): kallbar som RPC (skal være intern)');
+  end if;
+  -- En avslått enhet mister hentenøkkelen i samme skriving.
+  if not exists (select 1 from pg_trigger
+                  where tgname = 'native_notif_devices_fetch_off'
+                    and tgrelid = 'public.native_notif_devices'::regclass) then
+    feil := array_append(feil, 'trigger native_notif_devices_fetch_off mangler');
+  end if;
   foreach t in array array['public.recipe_obj_live(text, uuid)', 'public.recipe_link_row(text, uuid)',
                            'public.recipe_link_authorize(text, uuid)',
                            'public.recipe_public_items(uuid, uuid)',
@@ -1013,6 +1035,15 @@ begin
   exception when others then
     feil := array_append(feil, 'anon fikk ikke kalle recipe_public_get(): ' || sqlerrm);
   end;
+  -- Android-appens bakgrunnshenting: anon SKAL slippe inn, og en ukjent
+  -- hentenøkkel gir bare «revoked» — ingen data.
+  begin
+    if public.native_fetch(repeat('x', 43)) is distinct from '{"ok": false, "reason": "revoked"}'::jsonb then
+      feil := array_append(feil, 'native_fetch svarte noe annet enn «revoked» på en ukjent nøkkel');
+    end if;
+  exception when others then
+    feil := array_append(feil, 'anon fikk ikke kalle native_fetch(): ' || sqlerrm);
+  end;
   begin
     perform public.get_my_doc();
     feil := array_append(feil, 'anon fikk kalle get_my_doc()');
@@ -1023,7 +1054,7 @@ begin
     perform set_config('huskis.smoke_feil',
       current_setting('huskis.smoke_feil', true) || array_to_string(feil, E'\n') || E'\n', false);
   else
-    raise notice '  ✓ anon avvises på tabeller og RPC — og når bare den offentlige oppskriftslesingen';
+    raise notice '  ✓ anon avvises på tabeller og RPC — og når bare den offentlige oppskriftslesingen og Android-hentingen';
   end if;
 end $$;
 reset role;

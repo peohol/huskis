@@ -30,7 +30,9 @@
     10. Feilkoder fra serveren: et forbigående nei beholder påminnelsen til den
         kommer fram; bare et endelig nei slipper den, og da sies det fra.
     11. Android: påminnelsen går ut som lokal alarm med serverens nøkkel, ved
-        siden av standardvarslene (gjennom en falsk pluginbro).
+        siden av standardvarslene (gjennom en falsk pluginbro). Bakgrunnsjobben
+        får en hentenøkkel og en mal som bygger NØYAKTIG appens egen alarm, og
+        mister nøkkelen når varslene slås av.
     Tastatur: å bla i forslagslisten lagrer ingenting; «Legg til» gjør det.
 
   Kjør:
@@ -330,10 +332,16 @@ async function run() {
   log('10a: forbigående feilkode (PGRST301): påminnelsen blir liggende i posten',
     (await ventende()).includes(rT) && !(await påServer(rT)) &&
     (await p.evaluate((rid) => window.__huskis.reminderList().some((r) => r.id === rid), rT)));
+  const status = await p.evaluate(() => (document.getElementById('sync-status') || {}).dataset);
+  log('10a2: … og lagringsstatusen sier «Lagrer», ikke «Lagret», så lenge den venter',
+    !!status && status.state === 'saving', status && status.state);
   await settle(p);
   await p.waitForFunction((rid) => window.HK_MOCK._loadDB().reminders.some((r) => r.id === rid),
     rT, { timeout: 8000 }).catch(() => {});
   log('10b: … og når serveren ved neste runde', (await påServer(rT)) && !(await ventende()).includes(rT));
+  await settle(p);
+  log('10b2: … og først da står det «Lagret»',
+    await p.evaluate(() => document.getElementById('sync-status').dataset.state === 'saved'));
   await p.evaluate(() => window.HK_MOCK.failRpc('reminder_upsert', '22023', 1, 'påminnelse: ugyldig'));
   const rF = await p.evaluate((oid) => window.__huskis.reminderSave({ objType: 'item', objId: oid,
     anchor: 'due', offsetMin: 45 }).id, id.ITID);
@@ -366,11 +374,34 @@ async function run() {
         window.__kanal.pending = window.__kanal.pending.filter((n) => !ny.has(n.id)).concat(o.notifications);
       },
       cancel: async (o) => {
+        window.__kanal.log.push('cancel');
         const vekk = new Set(o.notifications.map((n) => n.id));
         window.__kanal.pending = window.__kanal.pending.filter((n) => !vekk.has(n.id));
       },
       addListener: async () => ({ remove() {} }),
+    },
+    /* Appens egen bro til bakgrunnshentingen (HuskisBackgroundPlugin): lagrer
+       det appen gir den, slik den ekte gjør, og logger kallene. */
+    HuskisBackground: {
+      configure: async (o) => {
+        window.__kanal.bg.push('configure');
+        window.__kanal.log.push(o.key ? 'configure-key' : 'configure');
+        const s = window.__kanal.bgState;
+        if (o.key) Object.assign(s, { url: o.url, apiKey: o.apiKey, key: o.key, userId: o.userId, issuedAt: o.issuedAt });
+        if (o.template) { s.template = o.template; s.lang = o.template.lang; }
+        // Som pluginen: køen tas bare imot for kontoen jobben henter for.
+        if (o.pending && o.userId && o.userId === s.userId) s.pending = o.pending;
+      },
+      clear: async () => { window.__kanal.bg.push('clear'); window.__kanal.log.push('clear'); window.__kanal.bgState = {}; },
+      status: async () => {
+        const s = window.__kanal.bgState;
+        return { configured: !!(s.key && s.template), userId: s.userId || null,
+                 issuedAt: s.issuedAt || 0, lang: s.lang || null };
+      },
     } } };
+    window.__kanal.bg = [];
+    window.__kanal.log = [];
+    window.__kanal.bgState = {};
   });
   const n = await nctx.newPage();
   await n.goto(BASE + '/?mock=1');
@@ -401,6 +432,88 @@ async function run() {
     tlf.rem.length === 1 && tlf.nøkler.includes(tlf.rem[0]) &&
     tlf.nøkler.filter((k) => /^remind/.test(k || '')).length === 1, tlf);
   log('11b: … og standardvarslene står der fortsatt ved siden av', tlf.standard > 0, tlf);
+
+  /* Bakgrunnshentingen: appen gir jobben en hentenøkkel og en MAL, og en alarm
+     bygget av malen slik HuskisReminderSync.java gjør det, er NØYAKTIG den
+     alarmen appen selv la inn. Da ser neste speiling den som planlagt. */
+  await n.waitForFunction(() => !!window.__kanal.bgState.key, null, { timeout: 8000 }).catch(() => {});
+  const bg = await n.evaluate(() => window.__kanal.bgState);
+  log('11c: med varsler på får jobben en hentenøkkel for denne brukeren, og en mal med tekstene',
+    !!bg.key && bg.userId === uid && /^https:\/\//.test(bg.url) && !!bg.apiKey &&
+    !!bg.template && ['remindAt', 'remindDue', 'remindStart'].every((t) => !!bg.template.labels[t]) && !!bg.template.noName,
+    { userId: bg.userId, url: bg.url, labels: bg.template && bg.template.labels });
+  const likhet = await n.evaluate((t) => {
+    const H = window.__huskis;
+    const egen = window.__kanal.pending.find((x) => /^remind/.test((x.extra && x.extra.key) || ''));
+    if (!egen) return { feil: 'ingen påminnelsesalarm' };
+    const r = H.planReminders(Date.now()).find((x) => x.key === egen.extra.key);
+    // Slik bygger Java den: malens faste felter + id, tekst, tidspunkt og extra.
+    const a = JSON.parse(JSON.stringify(t.alarm));
+    const title = r.name || t.noName;
+    const body = t.labels[r.type];
+    a.id = H.nativeNotifId(r.key + '@' + r.at + '|' + title + '|' + body);
+    a.title = title; a.body = body;
+    a.schedule.at = new Date(r.at).toISOString();
+    a.extra = { objType: r.obj_type, objId: r.obj_id, key: r.key, wall: H.notifWallClock(r.at) };
+    const norm = (o) => JSON.stringify(o, Object.keys(o).sort());
+    const ut = (o) => Object.assign({}, o, { schedule: JSON.stringify(o.schedule), extra: JSON.stringify(o.extra) });
+    return { lik: norm(ut(a)) === norm(ut(egen)), java: ut(a), app: ut(egen) };
+  }, bg.template);
+  log('11d: en alarm bygget av malen (som bakgrunnsjobben gjør) er nøyaktig appens egen', likhet.lik === true, likhet);
+  const hentet = await n.evaluate((k) => window.HK_MOCK.createClient().rpc('native_fetch', { p_key: k }), bg.key);
+  log('11e: nøkkelen leser brukerens kommende påminnelse med serverens nøkkel',
+    hentet.data && hentet.data.ok === true &&
+    hentet.data.reminders.some((x) => x.key === tlf.rem[0]), hentet.data);
+  // Den SAMME ID-fasiten som HuskisReminderSyncTest.java: publiserte FNV-1a-vektorer
+  // og to strenger med norske tegn, regnet av en egen implementasjon.
+  const ider = await n.evaluate(() => ['a', 'foobar', 'Ringe tannlegen|Påminnelse',
+    'remindAt|item|x|2026-12-16T09:00|r1.2@1797000000000|Kjøpe gave|Påminnelse']
+    .map((x) => window.__huskis.nativeNotifId(x)));
+  log('11f: alarmens ID er den samme i appen og i jobben (felles fasit)',
+    JSON.stringify(ider) === JSON.stringify([0x640c292c, 0x3f9cf968, 496223108, 502767069]), ider);
+  /* En påminnelse som ennå ikke har nådd serveren: jobben får vite om den
+     (rid → ts), så en henting mens appen er lukket verken avlyser den,
+     flytter den tilbake eller legger inn en slettet igjen. */
+  await n.evaluate(() => window.HK_MOCK.failRpc('reminder_upsert', '57014', 50, 'tidsavbrudd'));
+  const uendt = await n.evaluate((oid) => window.__huskis.reminderSave(
+    { objType: 'item', objId: oid, anchor: 'due', offsetMin: 15 }), id.ITID);
+  await n.waitForFunction((rid) => !!(window.__kanal.bgState.pending || {})[rid], uendt.id,
+    { timeout: 8000, polling: 100 }).catch(() => {});
+  const kø = await n.evaluate(() => window.__kanal.bgState.pending || {});
+  log('11h: en påminnelse som ikke er bekreftet ennå, står i jobbens kø med sin versjon',
+    kø[uendt.id] === uendt.ts, { kø, uendt });
+  await n.evaluate(() => window.HK_MOCK.failRpc('reminder_upsert', '57014', 0));
+
+  // Nedriggingen tar jobben ned FØR alarmene avlyses — ellers kan en henting
+  // som blir ferdig imellom, legge forrige brukers alarmer tilbake.
+  const før = await n.evaluate(() => window.__kanal.log.length);
+  await n.evaluate(() => window.__huskis.setNotifChannel(false));
+  await n.waitForFunction(() => window.__kanal.bg.includes('clear'), null, { timeout: 8000 }).catch(() => {});
+  await n.waitForTimeout(300);
+  const rekkefølge = await n.evaluate((i) => window.__kanal.log.slice(i), før);
+  log('11i: nedriggingen tar bakgrunnsjobben ned før den avlyser alarmene',
+    rekkefølge.includes('cancel') && rekkefølge.indexOf('clear') > -1 &&
+    rekkefølge.indexOf('clear') < rekkefølge.indexOf('cancel'), rekkefølge);
+  const etterAv = await n.evaluate((k) => window.HK_MOCK.createClient().rpc('native_fetch', { p_key: k })
+    .then((r) => ({ svar: r.data, bg: window.__kanal.bgState })), bg.key);
+  log('11g: varsler av: jobben glemmer nøkkelen, og serveren godtar den ikke lenger',
+    !etterAv.bg.key && etterAv.svar && etterAv.svar.ok === false && etterAv.svar.reason === 'revoked', etterAv);
+
+  /* Utlogget MENS en ny nøkkel er på vei: svaret gjelder ingen, og jobben skal
+     ikke få den (vakten etter `native_fetch_key` i syncNativeFetch). */
+  await n.evaluate(() => window.HK_MOCK.holdRpc('native_fetch_key'));
+  await n.evaluate(() => window.__huskis.setNotifChannel(true));
+  const sendt = await n.waitForFunction(() => window.__kanal.bg.length > 0, null, { timeout: 8000 })
+    .then(() => true).catch(() => false);
+  await n.waitForTimeout(500);   // nøkkelkallet er nå på vei og holdes
+  const nøkkelFør = await n.evaluate(() => window.__kanal.log.length);
+  await n.evaluate(() => window.__huskis.logout());
+  await n.waitForTimeout(800);
+  await n.evaluate(() => window.HK_MOCK.releaseRpc('native_fetch_key'));
+  await n.waitForTimeout(800);
+  const etterUt = await n.evaluate((i) => ({ log: window.__kanal.log.slice(i), bg: window.__kanal.bgState }), nøkkelFør);
+  log('11j: utlogget mens nøkkelen var på vei: jobben får den aldri',
+    sendt && !etterUt.bg.key && !etterUt.log.includes('configure-key'), etterUt);
   await nctx.close();
 
   /* ---------- 9) Mobil ---------- */
