@@ -798,9 +798,9 @@ begin
     feil := array_append(feil, 'anon mangler EXECUTE på recipe_public_get (den offentlige oppskriftsvisningen)');
   end if;
   -- … og bakgrunnsjobbens lesing på Android, som sjekker hentenøkkelen selv.
-  if to_regprocedure('public.native_fetch(text)') is null then
-    feil := array_append(feil, 'RPC public.native_fetch(text) mangler');
-  elsif not has_function_privilege('anon', to_regprocedure('public.native_fetch(text)'), 'EXECUTE') then
+  if to_regprocedure('public.native_fetch(text, text)') is null then
+    feil := array_append(feil, 'RPC public.native_fetch(text, text) mangler');
+  elsif not has_function_privilege('anon', to_regprocedure('public.native_fetch(text, text)'), 'EXECUTE') then
     feil := array_append(feil, 'anon mangler EXECUTE på native_fetch (Android-appens bakgrunnshenting)');
   end if;
   if to_regprocedure('public.native_fetch_hash(text)') is null then

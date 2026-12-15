@@ -28,6 +28,12 @@ public class HuskisBackgroundPlugin extends Plugin {
 
     @PluginMethod
     public void configure(PluginCall call) {
+        synchronized (HuskisBackground.LOCK) {
+            configureLocked(call);
+        }
+    }
+
+    private void configureLocked(PluginCall call) {
         SharedPreferences.Editor e = HuskisBackground.prefs(getContext()).edit();
         String key = call.getString("key");
         if (key != null) {

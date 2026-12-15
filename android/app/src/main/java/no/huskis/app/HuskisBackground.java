@@ -39,6 +39,14 @@ final class HuskisBackground {
     static final String K_LAST_RUN = "lastRunAt";
     static final String K_LAST_RESULT = "lastResult";
 
+    /**
+     * Én lås for alt som leser eller endrer tilstanden over og alarmene jobben
+     * rører: {@code configure}, {@code clear} og jobbens anvendelse av et svar.
+     * Et svar som kommer etter en utlogging eller et brukerbytte, skal ikke få
+     * endre noe ({@link ReminderFetchJob#runOnce}).
+     */
+    static final Object LOCK = new Object();
+
     static SharedPreferences prefs(Context ctx) {
         return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
@@ -63,8 +71,10 @@ final class HuskisBackground {
 
     /** Glem alt og ta jobben ned. Brukes ved utlogging, brukerbytte og «slå av». */
     static void clear(Context ctx) {
-        prefs(ctx).edit().clear().apply();
-        JobScheduler js = ctx.getSystemService(JobScheduler.class);
-        if (js != null) js.cancel(JOB_ID);
+        synchronized (LOCK) {
+            prefs(ctx).edit().clear().commit();
+            JobScheduler js = ctx.getSystemService(JobScheduler.class);
+            if (js != null) js.cancel(JOB_ID);
+        }
     }
 }

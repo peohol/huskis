@@ -856,11 +856,18 @@ etter en omstart; Android kan utsette den når telefonen sparer strøm.
   på objekter brukeren fortsatt kan lese. Den fornyes én gang i døgnet mens
   appen er i bruk; en ny erstatter den gamle.
 - **Den dør av seg selv.** Nøkkelen er bundet til økten som fikk den, og virker
-  bare så lenge økten lever og varslene er på og ikke fjern-avslått: utlogging,
+  bare så lenge økten lever (og ikke har passert sin `not_after`) og varslene
+  er på og ikke fjern-avslått: utlogging,
   fjern-utlogging, «slå av varsler», «slå av på alle andre enheter» og
   kontosletting stopper den. Sier serveren `revoked`, glemmer jobben nøkkelen og
   tar seg selv ned. Appen fjerner den også selv når kanalen rigges ned
-  (utlogging, brukerbytte, «slå av»).
+  (utlogging, brukerbytte, «slå av»). Et svar som kommer etter at nøkkelen er
+  byttet eller fjernet, forkastes: én lås (`HuskisBackground.LOCK`) holder
+  oppsett, nedrigging og jobbens alarmendringer fra hverandre.
+- **Telefonens klokke.** Jobben sender telefonens sone, og serveren regner
+  forekomsten i den med den samme `reminder_instant()` — som appen, som regner
+  sine alarmer i telefonens lokale tid. Kl. 09 er kl. 09 der telefonen er,
+  også etter en reise mens appen var lukket. Uten gyldig sone gjelder planens.
 - **Samme alarm, ikke en til.** Jobben bygger alarmen av en mal appen gir den
   (`nativeAlarmTemplate()`), med samme ID-funksjon, tekst, kanal og `extra` som
   `nativeAlarm()` — så appens neste speiling ser den som allerede planlagt.

@@ -7088,11 +7088,18 @@ $$;
      revoked      nøkkelen finnes ikke eller virker ikke lenger — slutt å spørre
      throttled    spurt for under et minutt siden — prøv igjen senere
      unavailable  økten kunne ikke kontrolleres — prøv igjen senere
-   Feiler LUKKET: en økt som ikke kan bekreftes gir ingen data. */
-create or replace function public.native_fetch(p_key text)
+   Feiler LUKKET: en økt som ikke kan bekreftes gir ingen data.
+
+   `p_tz` er telefonens EGEN sone. Forekomsten regnes i den, med den samme
+   `reminder_instant()`, fordi appen regner sine alarmer i telefonens lokale
+   tid (`reminderInstant()`): kl. 09 er kl. 09 der telefonen er, også etter en
+   reise mens appen var lukket. Uten gyldig sone gjelder planens sone, som for
+   web push. Nøkkelen avhenger ikke av sonen. */
+create or replace function public.native_fetch(p_key text, p_tz text default null)
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare
   now_ms bigint := (extract(epoch from now()) * 1000)::bigint;
+  sone   text := case when public.tz_valid(p_tz) then p_tz end;
   rad    public.native_notif_devices;
   lever  boolean;
   ut     jsonb;
@@ -7105,7 +7112,8 @@ begin
   if not found then return jsonb_build_object('ok', false, 'reason', 'revoked'); end if;
   begin
     select exists (select 1 from auth.sessions x
-                    where x.id = rad.fetch_session and x.user_id = rad.user_id) into lever;
+                    where x.id = rad.fetch_session and x.user_id = rad.user_id
+                      and (x.not_after is null or x.not_after > now())) into lever;
   exception when others then
     return jsonb_build_object('ok', false, 'reason', 'unavailable');
   end;
@@ -7119,13 +7127,20 @@ begin
     return jsonb_build_object('ok', false, 'reason', 'throttled');
   end if;
   update public.native_notif_devices set fetch_seen_at = now_ms where id = rad.id;
-  select coalesce(jsonb_agg(case when e.reason is null then jsonb_build_object(
+  -- `past` i planens sone kan være framtid i telefonens: avgjør på nytt.
+  select coalesce(jsonb_agg(case when (e.reason is null or e.reason = 'past') and d.at > now_ms
+             then jsonb_build_object(
              'rid', r.id, 'key', e.key, 'type', e.type, 'objType', r.obj_type,
-             'objId', r.obj_id, 'name', e.name, 'value', e.value, 'at', e.at)
+             'objId', r.obj_id, 'name', e.name, 'value', e.value, 'at', d.at)
            else jsonb_build_object('rid', r.id) end order by r.id), '[]'::jsonb)
     into ut
     from public.reminders r
     cross join lateral public.reminder_eval(r, now_ms) e
+    cross join lateral (select case when sone is null or e.reason is not null and e.reason <> 'past'
+                                    then e.at
+                                    else public.reminder_instant(r.anchor, e.value, r.offset_min,
+                                                                 r.clock, r.snooze_ms, sone)
+                               end as at) d
    where r.user_id = rad.user_id and r.deleted_at is null;
   return jsonb_build_object('ok', true, 'now', now_ms, 'reminders', ut);
 end;
@@ -9962,8 +9977,8 @@ revoke all on function public.recipe_public_get(text) from public;
 grant execute on function public.recipe_public_get(text) to anon, authenticated;
 -- … og bakgrunnsjobbens lesing på Android (seksjon 8h): nøkkelen er hele
 -- autorisasjonen, og funksjonen sjekker den selv.
-revoke all on function public.native_fetch(text) from public;
-grant execute on function public.native_fetch(text) to anon, authenticated;
+revoke all on function public.native_fetch(text, text) from public;
+grant execute on function public.native_fetch(text, text) to anon, authenticated;
 revoke all on function public.native_fetch_hash(text) from public, anon, authenticated;
 
 -- TRIGGERFUNKSJONENE er ikke RPC-er. Alle er `security definer` og gjør

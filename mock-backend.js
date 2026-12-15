@@ -1606,7 +1606,9 @@
      Speiler native_fetch_key()/native_fetch(): én hentenøkkel per
      klientkontekst, bundet til økten som utstedte den, og bare så lenge raden
      er på og ikke fjern-avslått. Mocken lagrer nøkkelen med et prefiks i
-     stedet for en SHA-256 — den skal speile REGLENE, ikke kryptografien. */
+     stedet for en SHA-256 — den skal speile REGLENE, ikke kryptografien.
+     `p_tz` (telefonens sone) trengs ikke her: mocken regner alle forekomster
+     i nettleserens egen lokale tid, som ER «telefonens» sone. */
   function nativeFetchKey(db, uid, sess, p) {
     if (!sess) return { key: null, reason: 'no_session' };
     var row = db.native_notif_devices.find(function (x) {
@@ -1626,7 +1628,8 @@
     var row = db.native_notif_devices.find(function (x) { return x.fetch_hash === 'h:' + key; });
     if (!row) return nei('revoked');
     var lever = db.auth_sessions.some(function (x) {
-      return x.id === row.fetch_session && x.user_id === row.user_id;
+      return x.id === row.fetch_session && x.user_id === row.user_id &&
+        (x.not_after == null || Date.parse(x.not_after) > Date.now());
     });
     if (!lever || !row.enabled || row.revoked_at) {
       row.fetch_hash = null; row.fetch_session = null;

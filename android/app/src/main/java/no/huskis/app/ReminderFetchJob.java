@@ -56,7 +56,10 @@ public class ReminderFetchJob extends JobService {
             try {
                 runOnce(ctx);
             } catch (Exception e) {
-                record(ctx, "error");
+                synchronized (HuskisBackground.LOCK) {
+                    SharedPreferences p = HuskisBackground.prefs(ctx);
+                    if (HuskisBackground.configured(p)) record(p, "error");
+                }
             } finally {
                 jobFinished(params, false);
             }
@@ -73,52 +76,66 @@ public class ReminderFetchJob extends JobService {
         UserManager um = ctx.getSystemService(UserManager.class);
         if (um != null && !um.isUserUnlocked()) return;   // lagringen er ikke åpen ennå
         SharedPreferences p = HuskisBackground.prefs(ctx);
-        if (!HuskisBackground.configured(p)) return;
+        String url, apiKey, nøkkel;
+        synchronized (HuskisBackground.LOCK) {
+            if (!HuskisBackground.configured(p)) return;
+            url = p.getString(HuskisBackground.K_URL, "");
+            apiKey = p.getString(HuskisBackground.K_API_KEY, "");
+            nøkkel = p.getString(HuskisBackground.K_KEY, "");
+        }
+        // Telefonens egen sone: serveren regner forekomsten i den, slik appen gjør.
+        TimeZone tz = TimeZone.getDefault();
 
-        JSONObject svar = hent(p);
-        if (svar == null) { record(ctx, "network"); return; }
-        if (!svar.optBoolean("ok", false)) {
-            String grunn = svar.optString("reason", "");
-            if ("revoked".equals(grunn)) {
-                HuskisBackground.clear(ctx);
+        JSONObject svar = hent(url, apiKey, nøkkel, tz.getID());   // uten lås: nettet kan ta tid
+
+        synchronized (HuskisBackground.LOCK) {
+            /* Svaret gjelder bare så lenge nøkkelen det ble hentet med, fortsatt
+               er den lagrede. Logget brukeren ut, byttet konto eller fikk en ny
+               nøkkel mens vi ventet, er svaret en annens — det rører verken
+               alarmene eller den nye tilstanden. */
+            if (!nøkkel.equals(p.getString(HuskisBackground.K_KEY, null))) return;
+            if (svar == null) { record(p, "network"); return; }
+            if (!svar.optBoolean("ok", false)) {
+                String grunn = svar.optString("reason", "");
+                if ("revoked".equals(grunn)) {
+                    HuskisBackground.clear(ctx);
+                    return;
+                }
+                record(p, grunn.isEmpty() ? "refused" : grunn);
                 return;
             }
-            record(ctx, grunn.isEmpty() ? "refused" : grunn);
-            return;
-        }
 
-        NotificationStorage storage = new NotificationStorage(ctx);
-        Map<String, String> lagret = new HashMap<>();
-        for (String id : storage.getSavedNotificationIds()) {
-            JSObject o = storage.getSavedNotificationAsJSObject(id);
-            if (o != null) lagret.put(id, o.toString());
-        }
-        JSONObject mal = new JSONObject(p.getString(HuskisBackground.K_TEMPLATE, "{}"));
-        HuskisReminderSync.Plan plan = HuskisReminderSync.plan(
-                svar, mal, lagret, System.currentTimeMillis(), TimeZone.getDefault());
-
-        for (int id : plan.cancel) {
-            avlys(ctx, id);
-            storage.deleteNotification(String.valueOf(id));
-        }
-        if (!plan.schedule.isEmpty()) {
-            List<LocalNotification> nye = new ArrayList<>();
-            for (JSONObject a : plan.schedule) {
-                nye.add(LocalNotification.Companion.buildNotificationFromJSObject(new JSObject(a.toString())));
+            NotificationStorage storage = new NotificationStorage(ctx);
+            Map<String, String> lagret = new HashMap<>();
+            for (String id : storage.getSavedNotificationIds()) {
+                JSObject o = storage.getSavedNotificationAsJSObject(id);
+                if (o != null) lagret.put(id, o.toString());
             }
-            storage.appendNotifications(nye);
-            new LocalNotificationManager(storage, null, ctx, CapConfig.loadDefault(ctx)).schedule(null, nye);
+            JSONObject mal = new JSONObject(p.getString(HuskisBackground.K_TEMPLATE, "{}"));
+            HuskisReminderSync.Plan plan = HuskisReminderSync.plan(
+                    svar, mal, lagret, System.currentTimeMillis(), tz);
+
+            for (int id : plan.cancel) {
+                avlys(ctx, id);
+                storage.deleteNotification(String.valueOf(id));
+            }
+            if (!plan.schedule.isEmpty()) {
+                List<LocalNotification> nye = new ArrayList<>();
+                for (JSONObject a : plan.schedule) {
+                    nye.add(LocalNotification.Companion.buildNotificationFromJSObject(new JSObject(a.toString())));
+                }
+                storage.appendNotifications(nye);
+                new LocalNotificationManager(storage, null, ctx, CapConfig.loadDefault(ctx)).schedule(null, nye);
+            }
+            record(p, "ok:" + plan.schedule.size() + "+" + plan.cancel.size() + "-");
         }
-        record(ctx, "ok:" + plan.schedule.size() + "+" + plan.cancel.size() + "-");
     }
 
     /** POST til {@code native_fetch}. {@code null} ved nettfeil eller et svar som ikke er JSON. */
-    private static JSONObject hent(SharedPreferences p) {
+    private static JSONObject hent(String base, String apiKey, String nøkkel, String tz) {
         HttpURLConnection c = null;
         try {
-            String base = p.getString(HuskisBackground.K_URL, "");
             if (!base.startsWith("https://")) return null;   // nøkkelen sendes aldri i klartekst
-            String apiKey = p.getString(HuskisBackground.K_API_KEY, "");
             c = (HttpURLConnection) new URL(base + "/rest/v1/rpc/native_fetch").openConnection();
             c.setConnectTimeout(TIMEOUT_MS);
             c.setReadTimeout(TIMEOUT_MS);
@@ -127,7 +144,7 @@ public class ReminderFetchJob extends JobService {
             c.setRequestProperty("Content-Type", "application/json");
             c.setRequestProperty("apikey", apiKey);
             c.setRequestProperty("Authorization", "Bearer " + apiKey);
-            byte[] kropp = new JSONObject().put("p_key", p.getString(HuskisBackground.K_KEY, ""))
+            byte[] kropp = new JSONObject().put("p_key", nøkkel).put("p_tz", tz)
                     .toString().getBytes(StandardCharsets.UTF_8);
             try (OutputStream out = c.getOutputStream()) { out.write(kropp); }
             if (c.getResponseCode() != 200) return null;
@@ -165,8 +182,8 @@ public class ReminderFetchJob extends JobService {
         pi.cancel();
     }
 
-    private static void record(Context ctx, String resultat) {
-        HuskisBackground.prefs(ctx).edit()
+    private static void record(SharedPreferences p, String resultat) {
+        p.edit()
                 .putLong(HuskisBackground.K_LAST_RUN, System.currentTimeMillis())
                 .putString(HuskisBackground.K_LAST_RESULT, resultat)
                 .apply();

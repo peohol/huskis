@@ -12,6 +12,8 @@
 --   * utlogging (økten slettes), «slå av varsler», fjern-avslåing, en ny
 --     utstedelse og kontosletting gjør den død — og en død nøkkel sier bare
 --     «revoked», aldri hvem den tilhørte;
+--   * en økt som har utløpt (not_after) teller som borte;
+--   * forekomsten regnes i TELEFONENS sone, slik appen regner sine alarmer;
 --   * nøkkelen gir ingen annen tilgang (anon når ingen andre RPC-er).
 -- ============================================================
 
@@ -59,10 +61,12 @@ grant execute on function public.t_unthrottle(uuid) to public;
 \set AI2 '4c000000-8888-0000-0000-000000000002'
 \set R1 'e1000000-0000-0000-0000-000000000001'
 \set R2 'e1000000-0000-0000-0000-000000000002'
+\set R3 'e1000000-0000-0000-0000-000000000003'
 \set RB 'e1000000-0000-0000-0000-0000000000b1'
 
 select to_char((now() at time zone 'Europe/Oslo') + interval '2 hours', 'YYYY-MM-DD"T"HH24:MI') as om2t,
-       to_char((now() at time zone 'Europe/Oslo') + interval '3 days', 'YYYY-MM-DD"T"HH24:MI') as om3d \gset
+       to_char((now() at time zone 'Europe/Oslo') + interval '3 days', 'YYYY-MM-DD"T"HH24:MI') as om3d,
+       to_char((now() at time zone 'Europe/Oslo') - interval '1 hour', 'YYYY-MM-DD"T"HH24:MI') as for1t \gset
 
 -- ---------- 0. brukere, økter, innhold og påminnelser ----------
 insert into auth.users (id, email) values
@@ -136,6 +140,48 @@ select public.t_fails('… og ikke tabellen', 'select * from public.native_notif
 reset role;
 select public.t_check('hentingen er notert (beviset på at jobben går)',
   (select (r ->> 'fetch_seen_at')::bigint > 0 from public.t_fetchrow(:'A') r));
+
+-- ---------- 2b. telefonens sone ----------
+-- Appen regner påminnelsens veggtid i telefonens lokale tid; jobben må få
+-- SAMME tidspunkt, ellers blir det to ulike alarmer for én påminnelse.
+reset role;
+select set_config('request.jwt.claim.sub', :'A', false);
+set role authenticated;
+select public.reminder_upsert(:'R3', 'item', :'AI2', 'at', :'for1t');
+reset role;
+select public.t_unthrottle(:'A');
+set role anon;
+select public.native_fetch(:'k1', 'America/New_York') as hny \gset
+reset role;
+select public.t_check('telefon i New York: kl. HH:MM betyr kl. HH:MM i New York',
+  (select (x ->> 'at')::bigint = (extract(epoch from (:'om2t'::timestamp at time zone 'America/New_York')) * 1000)::bigint
+     from jsonb_array_elements((:'hny')::jsonb -> 'reminders') x where x ->> 'rid' = :'R1'));
+select public.t_check('… med den samme nøkkelen som i planens sone',
+  (select x ->> 'key' from jsonb_array_elements((:'hny')::jsonb -> 'reminders') x where x ->> 'rid' = :'R1')
+  = (select x ->> 'key' from jsonb_array_elements((:'h1')::jsonb -> 'reminders') x where x ->> 'rid' = :'R1'));
+select public.t_check('forbi i Oslo, men framtid i New York: den ringer der telefonen er',
+  (select (x ->> 'at')::bigint = (extract(epoch from (:'for1t'::timestamp at time zone 'America/New_York')) * 1000)::bigint
+     from jsonb_array_elements((:'hny')::jsonb -> 'reminders') x where x ->> 'rid' = :'R3'));
+select public.t_unthrottle(:'A');
+set role anon;
+select public.native_fetch(:'k1', 'Asia/Tokyo') as htk \gset
+reset role;
+select public.t_check('telefon i Tokyo: kl. HH:MM der er allerede forbi — bare rid',
+  (select x = jsonb_build_object('rid', :'R1')
+     from jsonb_array_elements((:'htk')::jsonb -> 'reminders') x where x ->> 'rid' = :'R1'));
+select public.t_unthrottle(:'A');
+set role anon;
+select public.native_fetch(:'k1', 'Mars/Olympus') as hug \gset
+reset role;
+select public.t_check('ukjent sone: planens sone, som uten sone',
+  (select x -> 'at' from jsonb_array_elements((:'hug')::jsonb -> 'reminders') x where x ->> 'rid' = :'R1')
+  = (select x -> 'at' from jsonb_array_elements((:'h1')::jsonb -> 'reminders') x where x ->> 'rid' = :'R1')
+  and (select x = jsonb_build_object('rid', :'R3')
+         from jsonb_array_elements((:'hug')::jsonb -> 'reminders') x where x ->> 'rid' = :'R3'));
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'A', false);
+select public.reminder_delete(:'R3');
+reset role;
 
 -- ---------- 3. det som ikke skal ringe, har ingen forekomst ----------
 reset role;
@@ -233,6 +279,15 @@ reset role; set role authenticated;
 select public.t_check('når jobben har hentet: androidBackground teller, og closedDelivery er sann',
   (public.reminder_delivery_status() ->> 'androidBackground')::int = 1
   and public.reminder_delivery_status() ->> 'closedDelivery' = 'true');
+reset role;
+
+-- ---------- 6b. en utløpt økt teller som borte ----------
+-- Supabase rydder utløpte økter i etterkant; til da står raden med not_after
+-- i fortiden. Nøkkelen skal dø med en gang økten har utløpt.
+update auth.sessions set not_after = now() - interval '1 minute' where id = :'SA';
+select public.t_unthrottle(:'A');
+set role anon;
+select public.t_check('økten har utløpt: nøkkelen er død', public.native_fetch(:'k5') ->> 'reason' = 'revoked');
 reset role;
 
 -- ---------- 7. kontosletting ----------

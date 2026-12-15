@@ -708,7 +708,8 @@ synker. Kontosletting tar dem med seg.
 veien til brukerens data uten en innlogget økt. Den leser bare brukerens EGNE
 kommende påminnelser på objekter hen fortsatt kan lese (`reminder_eval`, samme
 `can_read`), og gir ingen annen tilgang. Den er bundet til økten som fikk den, og
-dør med økten, med «slå av varsler», med en fjern-avslåing og med kontoen.
+dør med økten (også når den har passert sin `not_after`, før Supabase har ryddet
+den), med «slå av varsler», med en fjern-avslåing og med kontoen.
 
 ---
 
