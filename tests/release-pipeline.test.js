@@ -179,6 +179,22 @@ for (const f of FUNKSJONER) {
     new RegExp(`komponent=${f.navn}\\s`).test(kode) &&
     new RegExp(`needs\\.plan\\.outputs\\.${f.fp}\\b`).test(kode) &&
     kode.indexOf('functions deploy') < kode.indexOf('publisert=true'));
+  /* Deployen bundler med Supabase sin edge-runtime, som har en ELDRE Deno enn
+     den vi utvikler og tester med. En deno.lock skrevet av en nyere Deno
+     (lockfil-versjon 5) avvises der, og publiseringen stopper. Ingen lockfil i
+     funksjonsmappa, og deno.json skrur den av så ingen lages; versjonene låses
+     i stedet eksakt i importene. */
+  const fnDir = path.join(ROOT, 'supabase', 'functions', f.navn);
+  const denoJsonFil = path.join(fnDir, 'deno.json');
+  const denoJson = fs.existsSync(denoJsonFil) ? JSON.parse(fs.readFileSync(denoJsonFil, 'utf8')) : null;
+  check(`… uten deno.lock (deploy-bundleren kan avvise nyere lockfiler)`,
+    !fs.existsSync(path.join(fnDir, 'deno.lock')));
+  if (denoJson) {
+    const imp = Object.values(denoJson.imports || {}).filter((v) => /^(npm|jsr):/.test(v));
+    check('… og deno.json skrur lockfila av og låser hver pakke til en eksakt versjon',
+      denoJson.lock === false && imp.every((v) => /@\d+\.\d+\.\d+$/.test(v)),
+      'lock=' + denoJson.lock + ' ' + imp.join(', '));
+  }
 }
 /* MCP-serveren importerer appens delte regler fra `shared/`, som genereres
    (ignorert av git). Uten byggesteget før deployen ville publiseringen feilet
