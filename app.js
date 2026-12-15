@@ -14069,6 +14069,54 @@
     return nativeChJob;
   }
 
+  /* ÉN ALARM SLIK TELEFONEN LAGRER DEN. Brukes av speilingen her og beskrives
+     for bakgrunnsjobben (`nativeAlarmTemplate`): en alarm jobben legger inn mens
+     appen er lukket, skal være NØYAKTIG den samme som appen selv ville lagt inn
+     — samme id, tekst, kanal og `extra` — så neste speiling ser den som
+     «allerede planlagt» i stedet for å legge den inn på nytt. */
+  function nativeAlarm(id, r) {
+    return {
+      id,
+      title: notifExternalTitle(r),
+      body: notifExternalBody(r),
+      /* ISO-strengen eksplisitt, ikke et Date-objekt: pluginen parser
+         nøyaktig `yyyy-MM-dd'T'HH:mm:ss.SSS'Z'`, og da skal formatet komme
+         herfra og ikke fra brobibliotekets serialisering. */
+      schedule: { at: new Date(r.at).toISOString(), allowWhileIdle: true },
+      isExactNotification: false,
+      /* Det STORE ikonet i varselet: merket i full farge.
+
+         `smallIcon` (statuslinjen, `ic_stat_huskis` i
+         capacitor.config.json) er en alfamaske — Android kaster fargene —
+         og står støtt alene. Men et varsel uten stort ikon viser bare den
+         maskede glyfen, og da er merket borte. Ressursen er en PNG og ikke
+         en vector drawable fordi pluginen dekoder den med
+         `BitmapFactory.decodeResource`, som ikke kan lese en vector.
+         Navnet er ressursnavnet, uten mappe og uten filtype. */
+      largeIcon: 'ic_huskis_notification',
+      /* `wall` er alarmens tiltenkte lokale veggtid. Den native
+         tidssonemottakeren leser NØYAKTIG dette feltet og regner om — se
+         `notifWallClock`. */
+      extra: { objType: r.obj_type, objId: r.obj_id, key: r.key, wall: notifWallClock(r.at) },
+      /* Kanalen EKSPLISITT på hvert varsel. Uten feltet velger pluginen sin
+         egen `default`-kanal, og da er vi tilbake til et stille varsel. */
+      channelId: NATIVE_CH_ID,
+      /* … og PRIORITETEN, for Android 7 (API 24–25, som minSdk fortsatt
+         slipper inn). Der finnes kanaler ikke i det hele tatt, så hele
+         kanalen over er uten virkning — det er notifikasjonens egen prioritet
+         som avgjør om systemet viser den som et heads-up.
+
+         Feltet heter `foreground`, og navnet er iOS-ens: der betyr det «vis
+         varselet selv om appen er i forgrunnen». PÅ ANDROID GJØR DET KUN ÉN
+         TING — `setPriority(PRIORITY_HIGH)` i stedet for `PRIORITY_DEFAULT`
+         (pluginens `LocalNotificationManager.buildNotification`). Det er
+         altså ikke en levering til: Android 8+ ser bort fra prioriteten (der
+         er det kanalens viktighet som gjelder), og produktregelen om ÉN
+         synlig varsling bæres av diffen, som avlyser den armerte alarmen i
+         det terskelen passerer med appen åpen (docs/varsler.md). */
+      foreground: true,
+    };
+  }
   const androidChannel = {
     id: 'native',
     /* Kanalen eier planen sin SELV: alarmene ligger på telefonen, ingen server
@@ -14183,47 +14231,8 @@
          ikke skrive merket — runden som bygger planen opp igjen er den som
          faktisk setter alarmene på kanalen. */
       const migrer = !nedrigging && nativeChannelPending();
-      const nye = [...vil.entries()].filter(([id]) => migrer || !finnes.has(id)).map(([id, r]) => ({
-        id,
-        title: notifExternalTitle(r),
-        body: notifExternalBody(r),
-        /* ISO-strengen eksplisitt, ikke et Date-objekt: pluginen parser
-           nøyaktig `yyyy-MM-dd'T'HH:mm:ss.SSS'Z'`, og da skal formatet komme
-           herfra og ikke fra brobibliotekets serialisering. */
-        schedule: { at: new Date(r.at).toISOString(), allowWhileIdle: true },
-        isExactNotification: false,
-        /* Det STORE ikonet i varselet: merket i full farge.
-
-           `smallIcon` (statuslinjen, `ic_stat_huskis` i
-           capacitor.config.json) er en alfamaske — Android kaster fargene —
-           og står støtt alene. Men et varsel uten stort ikon viser bare den
-           maskede glyfen, og da er merket borte. Ressursen er en PNG og ikke
-           en vector drawable fordi pluginen dekoder den med
-           `BitmapFactory.decodeResource`, som ikke kan lese en vector.
-           Navnet er ressursnavnet, uten mappe og uten filtype. */
-        largeIcon: 'ic_huskis_notification',
-        /* `wall` er alarmens tiltenkte lokale veggtid. Den native
-           tidssonemottakeren leser NØYAKTIG dette feltet og regner om — se
-           `notifWallClock`. */
-        extra: { objType: r.obj_type, objId: r.obj_id, key: r.key, wall: notifWallClock(r.at) },
-        /* Kanalen EKSPLISITT på hvert varsel. Uten feltet velger pluginen sin
-           egen `default`-kanal, og da er vi tilbake til et stille varsel. */
-        channelId: NATIVE_CH_ID,
-        /* … og PRIORITETEN, for Android 7 (API 24–25, som minSdk fortsatt
-           slipper inn). Der finnes kanaler ikke i det hele tatt, så hele
-           kanalen over er uten virkning — det er notifikasjonens egen prioritet
-           som avgjør om systemet viser den som et heads-up.
-
-           Feltet heter `foreground`, og navnet er iOS-ens: der betyr det «vis
-           varselet selv om appen er i forgrunnen». PÅ ANDROID GJØR DET KUN ÉN
-           TING — `setPriority(PRIORITY_HIGH)` i stedet for `PRIORITY_DEFAULT`
-           (pluginens `LocalNotificationManager.buildNotification`). Det er
-           altså ikke en levering til: Android 8+ ser bort fra prioriteten (der
-           er det kanalens viktighet som gjelder), og produktregelen om ÉN
-           synlig varsling bæres av diffen, som avlyser den armerte alarmen i
-           det terskelen passerer med appen åpen (docs/varsler.md). */
-        foreground: true,
-      }));
+      const nye = [...vil.entries()].filter(([id]) => migrer || !finnes.has(id))
+        .map(([id, r]) => nativeAlarm(id, r));
       if (nye.length) await ln.schedule({ notifications: nye });
       if (migrer) setNativeChannelDone();
       /* … og HVEM alarmene på telefonen nå tilhører. En NEDRIGGING tar planen
@@ -14234,7 +14243,9 @@
          runde som ble utstedt før et brukerbytte skriver ikke i det hele tatt —
          alarmene den la inn er forrige brukers, og nedriggingen som står i kø
          bak den skal få rydde dem. */
-      if (nedrigging) setNativePlanOwner(null);
+      /* Nedriggingen tar også bakgrunnsjobben ned: ingen henting for en bruker
+         som ikke lenger eier alarmene på telefonen. */
+      if (nedrigging) { setNativePlanOwner(null); await syncNativeFetch(false); }
       else if (notifEpoch === epoke) setNativePlanOwner(eier);
     },
   };
@@ -14518,6 +14529,7 @@
       notifNativeMark = merke;
       notifNativeMarkAt = Date.now();
       notifNativeRetryAt = 0;
+      syncNativeFetch(på && !(svar.data && svar.data.revoked));
       /* Fjern-avslått fra en annen enhet. Da rigges kanalen ned her — de
          planlagte alarmene avlyses og bryteren går av — og ingen automatisk
          runde kan slå dem på igjen. */
@@ -14531,6 +14543,67 @@
          tilstanden en pause den ikke har fortjent. */
       if (gjelder()) notifNativeRetryAt = Date.now() + NOTIF_RETRY_MS;
     }
+  }
+
+  /* ---------------- Android: henting mens appen er lukket ----------------
+
+     Alarmene planlegges av appen, så en påminnelse som lages fra en annen
+     enhet eller av en KI-assistent mens appen er LUKKET, ville ellers ventet
+     til appen ble åpnet. Bakgrunnsjobben i skallet (`HuskisBackground`) spør
+     derfor serveren omtrent hvert kvarter med en HENTENØKKEL og legger inn
+     det som mangler (docs/varsler.md, «Android henter påminnelser mens appen
+     er lukket»).
+
+     Nøkkelen kan bare lese brukerens kommende påminnelser, er bundet til
+     økten, og fornyes én gang i døgnet mens appen er i bruk. Den gis bare til
+     en klient med varsler PÅ, og fjernes fra telefonen når kanalen rigges ned
+     (utlogging, brukerbytte, «slå av», fjern-avslåing) — og serveren slutter
+     uansett å godta den i det økten eller varslene forsvinner.
+
+     En eldre app uten jobben har ikke pluginen; da gjør dette ingenting. */
+  const NATIVE_FETCH_RENEW_MS = DAY_MS;
+  let nativeFetchRetryAt = 0;
+  let nativeFetchChain = Promise.resolve();
+  // Det jobben trenger for å bygge den SAMME alarmen som `nativeAlarm` — uten
+  // det som er per varsel (id, tekst, tidspunkt, `extra`).
+  function nativeAlarmTemplate() {
+    const t = nativeAlarm(0, { key: '', at: 0, type: '', name: '' });
+    ['id', 'title', 'body', 'extra'].forEach((k) => { delete t[k]; });
+    return { alarm: t, labels: notifExternalLabels(), noName: tr('common.noName'),
+             lang: I18N.lang(), horizonMs: NOTIF_PLAN_HORIZON_MS, maxAlarms: NOTIF_CH_MAX };
+  }
+  function syncNativeFetch(on) {
+    const bg = nativePlugins.HuskisBackground;
+    if (!bg) return Promise.resolve();
+    const kjør = nativeFetchChain.then(async () => {
+      if (!on || !authUser) { await bg.clear(); return; }
+      const st = (await bg.status()) || {};
+      const mal = nativeAlarmTemplate();
+      const fersk = st.userId === authUser.id && st.configured &&
+        Date.now() - (Number(st.issuedAt) || 0) < NATIVE_FETCH_RENEW_MS;
+      if (fersk) {
+        // Språket byttet: teksten jobben skriver må følge med.
+        if (st.lang !== mal.lang) await bg.configure({ template: mal });
+        return;
+      }
+      if (Date.now() < nativeFetchRetryAt) return;
+      const client = acli();
+      const cfg = window.SUPABASE_CONFIG || {};
+      if (!client || !cfg.url || !cfg.anonKey) return;
+      const d = clientDescriptor();
+      const eier = authUser.id;
+      const epoke = notifEpoch;
+      const { data, error } = await client.rpc('native_fetch_key',
+        { p_device_id: d.deviceId, p_origin: d.origin });
+      if (error || !data || !data.key) { nativeFetchRetryAt = Date.now() + NOTIF_RETRY_MS; return; }
+      // Byttet kontoen eller valget mens vi ventet, gjelder nøkkelen ingen.
+      if (epoke !== notifEpoch || !authUser || authUser.id !== eier) return;
+      nativeFetchRetryAt = 0;
+      await bg.configure({ url: cfg.url, apiKey: cfg.anonKey, key: data.key,
+                           issuedAt: data.issuedAt, userId: eier, template: mal });
+    });
+    nativeFetchChain = kjør.then(() => {}, () => {});
+    return kjør.catch(() => {});
   }
 
   /* ÉN kanal per enhet: den native når vi kjører i appen, nettleserens ellers.

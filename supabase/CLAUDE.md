@@ -60,7 +60,8 @@ PGHOST=/tmp/hkpg PGPORT=5433 PGUSER=postgres PGDATABASE=hk_test \
 `auth.refresh_tokens`, som øktlaget leser og sletter i — så fila kan kjøres helt
 uten Supabase. En ny serverside-regel skal ha en ny sjekk i den testfilen som
 dekker området (roller/deling, mappeflytting, gravsteiner, kontosletting,
-e-postvarsel, varsler, web push, native varselenheter, innloggede økter,
+e-postvarsel, varsler, web push, native varselenheter, påminnelser,
+Android-appens bakgrunnshenting, innloggede økter,
 samskrivingsloggen og historikken for notater, migrering av gamle
 listedelinger, reparasjon av en halvmigrert database).
 

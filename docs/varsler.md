@@ -838,11 +838,45 @@ nettfeil — beholder den i posten til den kommer fram.
   (`remind_notifications`, `notify_doc_rows()`), mens `notifications` bare har
   de fire standardtypene.
 
-**Begrensning:** en påminnelse som opprettes mens Android-appen er LUKKET
-(fra en annen enhet eller en KI-assistent) blir en lokal alarm først neste gang
-appen synker. Det samme gjelder motsatt veien: en alarm som alt er armert på
-telefonen, fjernes først ved neste synk når påminnelsen slettes, oppgaven
-krysses av eller tilgangen forsvinner. Web push har ikke den begrensningen.
+### Android henter påminnelser mens appen er lukket
+
+En påminnelse som lages fra en annen enhet eller av en KI-assistent mens
+Android-appen er LUKKET, når telefonen gjennom en bakgrunnsjobb
+(`ReminderFetchJob`, Androids egen JobScheduler — intet nytt bibliotek og ingen
+ny tillatelse). Jobben kjører omtrent hvert kvarter når telefonen har nett, også
+etter en omstart; Android kan utsette den når telefonen sparer strøm.
+
+- **Hentenøkkelen.** Når appen har varsler PÅ, gir serveren den en tilfeldig
+  nøkkel (`native_fetch_key`, 256 bit) som lagres i appens private lagring og
+  holdes utenfor sikkerhetskopien. Serveren lagrer bare SHA-256 av den. Nøkkelen
+  kan bare lese brukerens kommende påminnelser (`native_fetch`, seksjon 8h) —
+  forekomst, navn og serverens nøkkel, ingen sti og ingenting annet — og bare
+  på objekter brukeren fortsatt kan lese. Den fornyes én gang i døgnet mens
+  appen er i bruk; en ny erstatter den gamle.
+- **Den dør av seg selv.** Nøkkelen er bundet til økten som fikk den, og virker
+  bare så lenge økten lever og varslene er på og ikke fjern-avslått: utlogging,
+  fjern-utlogging, «slå av varsler», «slå av på alle andre enheter» og
+  kontosletting stopper den. Sier serveren `revoked`, glemmer jobben nøkkelen og
+  tar seg selv ned. Appen fjerner den også selv når kanalen rigges ned
+  (utlogging, brukerbytte, «slå av»).
+- **Samme alarm, ikke en til.** Jobben bygger alarmen av en mal appen gir den
+  (`nativeAlarmTemplate()`), med samme ID-funksjon, tekst, kanal og `extra` som
+  `nativeAlarm()` — så appens neste speiling ser den som allerede planlagt.
+  Den avlyser bare påminnelsesalarmer i serverens nøkkelform som serveren ikke
+  lenger vil ha (slettet, avkrysset, tapt tilgang, flyttet frist), og rører
+  aldri standardvarslene, brukerens «Utsett»-kopier eller alarmer som har ringt.
+  Logikken er `HuskisReminderSync.java`; `tests/reminders.test.js` (del 11) og
+  `HuskisReminderSyncTest.java` holder malen og ID-ene like i begge ender.
+- **Ærlig status.** `reminder_delivery_status` teller en app som
+  `androidBackground` først når jobben faktisk har hentet den siste timen, og
+  først da er `closedDelivery` sann for en telefon uten web push. En ny
+  påminnelse kommer da etter opptil et kvarter, ikke på sekundet.
+
+**Begrensning:** en eldre app (`versionCode` under 6) har ikke jobben; der
+blir en påminnelse som ble laget mens appen var lukket en alarm først neste gang
+appen synker. Mellom to runder gjelder det samme for en påminnelse som slettes
+eller en oppgave som krysses av: en alarm som alt er armert fjernes ved neste
+runde eller synk. Web push har ikke den begrensningen.
 
 ### I appen
 

@@ -701,8 +701,14 @@ krever `can_read` ved opprettelse. Serveren sjekker tilgangen på nytt når den
 planlegger og når den sender et push-varsel (`push_claim`): mister brukeren
 tilgangen, slutter påminnelsen å ringe (`no_access`) og bærer ikke lenger
 objektets navn. En Android-alarm som alt er armert på telefonen, ringer
-derimot lokalt; den fjernes først når appen synker neste gang (samme vilkår som
-for standardvarslene). Kontosletting tar dem med seg.
+derimot lokalt; den fjernes ved bakgrunnsjobbens neste runde eller når appen
+synker. Kontosletting tar dem med seg.
+
+**Hentenøkkelen på Android** (`native_fetch`, `docs/varsler.md`) er den eneste
+veien til brukerens data uten en innlogget økt. Den leser bare brukerens EGNE
+kommende påminnelser på objekter hen fortsatt kan lese (`reminder_eval`, samme
+`can_read`), og gir ingen annen tilgang. Den er bundet til økten som fikk den, og
+dør med økten, med «slå av varsler», med en fjern-avslåing og med kontoen.
 
 ---
 

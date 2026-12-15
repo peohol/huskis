@@ -30,7 +30,9 @@
     10. Feilkoder fra serveren: et forbigående nei beholder påminnelsen til den
         kommer fram; bare et endelig nei slipper den, og da sies det fra.
     11. Android: påminnelsen går ut som lokal alarm med serverens nøkkel, ved
-        siden av standardvarslene (gjennom en falsk pluginbro).
+        siden av standardvarslene (gjennom en falsk pluginbro). Bakgrunnsjobben
+        får en hentenøkkel og en mal som bygger NØYAKTIG appens egen alarm, og
+        mister nøkkelen når varslene slås av.
     Tastatur: å bla i forslagslisten lagrer ingenting; «Legg til» gjør det.
 
   Kjør:
@@ -370,7 +372,25 @@ async function run() {
         window.__kanal.pending = window.__kanal.pending.filter((n) => !vekk.has(n.id));
       },
       addListener: async () => ({ remove() {} }),
+    },
+    /* Appens egen bro til bakgrunnshentingen (HuskisBackgroundPlugin): lagrer
+       det appen gir den, slik den ekte gjør, og logger kallene. */
+    HuskisBackground: {
+      configure: async (o) => {
+        window.__kanal.bg.push('configure');
+        const s = window.__kanal.bgState;
+        if (o.key) Object.assign(s, { url: o.url, apiKey: o.apiKey, key: o.key, userId: o.userId, issuedAt: o.issuedAt });
+        if (o.template) { s.template = o.template; s.lang = o.template.lang; }
+      },
+      clear: async () => { window.__kanal.bg.push('clear'); window.__kanal.bgState = {}; },
+      status: async () => {
+        const s = window.__kanal.bgState;
+        return { configured: !!(s.key && s.template), userId: s.userId || null,
+                 issuedAt: s.issuedAt || 0, lang: s.lang || null };
+      },
     } } };
+    window.__kanal.bg = [];
+    window.__kanal.bgState = {};
   });
   const n = await nctx.newPage();
   await n.goto(BASE + '/?mock=1');
@@ -401,6 +421,51 @@ async function run() {
     tlf.rem.length === 1 && tlf.nøkler.includes(tlf.rem[0]) &&
     tlf.nøkler.filter((k) => /^remind/.test(k || '')).length === 1, tlf);
   log('11b: … og standardvarslene står der fortsatt ved siden av', tlf.standard > 0, tlf);
+
+  /* Bakgrunnshentingen: appen gir jobben en hentenøkkel og en MAL, og en alarm
+     bygget av malen slik HuskisReminderSync.java gjør det, er NØYAKTIG den
+     alarmen appen selv la inn. Da ser neste speiling den som planlagt. */
+  await n.waitForFunction(() => !!window.__kanal.bgState.key, null, { timeout: 8000 }).catch(() => {});
+  const bg = await n.evaluate(() => window.__kanal.bgState);
+  log('11c: med varsler på får jobben en hentenøkkel for denne brukeren, og en mal med tekstene',
+    !!bg.key && bg.userId === uid && /^https:\/\//.test(bg.url) && !!bg.apiKey &&
+    !!bg.template && ['remindAt', 'remindDue', 'remindStart'].every((t) => !!bg.template.labels[t]) && !!bg.template.noName,
+    { userId: bg.userId, url: bg.url, labels: bg.template && bg.template.labels });
+  const likhet = await n.evaluate((t) => {
+    const H = window.__huskis;
+    const egen = window.__kanal.pending.find((x) => /^remind/.test((x.extra && x.extra.key) || ''));
+    if (!egen) return { feil: 'ingen påminnelsesalarm' };
+    const r = H.planReminders(Date.now()).find((x) => x.key === egen.extra.key);
+    // Slik bygger Java den: malens faste felter + id, tekst, tidspunkt og extra.
+    const a = JSON.parse(JSON.stringify(t.alarm));
+    const title = r.name || t.noName;
+    const body = t.labels[r.type];
+    a.id = H.nativeNotifId(r.key + '@' + r.at + '|' + title + '|' + body);
+    a.title = title; a.body = body;
+    a.schedule.at = new Date(r.at).toISOString();
+    a.extra = { objType: r.obj_type, objId: r.obj_id, key: r.key, wall: H.notifWallClock(r.at) };
+    const norm = (o) => JSON.stringify(o, Object.keys(o).sort());
+    const ut = (o) => Object.assign({}, o, { schedule: JSON.stringify(o.schedule), extra: JSON.stringify(o.extra) });
+    return { lik: norm(ut(a)) === norm(ut(egen)), java: ut(a), app: ut(egen) };
+  }, bg.template);
+  log('11d: en alarm bygget av malen (som bakgrunnsjobben gjør) er nøyaktig appens egen', likhet.lik === true, likhet);
+  const hentet = await n.evaluate((k) => window.HK_MOCK.createClient().rpc('native_fetch', { p_key: k }), bg.key);
+  log('11e: nøkkelen leser brukerens kommende påminnelse med serverens nøkkel',
+    hentet.data && hentet.data.ok === true &&
+    hentet.data.reminders.some((x) => x.key === tlf.rem[0]), hentet.data);
+  // Den SAMME ID-fasiten som HuskisReminderSyncTest.java: publiserte FNV-1a-vektorer
+  // og to strenger med norske tegn, regnet av en egen implementasjon.
+  const ider = await n.evaluate(() => ['a', 'foobar', 'Ringe tannlegen|Påminnelse',
+    'remindAt|item|x|2026-12-16T09:00|r1.2@1797000000000|Kjøpe gave|Påminnelse']
+    .map((x) => window.__huskis.nativeNotifId(x)));
+  log('11f: alarmens ID er den samme i appen og i jobben (felles fasit)',
+    JSON.stringify(ider) === JSON.stringify([0x640c292c, 0x3f9cf968, 496223108, 502767069]), ider);
+  await n.evaluate(() => window.__huskis.setNotifChannel(false));
+  await n.waitForFunction(() => window.__kanal.bg.includes('clear'), null, { timeout: 8000 }).catch(() => {});
+  const etterAv = await n.evaluate((k) => window.HK_MOCK.createClient().rpc('native_fetch', { p_key: k })
+    .then((r) => ({ svar: r.data, bg: window.__kanal.bgState })), bg.key);
+  log('11g: varsler av: jobben glemmer nøkkelen, og serveren godtar den ikke lenger',
+    !etterAv.bg.key && etterAv.svar && etterAv.svar.ok === false && etterAv.svar.reason === 'revoked', etterAv);
   await nctx.close();
 
   /* ---------- 9) Mobil ---------- */

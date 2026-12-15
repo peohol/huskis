@@ -1455,6 +1455,22 @@ create index if not exists native_notif_devices_active_idx
 alter table public.native_notif_devices enable row level security;
 revoke all on public.native_notif_devices from public, anon, authenticated;
 
+-- BAKGRUNNSHENTINGEN (docs/varsler.md, «Android henter påminnelser mens appen
+-- er lukket»). Appen kan få ÉN hentenøkkel per klientkontekst: en tilfeldig
+-- streng som bare kan lese brukerens kommende påminnelser, gjennom
+-- native_fetch(). Serveren lagrer bare SHA-256 av den. Nøkkelen er bundet til
+-- Supabase-økten som utstedte den (`fetch_session`) og virker bare så lenge
+-- økten lever og raden er på og ikke fjern-avslått: utlogging,
+-- fjern-utlogging, «slå av varsler» og kontosletting tar den med seg. En ny
+-- utstedelse erstatter den forrige.
+alter table public.native_notif_devices add column if not exists fetch_hash text;
+alter table public.native_notif_devices add column if not exists fetch_session uuid;
+alter table public.native_notif_devices add column if not exists fetch_at bigint;
+-- Siste vellykkede henting: beviset på at bakgrunnsjobben faktisk går.
+alter table public.native_notif_devices add column if not exists fetch_seen_at bigint;
+create unique index if not exists native_notif_devices_fetch_idx
+  on public.native_notif_devices (fetch_hash) where fetch_hash is not null;
+
 -- ------------------------------------------------------------
 -- 4f. PÅMINNELSER — brukerens egne, eksplisitte varseltidspunkter
 --
@@ -6973,9 +6989,11 @@ $$;
      webPush     nettlesere med web push på — leverer når Huskis er LUKKET,
                  også påminnelser som ble laget i dag
      androidApps Android-apper med varsler på — leverer det appen kjente til
-                 sist den var i bruk (lokale alarmer). En påminnelse laget
-                 mens appen var lukket, kommer når appen har vært i bruk
-                 igjen; se docs/varsler.md
+                 sist den var i bruk (lokale alarmer)
+     androidBackground  av dem: apper som henter nye påminnelser selv mens de
+                 er lukket, og som har gjort det den siste timen (seksjon 8h).
+                 De leverer en NY påminnelse etter opptil et kvarter, eller
+                 senere når telefonen sparer strøm; se docs/varsler.md
      inApp       varselet står alltid i varsellisten i Huskis
      zone        sonen veggtidene tolkes i
      closedDelivery  om minst én kanal leverer en NY påminnelse mens alle
@@ -6984,17 +7002,132 @@ create or replace function public.reminder_delivery_status()
 returns jsonb language plpgsql stable security definer set search_path = public as $$
 declare
   uid  uuid := auth.uid();
+  now_ms bigint := (extract(epoch from now()) * 1000)::bigint;
   web  integer;
   nat  integer;
+  bak  integer;
 begin
   if uid is null then raise exception 'ikke innlogget'; end if;
   select count(*) into web from public.push_subscriptions
    where user_id = uid and disabled_at is null and revoked_at is null;
-  select count(*) into nat from public.native_notif_active(uid);
+  select count(*), count(*) filter (where n.fetch_hash is not null
+                                      and n.fetch_seen_at > now_ms - 3600000)
+    into nat, bak from public.native_notif_active(uid) n;
   return jsonb_build_object(
-    'webPush', web, 'androidApps', nat, 'inApp', true,
+    'webPush', web, 'androidApps', nat, 'androidBackground', bak, 'inApp', true,
     'zone', public.reminder_zone(uid, null),
-    'closedDelivery', web > 0);
+    'closedDelivery', web > 0 or bak > 0);
+end;
+$$;
+
+-- ------------------------------------------------------------
+-- 8h. ANDROID HENTER PÅMINNELSER MENS APPEN ER LUKKET (docs/varsler.md)
+--
+--    Appen planlegger påminnelsene som lokale alarmer, men bare når den
+--    kjører. En påminnelse som lages fra en annen enhet eller av en
+--    KI-assistent mens appen er lukket, når telefonen gjennom en
+--    bakgrunnsjobb som spør serveren omtrent hvert kvarter.
+--
+--      native_fetch_key(device, origin) — appen (innlogget) får en ny
+--                                          hentenøkkel for sin klientkontekst
+--      native_fetch(key)                — bakgrunnsjobben (uten økt) leser
+--                                          brukerens kommende påminnelser
+--
+--    native_fetch er den ANDRE funksjonen anon får kalle (den første er
+--    recipe_public_get). Den sjekker nøkkelen selv, svarer bare med
+--    påminnelser brukeren fortsatt kan lese, og avviser alt annet uten å si
+--    hvorfor utover det jobben trenger: `revoked` = slutt å spørre.
+-- ------------------------------------------------------------
+
+create or replace function public.native_fetch_hash(p_key text)
+returns text language sql immutable set search_path = public as $$
+  select encode(sha256(convert_to(p_key, 'UTF8')), 'hex');
+$$;
+
+/* EN NY HENTENØKKEL for kallerens egen klientkontekst. Bare en rad som er PÅ
+   og ikke fjern-avslått får en, og bare fra en økt som kan navngis (claimet
+   `session_id`): nøkkelen dør med den økten. Svarer { key, issuedAt } eller
+   { key: null, reason } — appen prøver igjen ved neste statusrunde. */
+create or replace function public.native_fetch_key(p_device_id text, p_origin text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  uid    uuid   := auth.uid();
+  sess   uuid   := public.current_session_id();
+  now_ms bigint := (extract(epoch from now()) * 1000)::bigint;
+  rad    public.native_notif_devices;
+  nøkkel text;
+begin
+  if uid is null then raise exception 'ikke innlogget' using errcode = '42501'; end if;
+  if sess is null then return jsonb_build_object('key', null, 'reason', 'no_session'); end if;
+  perform public.push_lock(uid);
+  select * into rad from public.native_notif_devices
+   where user_id = uid and device_id = left(p_device_id, 60) and origin = left(p_origin, 120)
+   for update;
+  if not found or not rad.enabled or rad.revoked_at is not null then
+    return jsonb_build_object('key', null, 'reason', 'inactive');
+  end if;
+  nøkkel := translate(rtrim(encode(extensions.gen_random_bytes(32), 'base64'), '='), '+/', '-_');
+  update public.native_notif_devices
+     set fetch_hash = public.native_fetch_hash(nøkkel), fetch_session = sess,
+         fetch_at = now_ms, fetch_seen_at = null
+   where id = rad.id;
+  return jsonb_build_object('key', nøkkel, 'issuedAt', now_ms);
+end;
+$$;
+
+/* BAKGRUNNSJOBBENS LESING. Ingen økt: nøkkelen er hele autorisasjonen.
+
+   Svarer { ok: true, now, reminders: [...] } der hver levende påminnelse er
+   { rid } og, når den skal ringe, forekomsten (key, type, objType, objId,
+   name, value, at) — de samme nøklene som serverens planlegging og appens
+   egen plan bruker, så en alarm jobben legger inn er den SAMME alarmen appen
+   ville lagt inn. Settet av `rid` er det jobben avlyser etter: en påminnelse
+   som er slettet, krysset av eller ikke lenger lesbar har ingen forekomst.
+
+   Ellers { ok: false, reason }:
+     revoked      nøkkelen finnes ikke eller virker ikke lenger — slutt å spørre
+     throttled    spurt for under et minutt siden — prøv igjen senere
+     unavailable  økten kunne ikke kontrolleres — prøv igjen senere
+   Feiler LUKKET: en økt som ikke kan bekreftes gir ingen data. */
+create or replace function public.native_fetch(p_key text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  now_ms bigint := (extract(epoch from now()) * 1000)::bigint;
+  rad    public.native_notif_devices;
+  lever  boolean;
+  ut     jsonb;
+begin
+  if p_key is null or length(p_key) < 32 or length(p_key) > 128 then
+    return jsonb_build_object('ok', false, 'reason', 'revoked');
+  end if;
+  select * into rad from public.native_notif_devices
+   where fetch_hash = public.native_fetch_hash(p_key);
+  if not found then return jsonb_build_object('ok', false, 'reason', 'revoked'); end if;
+  begin
+    select exists (select 1 from auth.sessions x
+                    where x.id = rad.fetch_session and x.user_id = rad.user_id) into lever;
+  exception when others then
+    return jsonb_build_object('ok', false, 'reason', 'unavailable');
+  end;
+  if not lever or not rad.enabled or rad.revoked_at is not null then
+    update public.native_notif_devices
+       set fetch_hash = null, fetch_session = null
+     where id = rad.id and fetch_hash = rad.fetch_hash;
+    return jsonb_build_object('ok', false, 'reason', 'revoked');
+  end if;
+  if rad.fetch_seen_at is not null and rad.fetch_seen_at > now_ms - 60000 then
+    return jsonb_build_object('ok', false, 'reason', 'throttled');
+  end if;
+  update public.native_notif_devices set fetch_seen_at = now_ms where id = rad.id;
+  select coalesce(jsonb_agg(case when e.reason is null then jsonb_build_object(
+             'rid', r.id, 'key', e.key, 'type', e.type, 'objType', r.obj_type,
+             'objId', r.obj_id, 'name', e.name, 'value', e.value, 'at', e.at)
+           else jsonb_build_object('rid', r.id) end order by r.id), '[]'::jsonb)
+    into ut
+    from public.reminders r
+    cross join lateral public.reminder_eval(r, now_ms) e
+   where r.user_id = rad.user_id and r.deleted_at is null;
+  return jsonb_build_object('ok', true, 'now', now_ms, 'reminders', ut);
 end;
 $$;
 
@@ -9729,7 +9862,8 @@ begin
     'public.reminder_delete(uuid, bigint)',
     'public.reminder_snooze(uuid, bigint)',
     'public.reminder_list(text, uuid)',
-    'public.reminder_delivery_status()'
+    'public.reminder_delivery_status()',
+    'public.native_fetch_key(text, text)'
   ] loop
     execute format('revoke execute on function %s from public, anon', fn);
     execute format('grant execute on function %s to authenticated', fn);
@@ -9826,6 +9960,11 @@ revoke all on function public.trash_retention_default() from public, anon, authe
 -- sjekker nøkkelen selv og svarer null på alt annet (seksjon 9f).
 revoke all on function public.recipe_public_get(text) from public;
 grant execute on function public.recipe_public_get(text) to anon, authenticated;
+-- … og bakgrunnsjobbens lesing på Android (seksjon 8h): nøkkelen er hele
+-- autorisasjonen, og funksjonen sjekker den selv.
+revoke all on function public.native_fetch(text) from public;
+grant execute on function public.native_fetch(text) to anon, authenticated;
+revoke all on function public.native_fetch_hash(text) from public, anon, authenticated;
 
 -- TRIGGERFUNKSJONENE er ikke RPC-er. Alle er `security definer` og gjør
 -- privilegerte ting (vakter, gravsteiner, kaskader) uten en egen

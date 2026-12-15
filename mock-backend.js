@@ -1602,6 +1602,49 @@
     return n;
   }
 
+  /* ---------------- Android henter påminnelser (seksjon 8h) ----------------
+     Speiler native_fetch_key()/native_fetch(): én hentenøkkel per
+     klientkontekst, bundet til økten som utstedte den, og bare så lenge raden
+     er på og ikke fjern-avslått. Mocken lagrer nøkkelen med et prefiks i
+     stedet for en SHA-256 — den skal speile REGLENE, ikke kryptografien. */
+  function nativeFetchKey(db, uid, sess, p) {
+    if (!sess) return { key: null, reason: 'no_session' };
+    var row = db.native_notif_devices.find(function (x) {
+      return x.user_id === uid && nativeCtx(x, p.p_device_id, p.p_origin);
+    });
+    if (!row || !row.enabled || row.revoked_at) return { key: null, reason: 'inactive' };
+    var key = (newUuid() + newUuid()).replace(/-/g, '').slice(0, 43);
+    row.fetch_hash = 'h:' + key;
+    row.fetch_session = sess;
+    row.fetch_at = Date.now();
+    row.fetch_seen_at = null;
+    return { key: key, issuedAt: row.fetch_at };
+  }
+  function nativeFetch(db, key) {
+    var nei = function (why) { return { ok: false, reason: why }; };
+    if (!key || key.length < 32 || key.length > 128) return nei('revoked');
+    var row = db.native_notif_devices.find(function (x) { return x.fetch_hash === 'h:' + key; });
+    if (!row) return nei('revoked');
+    var lever = db.auth_sessions.some(function (x) {
+      return x.id === row.fetch_session && x.user_id === row.user_id;
+    });
+    if (!lever || !row.enabled || row.revoked_at) {
+      row.fetch_hash = null; row.fetch_session = null;
+      return nei('revoked');
+    }
+    var now = Date.now();
+    if (row.fetch_seen_at && row.fetch_seen_at > now - 60000) return nei('throttled');
+    row.fetch_seen_at = now;
+    var ut = db.reminders.filter(function (r) { return r.user_id === row.user_id && !r.deleted_at; })
+      .map(function (r) {
+        var e = remEval(db, r, now);
+        if (e.reason != null) return { rid: r.id };
+        return { rid: r.id, key: e.key, type: e.type, objType: r.obj_type, objId: r.obj_id,
+                 name: e.name, value: e.value, at: e.at };
+      });
+    return { ok: true, now: now, reminders: ut };
+  }
+
   function pushUnsubscribe(db, uid, endpoint) {
     var doomed = {};
     db.push_subscriptions = db.push_subscriptions.filter(function (x) {
@@ -3181,6 +3224,8 @@
       recipe_link_create: function (p) { return recipeLinkCreate(db, p.p_type, p.p_id, uid); },
       recipe_link_revoke: function (p) { return recipeLinkRevoke(db, p.p_type, p.p_id, uid); },
       recipe_public_get: function (p) { return recipePublicGet(db, p.p_token); },
+      native_fetch: function (p) { return nativeFetch(db, p.p_key); },
+      native_fetch_key: function (p) { var u = getSess(); return nativeFetchKey(db, uid, u && u.session_id, p); },
       recipe_chapter_dissolve: function (p) {
         return recipeChapterDissolve(db, p.p_folder, p.p_ts, p.p_org, uid);
       },
@@ -3200,8 +3245,12 @@
         var web = db.push_subscriptions.filter(function (x) {
           return x.user_id === uid && !x.disabled_at && !x.revoked_at;
         }).length;
-        return { webPush: web, androidApps: nativeNotifActive(db, uid).length, inApp: true,
-                 zone: null, closedDelivery: web > 0 };
+        var nat = nativeNotifActive(db, uid);
+        var bak = nat.filter(function (n) {
+          return n.fetch_hash && n.fetch_seen_at > Date.now() - 3600000;
+        }).length;
+        return { webPush: web, androidApps: nat.length, androidBackground: bak, inApp: true,
+                 zone: null, closedDelivery: web > 0 || bak > 0 };
       },
       recipe_library_invite: function (p) { return libInvite(db, uid, p.p_email, p.p_mutual); },
       recipe_library_accept: function (p) { return libAccept(db, uid, p.p_share, p.p_mutual); },
@@ -3932,6 +3981,10 @@
           // Den ENE RPC-en anon får kalle: lesingen bak en offentlig lenke.
           if (!u && name === 'recipe_public_get') {
             return { data: recipePublicGet(loadDB(), (params || {}).p_token), error: null };
+          }
+          // … og Android-appens bakgrunnshenting, som sjekker nøkkelen selv.
+          if (!u && name === 'native_fetch') {
+            return transact(function (db) { return { data: nativeFetch(db, (params || {}).p_key), error: null }; });
           }
           if (!u) return { data: null, error: { message: 'ikke innlogget' } };
           /* Databasen leses FØRST når kallet «når serveren» (etter

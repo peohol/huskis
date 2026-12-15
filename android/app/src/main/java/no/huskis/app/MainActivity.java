@@ -28,6 +28,9 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // Appens egen bro til bakgrunnshentingen av påminnelser (docs/varsler.md).
+        // Lokale plugins må registreres FØR broen startes i super.onCreate.
+        registerPlugin(HuskisBackgroundPlugin.class);
         super.onCreate(savedInstanceState);
 
         final OnBackPressedCallback callback = new OnBackPressedCallback(true) {
