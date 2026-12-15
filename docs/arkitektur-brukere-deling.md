@@ -178,6 +178,13 @@ Komprimeringen over sletter radene den folder inn, og angringen er CRDT-ens egen
 fra når en medforfatter fjerner et avsnitt. `note_versions` er det stedet: én rad
 per ØYEBLIKKSBILDE av notatet, med `note_id` som `on delete cascade`.
 
+Den samme tabellen er OPPSKRIFTENES historikk (en oppskrift er et notat med
+`kind = 'recipe'`): `doc` er da oppskriftsdokumentet. I tillegg til klientens
+bilder legger triggeren `notes_recipe_keep` (SECURITY DEFINER, AFTER UPDATE) den
+forrige versjonen inn når en ANNEN `org` skriver over en oppskrift — med det
+samme fingeravtrykket, den samme låsen og den samme uttynningen, uten
+`author_id`. Se [`oppskrifter.md`](oppskrifter.md), «Samtidige endringer».
+
 | Kolonne | Betydning |
 |---|---|
 | `id` | klientgenerert `uuid` (`on conflict do nothing`, som loggen) |

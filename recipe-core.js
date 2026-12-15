@@ -2,8 +2,9 @@
    Huskis — recipe-core.js
 
    Oppskriftenes rene logikk (docs/oppskrifter.md): dokumentformen, mengder
-   (tolking, visning, porsjonsskalering) og underinndelingene i
-   «Ingredienser» og «Fremgangsmåte». Ingen DOM, ingen tilstand, ingen
+   (tolking, visning, porsjonsskalering), underinndelingene i
+   «Ingredienser» og «Fremgangsmåte» og tre-veis flettingen av to samtidige
+   versjoner (`mergeRecipe`). Ingen DOM, ingen tilstand, ingen
    avhengigheter — den SAMME koden kjører i appen (app.js), i den offentlige
    lesevisningen (recipe-public.js) og i node-testene
    (tests/recipe-core.test.js). Lastes som et klassisk skript før app.js og
@@ -451,6 +452,231 @@
     return s.subs.reduce(function (n, u) { return n + u.items.length; }, s.items.length);
   }
 
+  /* ---------------- Tre-veis fletting ----------------
+     To versjoner av den SAMME oppskriften, `a` og `b`, laget hver for seg fra
+     det samme utgangspunktet `base` (docs/oppskrifter.md, «Samtidige
+     endringer»). Svaret er ett dokument med begge endringene.
+
+     Det som flettes er linjene og underinndelingene — de har egne id-er — og
+     hver linje FELT FOR FELT: mengden (q, q2, f og qs henger sammen og er ett
+     felt), enheten og navnet. Det som bare den ene siden endret, tas med.
+     Bare når begge endret det SAMME feltet til hver sin verdi, er det en
+     konflikt, og da vinner `a` — kalleren gir den nyeste versjonen som `a`.
+
+     INGENTING FORSVINNER STILLE:
+       • En linje begge endret ulikt beholder `a` sin verdi, og `b` sin står
+         som en egen linje rett under (`conflictLineId`) — så brukeren ser
+         begge og kan velge. (En linje som er NY siden utgangspunktet, har
+         ingen felles fortid: der vinner `a`, og `lost` sier fra.) Id-en er avledet av innholdet, så alle enheter som
+         fletter de samme versjonene lager den SAMME linjen, og en ny fletting
+         lager den ikke på nytt.
+       • En endring vinner over en sletting: er linjen slettet på den ene siden
+         og endret på den andre, blir den stående. Det samme gjelder en
+         underinndeling som fortsatt har en linje i seg.
+       • Beskrivelsen begge skrev om, blir begge tekstene etter hverandre.
+       • Porsjonene og navnet på en underinndeling er ett tall og ett navn:
+         der vinner `a`, og `lost` i svaret sier at `b` tapte noe som ikke står
+         i dokumentet — kalleren tar da vare på `b` i historikken.
+
+     REKKEFØLGEN: den siden som har stokket om en liste, bestemmer
+     rekkefølgen (begge → `a`), og nye linjer fra den andre siden settes inn
+     etter naboen de hadde der.
+
+     Uten `base` (ukjent utgangspunkt) er alt som bare finnes på én side lagt
+     til, og ingenting slettes. Svaret er normalisert (`sanitizeRecipe`), og
+     fletting av to like versjoner gir den samme versjonen tilbake. */
+  function same(x, y) { return JSON.stringify(x) === JSON.stringify(y); }
+  function lineVals(sec, l) {
+    if (sec === 'step') return { t: l.t };
+    return { amt: [l.q, l.q2, l.f, l.qs], u: l.u, t: l.t };
+  }
+  function lineFrom(sec, id, v) {
+    if (sec === 'step') return { id: id, t: v.t };
+    return { id: id, q: v.amt[0], q2: v.amt[1], f: v.amt[2], qs: v.amt[3], u: v.u, t: v.t };
+  }
+  // Én verdi i tre versjoner: den siden som endret den, vinner; endret begge
+  // den til hver sin verdi, er det en konflikt, og `a` vinner.
+  function pick3(hasBase, b, a, c) {
+    if (same(a, c)) return { v: a };
+    if (hasBase && same(b, a)) return { v: c };
+    if (hasBase && same(b, c)) return { v: a };
+    return { v: a, conflict: true };
+  }
+  // Dokumentet flatt: hver linje og underinndeling med forelder, og hver
+  // liste som en rekke id-er. Nøkkelen bærer seksjonen — en ingrediens kan
+  // aldri bli et steg.
+  function flatRecipe(doc) {
+    var out = { lines: {}, subs: {}, lists: {}, keys: [] };
+    SECTIONS.forEach(function (sec) {
+      var s = doc[sec];
+      var addList = function (sub, items) {
+        out.lists[sec + '|' + (sub || '')] = items.map(function (l) {
+          var key = sec + '|' + l.id;
+          out.lines[key] = { sec: sec, id: l.id, parent: sub, vals: lineVals(sec, l) };
+          out.keys.push(key);
+          return l.id;
+        });
+      };
+      out.lists[sec + '#subs'] = s.subs.map(function (u) {
+        out.subs[sec + '|' + u.id] = { sec: sec, id: u.id, name: u.name };
+        return u.id;
+      });
+      s.subs.forEach(function (u) { addList(u.id, u.items); });
+      addList(null, s.items);
+    });
+    return out;
+  }
+  function hash36(s) {
+    var h1 = 0x811c9dc5, h2 = 0x9747b28c;
+    for (var i = 0; i < s.length; i++) {
+      var ch = s.charCodeAt(i);
+      h1 = Math.imul(h1 ^ ch, 16777619) >>> 0;
+      h2 = Math.imul(h2 ^ ch, 1597334677) >>> 0;
+    }
+    return h1.toString(36) + h2.toString(36);
+  }
+  // Id-en til linjen som bærer den tapende siden av en konflikt.
+  function conflictLineId(key, vals) { return 'k' + hash36(key + '|' + JSON.stringify(vals)).slice(0, 12); }
+  function orderChanged(base, side) {
+    var inBase = {}, inSide = {};
+    base.forEach(function (id) { inBase[id] = 1; });
+    side.forEach(function (id) { inSide[id] = 1; });
+    return !same(side.filter(function (id) { return inBase[id]; }),
+      base.filter(function (id) { return inSide[id]; }));
+  }
+  // Rekkefølgen i én liste. `members` er id-ene som skal stå i den.
+  function mergeOrder(base, a, c, members) {
+    var skeleton = !orderChanged(base, a) && orderChanged(base, c) ? c : a;
+    var out = [], placed = {};
+    skeleton.forEach(function (id) {
+      if (members[id] && !placed[id]) { out.push(id); placed[id] = 1; }
+    });
+    [a, c].forEach(function (src) {
+      src.forEach(function (id, i) {
+        if (!members[id] || placed[id]) return;
+        var at = -1, j;
+        for (j = i - 1; j >= 0 && at === -1; j--) if (placed[src[j]]) at = out.indexOf(src[j]) + 1;
+        for (j = i + 1; j < src.length && at === -1; j++) if (placed[src[j]]) at = out.indexOf(src[j]);
+        out.splice(at === -1 ? out.length : at, 0, id);
+        placed[id] = 1;
+      });
+    });
+    return out;
+  }
+  function joinTexts(a, c) {
+    if (!c || a.indexOf(c) > -1) return a;
+    if (!a || c.indexOf(a) > -1) return c;
+    return a + '\n\n' + c;
+  }
+  function mergeRecipeInfo(base, a, b) {
+    var hasBase = !!base && typeof base === 'object';
+    base = sanitizeRecipe(base); a = sanitizeRecipe(a); b = sanitizeRecipe(b);
+    var B = flatRecipe(base), A = flatRecipe(a), C = flatRecipe(b);
+    var lines = {}, order = [], copies = [], subs = {}, lost = false, conflicts = 0;
+
+    // Linjene: hvilke som finnes, hva de inneholder, og hvor de står.
+    A.keys.concat(C.keys).forEach(function (key) {
+      if (lines[key] !== undefined) return;
+      var x = hasBase ? B.lines[key] : null, y = A.lines[key], z = C.lines[key];
+      if (y && z) {
+        var vals = {}, clash = false;
+        Object.keys(y.vals).forEach(function (f) {
+          var p = pick3(!!x, x && x.vals[f], y.vals[f], z.vals[f]);
+          vals[f] = p.v;
+          if (p.conflict) clash = true;
+        });
+        lines[key] = { sec: y.sec, id: y.id, parent: pick3(!!x, x && x.parent, y.parent, z.parent).v, vals: vals };
+        // En linje som ikke fantes i utgangspunktet, har ingen felles fortid å
+        // flette mot: den ene siden laget den, og den andre har den fra en
+        // synk. Da gjelder `a` sin versjon, og `b` sin tas vare på (`lost`).
+        if (clash && !x) { lost = true; conflicts++; }
+        else if (clash) { copies.push({ of: key, sec: y.sec, vals: z.vals }); conflicts++; }
+      } else {
+        var only = y || z;
+        // Slettet på den andre siden og uendret her: slettingen gjelder.
+        if (x && same(x.vals, only.vals)) { lines[key] = null; return; }
+        lines[key] = { sec: only.sec, id: only.id, parent: only.parent, vals: only.vals };
+      }
+      order.push(key);
+    });
+    copies.forEach(function (cp) {
+      var id = conflictLineId(cp.of, cp.vals);
+      var key = cp.sec + '|' + id;
+      // Finnes allerede (en tidligere fletting laget den), eller fantes og er
+      // slettet med vilje: ingen ny.
+      if (lines[key] || (hasBase && B.lines[key])) return;
+      lines[key] = { sec: cp.sec, id: id, parent: lines[cp.of].parent, vals: cp.vals, after: cp.of };
+      order.push(key);
+    });
+    var used = {};
+    order.forEach(function (key) {
+      var l = lines[key];
+      if (l && l.parent) used[l.sec + '|' + l.parent] = 1;
+    });
+
+    // Underinndelingene: en som er slettet på den ene siden, blir stående når
+    // den andre har gitt den nytt navn eller den fortsatt har en linje i seg.
+    Object.keys(A.subs).concat(Object.keys(C.subs)).forEach(function (key) {
+      if (subs[key] !== undefined) return;
+      var x = hasBase ? B.subs[key] : null, y = A.subs[key], z = C.subs[key];
+      if (y && z) {
+        var p = pick3(!!x, x && x.name, y.name, z.name);
+        if (p.conflict) { lost = true; conflicts++; }
+        subs[key] = { sec: y.sec, id: y.id, name: p.v };
+        return;
+      }
+      var only = y || z;
+      subs[key] = x && x.name === only.name && !used[key] ? null : { sec: only.sec, id: only.id, name: only.name };
+    });
+
+    var serv = pick3(hasBase, base.serv, a.serv, b.serv);
+    if (serv.conflict) { lost = true; conflicts++; }
+    var desc = pick3(hasBase, base.desc, a.desc, b.desc);
+    if (desc.conflict) conflicts++;
+    var doc = { v: DOC_V, desc: desc.conflict ? joinTexts(a.desc, b.desc) : desc.v, serv: serv.v };
+
+    SECTIONS.forEach(function (sec) {
+      var subIds = {};
+      Object.keys(subs).forEach(function (k) { if (subs[k] && subs[k].sec === sec) subIds[subs[k].id] = 1; });
+      var subOrder = mergeOrder(B.lists[sec + '#subs'] || [], A.lists[sec + '#subs'] || [],
+        C.lists[sec + '#subs'] || [], subIds);
+      var listOfLines = function (subId) {
+        var lk = sec + '|' + (subId || '');
+        var members = {}, orphans = [], extra = [];
+        order.forEach(function (key) {
+          var l = lines[key];
+          if (!l || l.sec !== sec) return;
+          // En linje hvis underinndeling ikke finnes lenger, havner på
+          // hovednivået — først, der en oppløst underinndeling legger dem.
+          var parent = l.parent && subIds[l.parent] ? l.parent : null;
+          if (parent !== (subId || null)) return;
+          if (l.after) extra.push(l);
+          else if (l.parent !== parent) orphans.push(l.id);
+          else members[l.id] = 1;
+        });
+        var ids = orphans.concat(mergeOrder(hasBase ? B.lists[lk] || [] : [], A.lists[lk] || [],
+          C.lists[lk] || [], members));
+        // Konfliktlinjene rett under linjen de er en versjon av.
+        extra.forEach(function (l) {
+          var orig = lines[l.after].id;
+          var at = ids.indexOf(orig);
+          while (at > -1 && at + 1 < ids.length && lines[sec + '|' + ids[at + 1]] &&
+                 lines[sec + '|' + ids[at + 1]].after === l.after) at++;
+          ids.splice(at === -1 ? ids.length : at + 1, 0, l.id);
+        });
+        return ids.map(function (id) { return lineFrom(sec, id, lines[sec + '|' + id].vals); });
+      };
+      doc[sec] = {
+        items: listOfLines(null),
+        subs: subOrder.map(function (id) {
+          return { id: id, name: subs[sec + '|' + id].name, items: listOfLines(id) };
+        }),
+      };
+    });
+    return { doc: sanitizeRecipe(doc), lost: lost, conflicts: conflicts };
+  }
+  function mergeRecipe(base, a, b) { return mergeRecipeInfo(base, a, b).doc; }
+
   /* ---------------- Ordene ----------------
      Nøklene i språkordboken (i18n.js) for de to hoveddelene. De står her
      fordi både appens redigering og den delte lesevisningen trenger dem —
@@ -618,6 +844,7 @@
     stepLine: stepLine, stepSub: stepSub,
     dissolveSub: dissolveSub, deleteSub: deleteSub, restoreSub: restoreSub,
     findSub: findSub, locate: locate, groups: groups, lineCount: lineCount,
+    mergeRecipe: mergeRecipe, mergeRecipeInfo: mergeRecipeInfo,
     recipeText: recipeText, LABELS: LABELS, servingsText: servingsText, renderReader: renderReader,
   };
   if (typeof module === 'object' && module.exports) module.exports = api;

@@ -136,7 +136,7 @@ begin
     'notes:locked', 'notes:unlocked', 'notes:invite_policy',
     'notes:ts', 'notes:org',
     'notes:pos', 'notes:pos_ts', 'notes:pos_org',
-    'notes:kind', 'notes:recipe',
+    'notes:kind', 'notes:recipe', 'notes:recipe_base',
 
     -- De offentlige oppskriftslenkene. Klienten når dem bare gjennom
     -- recipe_link_*/recipe_public_get, men kolonnene må finnes.
@@ -576,7 +576,7 @@ begin
     'universes:universes_guard', 'groups:groups_guard',
     'cards:cards_guard', 'items:items_guard', 'ideas:ideas_guard',
     'note_projects:note_projects_guard', 'note_folders:note_folders_guard',
-    'notes:notes_guard',
+    'notes:notes_guard', 'notes:notes_recipe_keep',
     'universes:universes_tombstone', 'groups:groups_tombstone',
     'cards:cards_tombstone', 'items:items_tombstone', 'ideas:ideas_tombstone',
     'note_projects:note_projects_tombstone', 'note_folders:note_folders_tombstone',

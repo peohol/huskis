@@ -11,7 +11,9 @@
 --   1. `kind` arves nedover og kan ikke endres — heller ikke av en klient som
 --      sender feil verdi
 --   2. ingen flytting mellom notater og oppskrifter, på noe nivå
---   3. oppskriftsinnholdet rir på innholdsregisteret (LWW + lås)
+--   3. oppskriftsinnholdet rir på innholdsregisteret (LWW + lås), og en
+--      skriving flettet mot en utdatert versjon skriver ikke over en nyere
+--      (`recipe_base`); den overskrevne versjonen legges i historikken
 --   4. deling med medlemmer: arven går bare nedover
 --   5. offentlige lenker: hvem som kan lage dem, hva de viser (og ikke viser),
 --      at de følger innholdet, og at de dør når de trekkes tilbake, når
@@ -170,6 +172,80 @@ select public.t_check('en nyere skriving gjør det',
   (select (recipe ->> 'serv')::int from public.notes where id = :'R1') = 6);
 select public.t_fails('innholdet må være et objekt',
   format('update public.notes set recipe = %L, ts = 21, org = %L where id = %L', '[1,2]', 'a', :'R1'));
+
+-- ---------- 3b. Samtidige endringer (docs/oppskrifter.md) ----------
+-- RS (i den private kokeboken K2) skrives av tre «enheter»: a, b og c.
+-- `recipe_base` er stempelet (ts:org) til versjonen skrivingen er flettet mot.
+\set RS '7e000000-7777-0000-0000-0000000000c1'
+insert into public.notes (id, owner_id, project_id, title, recipe, ts, org, pos, pos_ts, pos_org)
+  values (:'RS', :'A', :'K2', 'Pannekaker', '{"v":1,"desc":"Første"}', 10, 'a', 9, 1, 'a');
+select public.t_fails('recipe_base er et argument, aldri en lagret verdi — heller ikke ved opprettelse',
+  format('insert into public.notes (id, owner_id, project_id, title, recipe_base) values (%L, %L, %L, %L, %L)',
+         '7e000000-7777-0000-0000-0000000000fe', :'A', :'K2', 'x', '1:a'));
+
+update public.notes set recipe = '{"v":1,"desc":"Andre"}', ts = 20, org = 'b', recipe_base = '10:a'
+ where id = :'RS';
+select public.t_check('en skriving flettet mot gjeldende versjon tas imot, og argumentet lagres ikke',
+  (select recipe ->> 'desc' = 'Andre' and ts = 20 and org = 'b' and recipe_base is null
+     from public.notes where id = :'RS'));
+
+update public.notes set recipe = '{"v":1,"desc":"Utdatert"}', title = 'Feil', ts = 30, org = 'c', recipe_base = '10:a'
+ where id = :'RS';
+select public.t_check('en skriving flettet mot en UTDATERT versjon skriver ikke over den nyere — selv med nyere stempel',
+  (select recipe ->> 'desc' = 'Andre' and title = 'Pannekaker' and ts = 20 and org = 'b'
+     from public.notes where id = :'RS'));
+
+update public.notes set pos = 3, pos_ts = 31, pos_org = 'c', recipe = '{"v":1,"desc":"Utdatert"}',
+       ts = 31, org = 'c', recipe_base = '10:a'
+ where id = :'RS';
+select public.t_check('… men en plassering i samme skriving gjelder fortsatt (eget register)',
+  (select pos = 3 and recipe ->> 'desc' = 'Andre' from public.notes where id = :'RS'));
+
+update public.notes set recipe = '{"v":1,"desc":"Eldre app"}', ts = 40, org = 'c' where id = :'RS';
+select public.t_check('uten argument (en eldre app) gjelder LWW som før',
+  (select recipe ->> 'desc' from public.notes where id = :'RS') = 'Eldre app');
+
+update public.notes set recipe = '{"v":1,"desc":"Samme enhet"}', ts = 41, org = 'c' where id = :'RS';
+update public.notes set title = 'Pannekaker med blåbær', ts = 50, org = 'a', recipe_base = '41:c'
+ where id = :'RS';
+
+update public.notes set title = 'Snik', ts = 60, org = 'z', recipe_base = '0:x' where id = :'NN';
+select public.t_check('argumentet gjelder bare oppskrifter — et notat skrives som før',
+  (select title = 'Snik' and recipe_base is null from public.notes where id = :'NN'));
+
+reset role;
+select public.t_check('hver versjon en ANNEN enhet skrev over, ligger i historikken',
+  (select count(*) from public.note_versions where note_id = :'RS' and doc ->> 'desc' = 'Første') = 1
+  and (select count(*) from public.note_versions where note_id = :'RS' and doc ->> 'desc' = 'Andre') = 1
+  and (select count(*) from public.note_versions where note_id = :'RS'
+         and doc ->> 'desc' = 'Samme enhet' and title = 'Pannekaker') = 1);
+select public.t_check('… men ikke det samme enhet skrev over, eller det som ble avvist',
+  not exists (select 1 from public.note_versions where note_id = :'RS'
+                and doc ->> 'desc' in ('Eldre app', 'Utdatert')));
+select public.t_check('… og bildet har utdrag og ingen forfatter',
+  (select bool_and(author_id is null and excerpt <> '' and chars > 0)
+     from public.note_versions where note_id = :'RS'));
+select public.t_check('et notat får ingen bilder av at det skrives',
+  not exists (select 1 from public.note_versions where note_id = :'NN'));
+select public.t_check('teksten i et bilde har alle linjene, i lesestrømmens rekkefølge',
+  public.recipe_plain_text('{"desc":"D","ing":{"items":[{"q":2,"u":"dl","t":"melk"}],
+     "subs":[{"name":"S","items":[{"qs":"en klype","t":"salt"}]}]},"step":{"items":[{"t":"Rør"}]}}')
+  = E'D\nS\nen klype salt\n2 dl melk\nRør');
+select public.t_check('et dokument med feil form gir tekst, ikke en feil',
+  public.recipe_plain_text('{"desc":"D","ing":{"items":"nei","subs":[1,{"items":{}}]},"step":[]}') = 'D'
+  and public.recipe_plain_text('[1]') = '');
+select set_config('request.jwt.claim.sub', :'A', false); set role authenticated;
+select public.t_check('eieren ser versjonene i historikken',
+  jsonb_array_length(public.note_versions_list(:'RS') -> 'versions') = 3);
+reset role; select set_config('request.jwt.claim.sub', :'B', false); set role authenticated;
+select public.t_fails('en som ikke kan lese oppskriften, ser ikke historikken',
+  format('select public.note_versions_list(%L)', :'RS'));
+reset role; select set_config('request.jwt.claim.sub', :'A', false); set role authenticated;
+delete from public.notes where id = :'RS';
+reset role;
+select public.t_check('historikken forsvinner med oppskriften',
+  not exists (select 1 from public.note_versions where note_id = :'RS'));
+select set_config('request.jwt.claim.sub', :'A', false); set role authenticated;
 
 -- ---------- 4. Deling med medlemmer: arven går nedover ----------
 select public.create_share_invite('note_project', :'K', 'opp-b@example.com') ->> 'id' as inv_b \gset

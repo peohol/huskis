@@ -20,6 +20,12 @@
         samme seksjon; stegnummereringen er per gruppe.
      7. Normaliseringen: ukjente felter kastes, duplikat-id-er får nye, og
         søketeksten har alt det lesbare.
+     8. Tre-veis fletting (samtidige endringer): ulike linjer og ulike felt
+        overlever begge, nye linjer fra begge kommer med der de ble satt inn,
+        en endring vinner over en sletting, en konflikt i samme felt beholder
+        begge versjonene (samme id på alle enheter, aldri laget på nytt),
+        underinndelinger, rekkefølge, beskrivelse og porsjoner — og to like
+        versjoner gir den samme tilbake.
 
   Kjør:
     node tests/recipe-core.test.js
@@ -216,6 +222,166 @@ const text = R.recipeText(R.sanitizeRecipe({ desc: 'Rask middag', ing: { items: 
   step: { subs: [{ name: 'Saus', items: [{ t: 'Kok opp' }] }] } }), ',');
 log('søketeksten har beskrivelse, ingredienser, overskrifter og steg',
   /Rask middag/.test(text) && /2 dl fløte/.test(text) && /Saus/.test(text) && /Kok opp/.test(text), JSON.stringify(text));
+
+// ---- 8. Tre-veis fletting (samtidige endringer) ----
+// Fasiten er skrevet for hånd: hva en kokk ville ventet at sto igjen.
+const I = (id, q, u, t) => ({ id, q, q2: null, f: 0, qs: '', u, t });
+const S = (id, t) => ({ id, t });
+const mk = (o) => R.sanitizeRecipe(Object.assign({ desc: '', serv: 4, ing: { items: [], subs: [] }, step: { items: [], subs: [] } }, o));
+const names = (list) => list.map((l) => l.t);
+const base = mk({
+  desc: 'Middag',
+  ing: { items: [I('a', 2, 'dl', 'melk'), I('b', 3, '', 'egg'), I('c', 1, 'ts', 'salt')], subs: [] },
+  step: { items: [S('s1', 'Visp'), S('s2', 'Stek')], subs: [] },
+});
+const clone = (x) => JSON.parse(JSON.stringify(x));
+
+{
+  // To personer endrer hver sin linje.
+  const a = clone(base); a.ing.items[0].q = 3;            // 3 dl melk
+  const b = clone(base); b.step.items[1].t = 'Stek gyllen';
+  const m = R.mergeRecipe(base, a, b);
+  log('endringer i ulike linjer overlever begge',
+    m.ing.items[0].q === 3 && m.step.items[1].t === 'Stek gyllen' && m.ing.items.length === 3,
+    JSON.stringify(m.ing.items[0]) + ' ' + JSON.stringify(m.step.items));
+  log('flettingen er lik uansett hvem som fletter, når den samme vinner',
+    eq(R.mergeRecipe(base, a, b), R.mergeRecipe(base, b, a)));
+}
+{
+  // Mengde og navn i den SAMME linjen, på hver sin side: begge tas med.
+  const a = clone(base); a.ing.items[0].q = 3;
+  const b = clone(base); b.ing.items[0].t = 'havremelk';
+  const m = R.mergeRecipe(base, a, b);
+  log('ulike felt i samme linje flettes', m.ing.items.length === 3 &&
+    m.ing.items[0].q === 3 && m.ing.items[0].t === 'havremelk' && m.ing.items[0].u === 'dl');
+}
+{
+  // Begge legger til en linje, på ulike steder.
+  const a = clone(base); a.ing.items.splice(1, 0, I('n1', 200, 'g', 'mel'));
+  const b = clone(base); b.ing.items.push(I('n2', null, '', 'pepper'));
+  const m = R.mergeRecipe(base, a, b);
+  log('nye linjer fra begge kommer med, der de ble satt inn',
+    eq(names(m.ing.items), ['melk', 'mel', 'egg', 'salt', 'pepper']), JSON.stringify(names(m.ing.items)));
+}
+{
+  // Den ene sletter, den andre endrer en annen linje.
+  const a = clone(base); a.ing.items.splice(2, 1);           // salt borte
+  const b = clone(base); b.ing.items[1].q = 4;               // 4 egg
+  const m = R.mergeRecipe(base, a, b);
+  log('en sletting og en endring andre steder gjelder begge',
+    eq(names(m.ing.items), ['melk', 'egg']) && m.ing.items[1].q === 4);
+}
+{
+  // Slettet på den ene siden, endret på den andre: endringen vinner.
+  const a = clone(base); a.ing.items.splice(1, 1);           // egg slettet
+  const b = clone(base); b.ing.items[1].q = 4;               // 4 egg
+  const m = R.mergeRecipe(base, a, b);
+  log('en endret linje overlever at den andre slettet den',
+    eq(names(m.ing.items), ['melk', 'egg', 'salt']) && m.ing.items[1].q === 4);
+}
+{
+  // Samme felt, ulik verdi: a vinner, b sin står rett under.
+  const a = clone(base); a.ing.items[0].q = 3;
+  const b = clone(base); b.ing.items[0].q = 2.5;
+  const info = R.mergeRecipeInfo(base, a, b);
+  const m = info.doc;
+  log('en konflikt i samme linje beholder begge versjonene, vinneren først',
+    m.ing.items.length === 4 && m.ing.items[0].id === 'a' && m.ing.items[0].q === 3 &&
+    m.ing.items[1].q === 2.5 && m.ing.items[1].t === 'melk' && m.ing.items[1].id !== 'a' &&
+    info.conflicts === 1 && info.lost === false, JSON.stringify(m.ing.items));
+  const m2 = R.mergeRecipe(base, b, a);
+  log('konfliktlinjen får samme id på alle enheter', m2.ing.items[1].id ===
+    R.mergeRecipe(base, b, a).ing.items[1].id && m.ing.items[1].id === R.mergeRecipe(base, a, b).ing.items[1].id);
+  log('en ny fletting mot resultatet lager ikke konfliktlinjen på nytt',
+    eq(R.mergeRecipe(base, m, b), m), JSON.stringify(R.mergeRecipe(base, m, b).ing.items));
+  const fjernet = clone(m); fjernet.ing.items.splice(1, 1);
+  log('en konfliktlinje brukeren har fjernet, kommer ikke tilbake',
+    eq(R.mergeRecipe(m, fjernet, m), fjernet));
+}
+{
+  // En linje som er ny siden utgangspunktet, og som begge har endret: ingen
+  // felles fortid, så a vinner, og b sin versjon meldes som tapt.
+  const a = clone(base); a.ing.items.push(I('n1', 1, 'ss', 'smør'));
+  const b = clone(base); b.ing.items.push(I('n1', null, '', ''));
+  const info = R.mergeRecipeInfo(base, a, b);
+  log('en ny linje som er ulik på de to sidene blir ikke doblet', info.doc.ing.items.length === 4 &&
+    info.doc.ing.items[3].t === 'smør' && info.lost === true, JSON.stringify(info.doc.ing.items));
+}
+{
+  // Underinndelinger: den ene lager en, den andre endrer en linje.
+  const a = clone(base); a.ing.subs.push({ id: 'u1', name: 'Saus', items: [I('n1', 1, 'dl', 'fløte')] });
+  const b = clone(base); b.ing.items[2].t = 'havsalt';
+  const m = R.mergeRecipe(base, a, b);
+  log('en ny underinndeling og en endret linje kommer begge med',
+    m.ing.subs.length === 1 && m.ing.subs[0].name === 'Saus' && m.ing.subs[0].items[0].t === 'fløte' &&
+    m.ing.items[2].t === 'havsalt');
+}
+{
+  const withSub = mk({ ing: { items: [I('a', 2, 'dl', 'melk')], subs: [{ id: 'u1', name: 'Saus', items: [I('f', 1, 'dl', 'fløte')] }] } });
+  // Den ene sletter underinndelingen, den andre legger en linje i den.
+  const a = clone(withSub); a.ing.subs = [];
+  const b = clone(withSub); b.ing.subs[0].items.push(I('g', 1, 'ss', 'smør'));
+  const m = R.mergeRecipe(withSub, a, b);
+  log('en underinndeling med en ny linje overlever at den andre slettet den — bare med det nye',
+    m.ing.subs.length === 1 && eq(names(m.ing.subs[0].items), ['smør']), JSON.stringify(m.ing));
+  // Den ene løser den opp, den andre endrer en linje i den.
+  const c = clone(withSub); R.dissolveSub(c, 'ing', 'u1');
+  const d = clone(withSub); d.ing.subs[0].items[0].q = 2;
+  const m2 = R.mergeRecipe(withSub, c, d);
+  log('oppløsning og endring: linjen står på hovednivået, endret',
+    m2.ing.subs.length === 0 && eq(names(m2.ing.items), ['fløte', 'melk']) && m2.ing.items[0].q === 2,
+    JSON.stringify(m2.ing));
+  // Begge gir den nytt navn: a vinner, og b har tapt noe.
+  const e = clone(withSub); e.ing.subs[0].name = 'Fløtesaus';
+  const f = clone(withSub); f.ing.subs[0].name = 'Hvit saus';
+  const info = R.mergeRecipeInfo(withSub, e, f);
+  log('to nye navn på samme underinndeling: den nyeste vinner, og tapet meldes',
+    info.doc.ing.subs[0].name === 'Fløtesaus' && info.lost === true);
+}
+{
+  // Rekkefølgen: den ene stokker om, den andre legger til.
+  const a = clone(base); a.ing.items = [a.ing.items[2], a.ing.items[0], a.ing.items[1]]; // salt, melk, egg
+  const b = clone(base); b.ing.items.splice(1, 0, I('n1', 200, 'g', 'mel'));              // melk, mel, egg, salt
+  const m = R.mergeRecipe(base, b, a);   // b vinner konflikter, men a er den som stokket om
+  log('den som stokket om bestemmer rekkefølgen, og den nye linjen står etter naboen sin',
+    eq(names(m.ing.items), ['salt', 'melk', 'mel', 'egg']), JSON.stringify(names(m.ing.items)));
+  // En linje flyttet til en annen liste på den ene siden og endret på den andre.
+  const withSub = mk({ ing: { items: [I('a', 2, 'dl', 'melk')], subs: [{ id: 'u1', name: 'Saus', items: [] }] } });
+  const c = clone(withSub); R.moveLine(c, 'ing', 'a', 'u1', 0);
+  const d = clone(withSub); d.ing.items[0].t = 'lettmelk';
+  const m2 = R.mergeRecipe(withSub, c, d);
+  log('flyttet på den ene siden og endret på den andre: begge deler',
+    m2.ing.items.length === 0 && m2.ing.subs[0].items[0].t === 'lettmelk');
+}
+{
+  // Beskrivelse og porsjoner.
+  const a = clone(base); a.desc = 'Rask middag';
+  const b = clone(base); b.desc = 'Middag for fire';
+  const m = R.mergeRecipe(base, a, b);
+  log('to nye beskrivelser blir begge stående', m.desc === 'Rask middag\n\nMiddag for fire', JSON.stringify(m.desc));
+  const c = clone(base); c.serv = 6;
+  const d = clone(base); d.desc = 'Ny tekst';
+  const m2 = R.mergeRecipe(base, c, d);
+  log('porsjoner og beskrivelse på hver sin side kommer begge med', m2.serv === 6 && m2.desc === 'Ny tekst');
+  const e = clone(base); e.serv = 6;
+  const f = clone(base); f.serv = 2;
+  const info = R.mergeRecipeInfo(base, e, f);
+  log('to ulike porsjonstall: den nyeste vinner, og tapet meldes', info.doc.serv === 6 && info.lost);
+}
+{
+  // Likhet og idempotens: fasiten er den versjonen som er endret.
+  const a = clone(base); a.ing.items[0].q = 3; a.ing.items.splice(1, 1); a.step.items.push(S('s3', 'Server'));
+  log('uendret på den ene siden gir den andre siden uendret',
+    eq(R.mergeRecipe(base, a, base), a) && eq(R.mergeRecipe(base, base, a), a));
+  log('to like versjoner gir den samme versjonen', eq(R.mergeRecipe(base, a, a), a));
+  // Uten utgangspunkt kan ingenting leses som slettet; en linje som er ulik
+  // på de to sidene har ingen felles fortid: a vinner, og tapet meldes.
+  const u = R.mergeRecipeInfo(null, a, base);
+  log('uten utgangspunkt slettes ingenting, a vinner det som er ulikt, og tapet meldes',
+    eq(names(u.doc.ing.items), ['melk', 'egg', 'salt']) && u.doc.ing.items[0].q === 3 && u.lost === true,
+    JSON.stringify(u.doc.ing.items));
+  log('et ødelagt dokument på én side krasjer ikke', R.mergeRecipe(base, 'tull', a).ing.items.length >= 0);
+}
 
 const ok = results.filter(Boolean).length;
 console.log('\n==== ' + ok + '/' + results.length + ' PASS ====');

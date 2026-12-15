@@ -20779,14 +20779,23 @@
   let noteVersionLast = { id: null, sig: '' };
 
   const noteVersionSig = (title, doc) => JSON.stringify([title || '', doc]);
+  // Et notat eller en oppskrift: historikken er den samme for begge.
+  const findVersioned = (id) => findNoteById(id) || findRecipe(id);
+  /* Historikken bærer både notater og oppskrifter (docs/oppskrifter.md,
+     «Historikk»): et bilde er dokumentet i den formen objektet har, og
+     utdraget og tegntallet er teksten i det. */
+  const versionDoc = (n, doc) => (isRecipeObj(n) ? RECIPE.sanitizeRecipe(doc) : sanitizeNoteDoc(doc));
+  const versionText = (n, doc) => (isRecipeObj(n) ? RECIPE.recipeText(doc, recipeDec()) : noteDocText(doc));
 
   /* Notatet slik det er NÅ. Fra den åpne økten når det finnes en — CRDT-en er
      fasiten, ikke projeksjonen — ellers fra `state`, som er dét en enhet uten
      åpen editor har. Tittelen leses fra feltet mens editoren står åpen, slik
      at et bilde tatt midt i en omdøping bærer navnet man faktisk ser. */
   function noteVersionState(id) {
-    const n = findNoteById(id);
+    const n = findVersioned(id);
     if (!n) return null;
+    // En oppskrift har ingen CRDT: dokumentet i `state` er fasiten.
+    if (isRecipeObj(n)) return { title: String(n.title || ''), doc: RECIPE.sanitizeRecipe(n.recipe) };
     const åpen = noteEditorOpen() && noteOpenId === id;
     const live = noteLive && noteLive.id === id ? noteLive : null;
     if (live && åpen) noteLiveFlush();
@@ -20815,11 +20824,12 @@
      akkurat som en økt ville gjort. Har loggen ingen rader, er projeksjonen
      notatet: det er aldri sådd. */
   async function noteAuthoritativeState(id) {
+    if (isRecipeObj(findVersioned(id))) return noteVersionState(id);
     const live = noteLive && noteLive.id === id ? noteLive : null;
     if (live) return live.seedPending ? null : noteVersionState(id);
     const Y = noteYLib();
     const client = acli();
-    const n = findNoteById(id);
+    const n = findVersioned(id);
     if (!Y || !client || !n) return null;
     let res = null;
     try { res = await client.rpc('note_crdt_load', { p_note: id }); } catch (e) { return null; }
@@ -20850,7 +20860,7 @@
 
   async function captureNoteVersionOnce(id, opts) {
     if (!authUser) return null;
-    const n = findNoteById(id);
+    const n = findVersioned(id);
     // Å legge et bilde i historikken er å SKRIVE. En ren leser tar ingen, og
     // serveren ville avvist henne uansett (`can_edit_content`).
     if (!n || !noteEditable(n)) return null;
@@ -20863,7 +20873,7 @@
            brukes ved lukking: kjeden kjører etter at økten er borte, og en
            henting derfra ville manglet det som nettopp ble skrevet. */
     const st = opts.doc
-      ? { title: String(opts.title || ''), doc: sanitizeNoteDoc(opts.doc) }
+      ? { title: String(opts.title || ''), doc: versionDoc(n, opts.doc) }
       : (opts.st || await noteAuthoritativeState(id));
     if (!st) return null;
     const sig = noteVersionSig(st.title, st.doc);
@@ -20879,8 +20889,8 @@
         p_id: uid(),
         p_title: st.title,
         p_doc: st.doc,
-        p_excerpt: noteDocExcerpt(st.doc, NOTE_VERSION_EXCERPT),
-        p_chars: noteDocText(st.doc).length,
+        p_excerpt: clipText(versionText(n, st.doc), NOTE_VERSION_EXCERPT),
+        p_chars: versionText(n, st.doc).length,
         p_pinned: !!opts.pinned,
       });
       if (res && res.error) {
@@ -21493,7 +21503,7 @@
   const noteHistoryOpen = () => !!noteHistoryModal && !noteHistoryModal.hidden;
 
   function openNoteHistory(id) {
-    const n = findNoteById(id);
+    const n = findVersioned(id);
     if (!noteHistoryModal || !n) return;
     /* `view` er hvilken av de to visningene den ÅPNE raden står i — hele
        versjonen, eller endringene mot notatet slik det er nå. Den følger
@@ -21505,7 +21515,7 @@
                        view: 'full', now: null, nowSig: '', nowBusy: false, diff: null };
     if (noteHistoryHeadIcon) noteHistoryHeadIcon.innerHTML = ICONS.history;
     noteHistoryTitleEl.textContent = tr('notes.historyFor',
-      { name: quoted(noteDisplayTitle(n)) });
+      { name: quoted(isRecipeObj(n) ? recipeTitle(n) : noteDisplayTitle(n)) });
     noteHistoryModal.hidden = false;
     paintNoteHistory();
     updateModalOpenClass();
@@ -21522,7 +21532,7 @@
      trukket tilbake. Da skal ikke en liste over innholdet bli stående. */
   function closeNoteHistoryIfGone() {
     if (!noteHistoryOpen() || !noteHistoryCtx) return;
-    const n = findNoteById(noteHistoryCtx.id);
+    const n = findVersioned(noteHistoryCtx.id);
     if (!n) { closeNoteHistory(); return; }
     /* Synken kjører hvert femte sekund. Listen males derfor bare om når noe
        den FAKTISK viser har endret seg — her: om notatet kan skrives i, som
@@ -21585,7 +21595,7 @@
   function paintNoteHistory() {
     if (!noteHistoryOpen() || !noteHistoryCtx) return;
     const ctx = noteHistoryCtx;
-    const n = findNoteById(ctx.id);
+    const n = findVersioned(ctx.id);
     const kanSkrive = noteEditable(n);
     ctx.painted = kanSkrive;
     if (noteHistoryKeepBtn) noteHistoryKeepBtn.hidden = !kanSkrive;
@@ -21611,12 +21621,12 @@
     }
     if (!ctx.versions.length) {
       noteHistoryNoteEl.hidden = false;
-      noteHistoryNoteEl.textContent = tr('notes.historyEmpty');
+      noteHistoryNoteEl.textContent = tr(isRecipeObj(n) ? 'recipes.historyEmpty' : 'notes.historyEmpty');
       return;
     }
     noteHistoryNoteEl.hidden = true;
     ctx.versions.forEach((v, i) => {
-      noteHistoryListEl.appendChild(noteHistoryRow(ctx, v, i === 0, kanSkrive));
+      noteHistoryListEl.appendChild(noteHistoryRow(ctx, v, i === 0, kanSkrive, isRecipeObj(n)));
     });
     if (!tilbake) return;
     const igjen = noteHistoryListEl.querySelector('.note-history-row[data-id="' + tilbake + '"]');
@@ -21693,7 +21703,7 @@
     return ctx.diff;
   }
 
-  function noteHistoryRow(ctx, v, erNyeste, kanSkrive) {
+  function noteHistoryRow(ctx, v, erNyeste, kanSkrive, oppskrift) {
     const expanded = ctx.openId === v.id;
     const row = document.createElement('div');
     row.className = 'note-history-row' + (v.pinned ? ' is-kept' : '') + (expanded ? ' is-open' : '');
@@ -21745,7 +21755,8 @@
 
     const text = document.createElement('span');
     text.className = 'note-history-text';
-    text.textContent = v.excerpt ? quoted(v.excerpt) : tr('notes.historyNoText');
+    text.textContent = v.excerpt ? quoted(v.excerpt)
+      : tr(oppskrift ? 'recipes.historyNoText' : 'notes.historyNoText');
     head.appendChild(text);
 
     head.dataset.fkey = 'head';
@@ -21756,9 +21767,14 @@
 
     const body = document.createElement('div');
     body.className = 'note-history-body';
-    body.appendChild(noteHistoryViewSeg(ctx));
-    if (ctx.view === 'diff') noteHistoryDiffInto(body, ctx);
-    else noteHistoryFullInto(body, ctx);
+    /* En oppskrift har bare hele versjonen: sammenligningen er bygget for
+       notatets blokker, og en oppskrift leses som linjer man ser direkte. */
+    if (oppskrift) recipeHistoryFullInto(body, ctx);
+    else {
+      body.appendChild(noteHistoryViewSeg(ctx));
+      if (ctx.view === 'diff') noteHistoryDiffInto(body, ctx);
+      else noteHistoryFullInto(body, ctx);
+    }
 
     const actions = document.createElement('div');
     actions.className = 'note-history-actions';
@@ -21836,6 +21852,23 @@
     if (ctx.doc && ctx.doc.doc) { noteDocIntoEl(ark, ctx.doc.doc); noteApplyIndent(ark); }
     else ark.textContent = tr('notes.historyLoading');
     body.appendChild(ark);
+  }
+
+  // En oppskriftsversjon i den SAMME lesevisningen som oppskriftsflaten.
+  function recipeHistoryFullInto(body, ctx) {
+    const tittel = document.createElement('p');
+    tittel.className = 'note-history-doc-title';
+    tittel.textContent = (ctx.doc && ctx.doc.title) || tr('recipes.untitled');
+    body.appendChild(tittel);
+    const ark = document.createElement('div');
+    ark.className = 'recipe-sheet note-history-doc';
+    body.appendChild(ark);
+    if (!ctx.doc || !ctx.doc.doc) { ark.textContent = tr('notes.historyLoading'); return; }
+    const doc = RECIPE.sanitizeRecipe(ctx.doc.doc);
+    const tegn = (chosen) => RECIPE.renderReader(ark, doc, {
+      tr, icons: ICONS, dec: recipeDec(), chosen, onServings: tegn,
+    });
+    tegn(null);
   }
 
   /* ENDRINGENE: hele notatet slik det ser ut nå, med det som kom til, det som
@@ -21940,10 +21973,11 @@
   }
 
   async function restoreNoteVersion(id, versionId) {
-    const n = findNoteById(id);
+    const n = findVersioned(id);
     if (!n || !noteEditable(n)) return;
     const client = acli();
     if (!client) { showToast(tr('notes.historyFailed')); return; }
+    if (isRecipeObj(n)) { restoreRecipeVersion(id, versionId, client); return; }
     /* GJENOPPRETTING SKRIVER FORSKJELLEN INN I CRDT-EN, og forskjellen må være
        mot det som FAKTISK gjelder. Er økten fortsatt foreløpig, står den på et
        frø fra projeksjonen — som kan ligge etter loggen. Da ville endringen
@@ -21967,6 +22001,38 @@
       fn: () => { applyNoteVersion(id, før.title, før.doc); hideToast(); },
     } : null);
     if (noteHistoryCtx && noteHistoryCtx.id === id) loadNoteHistory();
+  }
+
+  /* En OPPSKRIFT gjenopprettes som en vanlig redigering: tittelen og
+     dokumentet skrives inn, stemples og synkes som om brukeren hadde skrevet
+     dem selv. Tilstanden FØR ligger i historikken først — går ikke det bildet
+     gjennom, gjøres ingenting — og toasten kan angre. */
+  async function restoreRecipeVersion(id, versionId, client) {
+    if (!(await captureNoteVersion(id, {}))) { showToast(tr('recipes.historyNoBefore')); return; }
+    let v = null;
+    try {
+      const res = await client.rpc('note_version_get', { p_note: id, p_id: versionId });
+      if (res && !res.error && res.data) v = res.data;
+    } catch (e) { /* under */ }
+    if (!v || !v.doc) { showToast(tr('notes.historyFailed')); return; }
+    const før = noteVersionState(id);
+    applyRecipeVersion(id, v.title, v.doc);
+    showToast(tr('notes.historyRestored'), før ? {
+      label: tr('common.undo'),
+      fn: () => { applyRecipeVersion(id, før.title, før.doc); hideToast(); },
+    } : null);
+    if (noteHistoryCtx && noteHistoryCtx.id === id) loadNoteHistory();
+  }
+  function applyRecipeVersion(id, title, doc) {
+    const n = findRecipe(id);
+    if (!n || !canEditNoteObj(n)) return;
+    if (recipeOpenId === id) flushRecipeSave();
+    n.title = String(title || '').slice(0, RECIPE.MAX.title);
+    n.recipe = RECIPE.sanitizeRecipe(doc);
+    stampContent(n);
+    save();
+    renderRecipes();
+    if (recipeOpenId === id) renderRecipeView();
   }
 
   function applyNoteVersion(id, title, doc) {
@@ -23887,6 +23953,13 @@
           label: tr('recipes.copyText'),
           fn: () => copyRecipeText(id),
         } : null,
+        // Historikk er lesing, som for et notat; å gjenopprette krever skriverett.
+        kind === 'recipe' ? {
+          icon: ICONS.history,
+          label: tr('notes.history'),
+          hint: tr('notes.historyHint'),
+          fn: () => openNoteHistory(id),
+        } : null,
         kind === 'recipeChapter' && canDissolveRecipeChapter(obj) ? {
           icon: ICONS.bubbleBurst,
           label: tr('recipes.dissolveChapter'),
@@ -23960,6 +24033,7 @@
     saveNavPref();
     recipeOpenId = id;
     recipeEditing = !!opts.edit && canEditNoteObj(n);
+    if (recipeEditing) captureNoteVersion(id, {});
     recipeView.hidden = false;
     document.body.classList.add('note-editing');
     setNoteEditorInert(true);
@@ -23976,6 +24050,7 @@
     if (!(opts && opts.force)) flushRecipeSave();
     else { clearTimeout(recipeSaveTimer); recipeSaveTimer = null; }
     const id = recipeOpenId;
+    if (recipeEditing && !(opts && opts.force)) captureNoteVersion(id, {});
     const back = recipeReturn;
     recipeOpenId = null;
     recipeReturn = null;
@@ -24016,6 +24091,10 @@
     const n = findRecipe(recipeOpenId);
     if (!n) return;
     flushRecipeSave();
+    /* Et bilde i historikken når redigeringen begynner og når den er ferdig:
+       det som sto før, og det som ble skrevet. Serveren lager ingen ny rad når
+       ingenting er endret. */
+    if (!!on !== recipeEditing && canEditNoteObj(n)) captureNoteVersion(n.id, {});
     recipeEditing = !!on && canEditNoteObj(n);
     renderRecipeView();
     (recipeEditing ? recipeTitleInput : recipeEditBtn).focus();
@@ -25043,10 +25122,10 @@
       pos: posw.pos || 0, posTs: posw.posTs || 0, posOrg: posw.posOrg || '',
     };
   }
-  function mergeNote(a, b) {
+  function mergeNote(a, b, base, ctx) {
     const content = newer(a.ts, a.org, b.ts, b.org) ? a : b;
     const posw = newer(a.posTs, a.posOrg, b.posTs, b.posOrg) ? a : b;
-    return {
+    const out = {
       id: a.id, kind: noteKindOfTree(b.kind || a.kind),
       title: content.title, doc: content.doc, recipe: content.recipe || null, trashed: !!content.trashed,
       archived: !!content.archived,
@@ -25055,6 +25134,43 @@
       folder: posw.folder || null,
       pos: posw.pos || 0, posTs: posw.posTs || 0, posOrg: posw.posOrg || '',
     };
+    if (out.kind === 'recipe') mergeRecipeContent(out, a, b, base, ctx);
+    return out;
+  }
+  /* EN OPPSKRIFT FLETTES TRE-VEIS, ikke som én verdi (docs/oppskrifter.md,
+     «Samtidige endringer»). `a` er den lokale raden, `b` serverens og `base`
+     serverens rad slik den var forrige gang vi flettet mot den. Linjene flettes
+     av `RECIPE.mergeRecipe` — den delte regelen i recipe-core.js — og
+     tittelen likedan: den siden som endret den, vinner.
+
+     Ble resultatet noe ingen av sidene hadde, er det en NY versjon, og den
+     stemples nyere enn begge: ellers ville serverens LWW-vakt avvist den som
+     gammel. Er resultatet lik den nyeste siden, beholder raden det stempelet,
+     så to enheter som fletter det samme ikke skriver det samme om og om igjen.
+
+     Tapte den LOKALE versjonen noe dokumentet ikke kan bære — et porsjonstall
+     eller et navn begge endret, eller alt når utgangspunktet er ukjent —
+     legges den i `ctx.recipeKeep`, og synk-runden tar vare på den i
+     historikken før den forsvinner fra enheten. */
+  function mergeRecipeContent(out, L, R, B, ctx) {
+    if (L.title === R.title && JSON.stringify(L.recipe) === JSON.stringify(R.recipe)) return;
+    const lWins = newer(L.ts, L.org, R.ts, R.org);
+    const winner = lWins ? L : R, loser = lWins ? R : L;
+    const keepLocal = () => {
+      if (!lWins && ctx) ctx.recipeKeep.push({ id: L.id, title: L.title || '', recipe: L.recipe });
+    };
+    // Serverens versjon er vårt eget ekko: den er utgangspunktet for det vi har.
+    if (ctx && ctx.own && ctx.own(R)) B = R;
+    if (!B || noteKindOfTree(B.kind) !== 'recipe') { keepLocal(); return; }
+    const info = RECIPE.mergeRecipeInfo(B.recipe, winner.recipe, loser.recipe);
+    const titleConflict = winner.title !== loser.title && B.title !== winner.title && B.title !== loser.title;
+    out.recipe = info.doc;
+    out.title = winner.title === loser.title || B.title !== winner.title ? winner.title : loser.title;
+    if (info.lost || titleConflict) keepLocal();
+    if (out.title !== winner.title || JSON.stringify(out.recipe) !== JSON.stringify(winner.recipe)) {
+      out.ts = Math.max(tick(), (L.ts || 0) + 1, (R.ts || 0) + 1);
+      out.org = deviceId;
+    }
   }
   /* En kobling har ingen felter å flette: begge sider er en del av
      IDENTITETEN, og id-en er den samme raden. Serverens rad vinner uendret, så
@@ -26617,7 +26733,13 @@
                         borte fra serveren, er delingen opphørt eller objektet
                         slettet; å sette den inn igjen ville gjort OSS til
                         oppretter av andres innhold. Hvem som havner i settet
-                        bestemmes av kalleren (cloudCycle) — se der. */
+                        bestemmes av kalleren (cloudCycle) — se der.
+       • `ownRecipe`  — kjenner igjen en oppskriftsrad som er ekkoet av vår
+                        egen skriving (`isOwnRecipeWrite`); den er da
+                        utgangspunktet for oppskriftsflettingen.
+
+     Svaret bærer i tillegg `recipeKeep`: lokale oppskriftsversjoner som tapte
+     noe i flettingen og skal i historikken før resultatet tas i bruk. */
   const NO_IDS = new Set();
   function emptyDoc() {
     return { universes: [], groups: [], cards: [], items: [], ideas: [],
@@ -26631,6 +26753,7 @@
     const merged = emptyDoc();
     const ops = [];
     const unverified = [];
+    const ctx = { recipeKeep: [], own: opts.ownRecipe || null };
     const TYPES = [
       { key: 'universes', t: 'universe', merge: mergeUniverseScalar },
       { key: 'groups', t: 'group', merge: mergeGroupScalar },
@@ -26655,13 +26778,19 @@
         // vi den nå i stedet for å la fjern-raden gjenopplive den lokalt.
         if (tombs.has(id)) { if (R) ops.push({ op: 'delete', t, id }); return; }
         if (L && R) {
-          const m = merge(L, R);
+          const m = merge(L, R, B, ctx);
           merged[key].push(m);
-          if (canonical(m) !== canonical(R)) ops.push({ op: 'update', t, row: m });
+          // `base` er serverens rad slik vi så den: en oppskrift skrives bare
+          // over den versjonen den er flettet mot (`recipe_base`, se updatePayload).
+          // `local`: innholdet er det lokale, uendret — det ligger i `state`
+          // også om fletteresultatet ikke blir tatt i bruk (se cloudCycle).
+          if (canonical(m) !== canonical(R)) {
+            ops.push({ op: 'update', t, row: m, base: R, local: m.ts === L.ts && m.org === L.org });
+          }
         } else if (L && !R) {
           if (B) return;                 // fjern-slettet → dropp (ingen op)
           if (foreign.has(id)) return;   // andres rad, borte fra serveren → aldri gjenskap som vår
-          if (!unknown.has(id)) { merged[key].push(L); ops.push({ op: 'insert', t, row: L }); return; }
+          if (!unknown.has(id)) { merged[key].push(L); ops.push({ op: 'insert', t, row: L, local: true }); return; }
           merged[key].push(L);           // ukjent historikk: behold synlig, men ikke skriv
           unverified.push({ t, id });
         } else if (!L && R) {
@@ -26670,7 +26799,7 @@
         }
       });
     });
-    return { merged, ops, unverified };
+    return { merged, ops, unverified, recipeKeep: ctx.recipeKeep };
   }
 
   /* ---------------- merged (kanonisk) + metadata → nested state ----------------
@@ -27003,7 +27132,25 @@
       responsible: row.responsible || null,
       start_at: row.start || null, due_at: row.due || null });
   }
-  function updatePayload(t, row) {
+  /* Stempelet til serverversjonen en oppskrift er flettet mot. Databasen
+     skriver bare over den versjonen (`notes_before_update`): har noen andre
+     rukket å lagre imellom, beholdes deres, og neste runde fletter på nytt
+     (docs/oppskrifter.md, «Samtidige endringer»). */
+  const recipeStamp = (r) => (r.ts || 0) + ':' + (r.org || '');
+  /* Oppskriftsversjonene DENNE fanen har sendt, som `id@ts:org`. Kommer en av
+     dem tilbake fra serveren, er den et ekko av vår egen skriving — en
+     forgjenger av det vi har lokalt — og flettingen bruker den som
+     utgangspunkt. Ellers ville det vi skrev ETTER skrivingen, men før
+     bekreftelsen, sett ut som en konflikt med oss selv. Bare i minnet: etter
+     en omstart er basen den lagrede. */
+  const ownRecipeWrites = new Set();
+  function noteOwnRecipeWrite(t, row) {
+    if (t !== 'note' || noteKindOfTree(row.kind) !== 'recipe') return;
+    ownRecipeWrites.add(row.id + '@' + recipeStamp(row));
+    if (ownRecipeWrites.size > 500) ownRecipeWrites.delete(ownRecipeWrites.values().next().value);
+  }
+  const isOwnRecipeWrite = (row) => ownRecipeWrites.has(row.id + '@' + recipeStamp(row));
+  function updatePayload(t, row, from) {
     const base = { trashed: !!row.trashed, ts: row.ts || 0, org: row.org || '',
       pos: row.pos || 0, pos_ts: row.posTs || 0, pos_org: row.posOrg || '' };
     if (t === 'universe') return Object.assign(base, { name: row.name || '', collapsed: !!row.collapsed });
@@ -27022,7 +27169,8 @@
       project_id: row.project, archived: !!row.archived });
     if (t === 'note') return Object.assign(base, { title: row.title || '', project_id: row.project,
       folder_id: row.folder || null, body: row.doc || emptyNoteDoc(), recipe: row.recipe || null,
-      archived: !!row.archived });
+      archived: !!row.archived },
+      noteKindOfTree(row.kind) === 'recipe' && from ? { recipe_base: recipeStamp(from) } : null);
     return Object.assign(base, { text: row.text || '', card_id: row.home, cat_id: row.cat || null,
       is_cat: !!row.isCat, lock_times: !!row.lockTimes, done: !!row.done, collapsed: !!row.collapsed,
       responsible: row.responsible || null,
@@ -27243,7 +27391,7 @@
     if (tombed) saveLocal();
     for (const o of upd) {
       try {
-        if (!reportWriteResult(o.t, await client.from(TABLE[o.t]).update(updatePayload(o.t, o.row)).eq('id', o.row.id), o.row.id)) failed++;
+        if (!reportWriteResult(o.t, await client.from(TABLE[o.t]).update(updatePayload(o.t, o.row, o.base)).eq('id', o.row.id), o.row.id)) failed++;
       } catch (e) { noteThrow(e); /* nettverk */ }
     }
     for (const o of del) {
@@ -27843,6 +27991,24 @@
     }
     return hits;
   }
+  /* Tar vare på lokale oppskriftsversjoner som tapte i flettingen. Svaret er
+     om alle ligger trygt i historikken. En versjon som ikke lar seg lagre tre
+     runder på rad, slippes likevel, med en melding i konsollen — ellers ville
+     én umulig skriving stoppet all synk for godt. */
+  const recipeKeepFails = new Map();
+  async function keepLosingRecipes(list) {
+    let ok = true;
+    for (const k of list) {
+      const sig = k.id + ':' + noteVersionSig(k.title, k.recipe);
+      const res = await captureNoteVersion(k.id, { doc: k.recipe, title: k.title });
+      if (res) { recipeKeepFails.delete(sig); continue; }
+      const n = (recipeKeepFails.get(sig) || 0) + 1;
+      recipeKeepFails.set(sig, n);
+      if (n < PERSISTENT_REJECTS) { ok = false; continue; }
+      console.error('[huskis] Fikk ikke lagt den lokale oppskriftsversjonen i historikken (' + k.id + ').');
+    }
+    return ok;
+  }
   async function cloudCycle() {
     if (!authUser || !acli()) return;
     /* Demoen har byttet ut `state` med en kulisse. En runde her ville både
@@ -27904,7 +28070,8 @@
         foreignIds().forEach((id) => { if (doubted.has(id)) f.add(id); });
         return f;
       };
-      const opts = () => ({ tombs: tombIds(), foreign: doubtedForeign(), unknown: unknownHistory });
+      const opts = () => ({ tombs: tombIds(), foreign: doubtedForeign(), unknown: unknownHistory,
+        ownRecipe: isOwnRecipeWrite });
       // Fanges FØR staten leses: en endring som kommer mens runden pågår teller
       // som usynket (fail closed — heller «vent» enn en reload som mister den).
       const seq = saveSeq;
@@ -27935,11 +28102,23 @@
         }
       }
       const { merged, ops } = r;
+      /* En lokal oppskriftsversjon som tapte noe flettingen ikke kan bære
+         (docs/oppskrifter.md, «Samtidige endringer»), er den ENESTE kopien av
+         det den tapte. Den legges i historikken FØR fletteresultatet tas i bruk
+         og skrives; går det ikke, venter runden og prøver igjen. */
+      if (r.recipeKeep.length && !(await keepLosingRecipes(r.recipeKeep))) return;
+      if (demoActive) return;
       // Bruk fletteresultatet lokalt — men ikke avbryt aktiv redigering/draging,
       // og bare når visningen faktisk endrer seg (ellers tegner hvert poll / hver
       // runde i en push-retry-løkke board-et på nytt → hover-flimmer).
       const sig = viewSignature(merged, meta);
-      if (!isBusyEditing()) {
+      const applied = !isBusyEditing();
+      /* En oppskriftsskriving er et ekko vi kan flette mot (`ownRecipeWrites`)
+         bare når innholdet faktisk ligger i `state`: enten fordi
+         fletteresultatet tas i bruk nå, eller fordi raden er den lokale. Ellers
+         ville neste runde lest det `state` mangler som slettet her. */
+      ops.forEach((o) => { if (applied || o.local) noteOwnRecipeWrite(o.t, o.row); });
+      if (applied) {
         if (sig !== lastViewSig) { applyMyDoc(merged, meta); lastViewSig = sig; }
         // Basen rykker fram KUN når fletteresultatet faktisk er tatt i bruk i
         // `state`. Ellers ville basen beskrevet rader staten ikke har, og neste

@@ -1954,6 +1954,12 @@
           throw new Error('new row for relation "notes" violates check constraint "notes_recipe_chk"');
         }
         if (table === 'notes' && !('recipe' in row)) row.recipe = null;
+        // `recipe_base` er et argument til en oppdatering, aldri en lagret verdi
+        // (notes_recipe_base_transient_chk).
+        if (table === 'notes' && row.recipe_base != null) {
+          throw new Error('new row for relation "notes" violates check constraint "notes_recipe_base_transient_chk"');
+        }
+        if (table === 'notes') delete row.recipe_base;
       }
       // Nye objekter arver invitasjonspolicy dynamisk → lagres som 'inherit'.
       if (!row.invite_policy && (table === 'universes' || table === 'groups'
@@ -2091,7 +2097,12 @@
         }
         var nContent = canEditContent(db, ntype, row.id, uid);
         var nReorder = canReorderInParent(db, ntype, row.id, uid);
-        if (nContent && regNewer(patch.ts, patch.org, row.ts, row.org)) {
+        /* En oppskrift skrives bare over versjonen den er flettet mot
+           (`recipe_base` i notes_before_update); uten argument gjelder LWW. */
+        var utdatert = table === 'notes' && row.kind === 'recipe' && patch.recipe_base != null
+          && patch.recipe_base !== (row.ts || 0) + ':' + (row.org || '');
+        var forrige = table === 'notes' ? { title: row.title, recipe: row.recipe, org: row.org } : null;
+        if (nContent && !utdatert && regNewer(patch.ts, patch.org, row.ts, row.org)) {
           if ('recipe' in patch && patch.recipe != null &&
               (typeof patch.recipe !== 'object' || Array.isArray(patch.recipe))) {
             throw new Error('new row for relation "notes" violates check constraint "notes_recipe_chk"');
@@ -2111,6 +2122,7 @@
           });
           row.pos_ts = patch.pos_ts; row.pos_org = patch.pos_org;
         }
+        if (forrige) recipeKeepOverwritten(db, row, forrige);
         /* SIST, på den ferdige raden — som notes_before_update: et notat i en
            notatbok ligger i notatbokens bokhylle, uansett hva klienten skrev. */
         if (table === 'notes' && row.folder_id) {
@@ -2576,6 +2588,43 @@
     });
     noteVersionsPrune(db, id);
     return { id: nyId, created: true, pinned: merk };
+  }
+  /* notes_recipe_keep: skrev en ANNEN enhet over oppskriften, legges den
+     forrige versjonen i historikken — uten forfatter, med det samme
+     fingeravtrykket som en lagring fra klienten. */
+  function recipeKeepOverwritten(db, row, forrige) {
+    if (row.kind !== 'recipe' || forrige.recipe == null || row.org === forrige.org) return;
+    if (JSON.stringify(row.recipe) === JSON.stringify(forrige.recipe) && row.title === forrige.title) return;
+    var fp = noteVersionFingerprint(forrige.title, forrige.recipe);
+    var siste = noteVersionRows(db, row.id)[0];
+    if (siste && siste.fingerprint === fp) return;
+    var tekst = recipePlainText(forrige.recipe);
+    db.note_versions.push({
+      id: newUuid(), note_id: row.id, author_id: null,
+      title: String(forrige.title || '').slice(0, 2000), doc: clone(forrige.recipe),
+      excerpt: tekst.replace(/\s+/g, ' ').slice(0, 400), chars: tekst.length,
+      fingerprint: fp, pinned: false, created_at: Date.now(),
+    });
+    noteVersionsPrune(db, row.id);
+  }
+  // recipe_plain_text: lesestrømmen — beskrivelsen, underinndelingene med
+  // linjene sine og hovednivået sist.
+  function recipePlainText(doc) {
+    var deler = [];
+    var arr = function (x) { return Array.isArray(x) ? x : []; };
+    var linje = function (l) {
+      return [l.q != null ? String(l.q) : (l.qs || ''), l.u || '', l.t || ''].filter(Boolean).join(' ');
+    };
+    if (doc && doc.desc) deler.push(doc.desc);
+    ['ing', 'step'].forEach(function (k) {
+      var sec = doc && doc[k] && typeof doc[k] === 'object' ? doc[k] : {};
+      arr(sec.subs).forEach(function (u) {
+        if (u && u.name) deler.push(u.name);
+        arr(u && u.items).forEach(function (l) { if (l && linje(l)) deler.push(linje(l)); });
+      });
+      arr(sec.items).forEach(function (l) { if (l && linje(l)) deler.push(linje(l)); });
+    });
+    return deler.join('\n');
   }
   function noteVersionPin(db, id, uid, vid, pinned) {
     noteVersionDenied(db, id, uid, true);
