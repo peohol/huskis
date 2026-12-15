@@ -40,7 +40,7 @@ const filer = {
   'recipe-core.mjs': commonjs('recipe-core.js'),
   'note-core.mjs': commonjs('note-core.js'),
   'schedule-core.mjs': commonjs('schedule-core.js'),
-  'yjs.mjs': MERKE + readFileSync(join(ROT, 'vendor', 'yjs-13.6.32.js'), 'utf8')
+  'yjs.mjs': MERKE + readFileSync(join(ROT, 'vendor/yjs-13.6.32.js'), 'utf8')
     + '\nexport default Yjs;\n',
 };
 for (const [navn, innhold] of Object.entries(filer)) writeFileSync(join(UT, navn), innhold);

@@ -129,21 +129,14 @@ for (const [jobb, avhenger] of kjede) {
 check('«tester» gjenbruker ci.yml',
   !!relJobs.tester && /uses:\s*\.\/\.github\/workflows\/ci\.yml/.test(relJobs.tester));
 
-/* Web push-senderen (docs/varsler.md) deployes etter smoke-testen — den kaller
-   `push_claim()`, som må finnes — men den er BEVISST ikke en port for
-   frontenden: web push er en valgfri kanal, og en feilet funksjonsdeploy skal
-   ikke holde en release tilbake. Begge halvdelene låses her, for det er
-   nettopp en `needs`-linje som ellers kunne skli inn og gjøre kanalen til en
-   port ingen har bestemt. */
-check('«pushfunksjon» venter på smoke-testen (den kaller RPC-er migreringen lager)',
-  needsAv(relJobs.pushfunksjon).includes('smoke'), needsAv(relJobs.pushfunksjon).join(', '));
-check('… og deployjobben venter IKKE på den (web push er ikke en port for frontenden)',
-  !!relJobs.deploy && !/needs:[\s\S]*pushfunksjon/.test(relJobs.deploy),
-  (relJobs.deploy.match(/needs:.*/) || [''])[0].trim());
-check('pushfunksjon-jobben deployer nøyaktig funksjonen push-send',
-  !!relJobs.pushfunksjon &&
-  /functions deploy push-send[\s\S]{0,60}--project-ref/.test(relJobs.pushfunksjon));
-/* CLI-en kjøres med `npx` og en EKSAKT versjon. Begge halvdelene er ekte krav:
+/* Edge-funksjonene deployes etter smoke-testen — de kaller RPC-er og tabeller
+   migreringen lager — men de er BEVISST ikke en port for frontenden: web push
+   er en valgfri kanal, appen virker uten MCP-serveren, og en feilet
+   funksjonsdeploy skal ikke holde en release tilbake. Begge halvdelene låses
+   her, for det er nettopp en `needs`-linje som ellers kunne skli inn og gjøre
+   en funksjon til en port ingen har bestemt.
+
+   CLI-en kjøres med `npx` og en EKSAKT versjon. Begge halvdelene er ekte krav:
 
      · `npm install -g supabase@…` er ikke bare uvanlig — pakken NEKTER det.
        Postinstall-skriptet kaster «Installing Supabase CLI as a global module
@@ -151,25 +144,59 @@ check('pushfunksjon-jobben deployer nøyaktig funksjonen push-send',
        dødd på installasjonssteget. Den feilen er usynlig i CI så lenge
        secretene mangler (jobben hopper av før den kommer dit), så den må
        fanges her.
-     · `@latest` i en produksjonsflyt gjør deployen uforutsigbar. */
-// Kommentarlinjene ut først: jobben FORKLARER hvorfor den ikke gjør en global
-// install, og den forklaringen skal ikke kunne leses som at den gjør det.
-const pushKjør = (relJobs.pushfunksjon || '').split('\n')
-  .filter((l) => !/^\s*#/.test(l)).join('\n');
-check('… med en Supabase-CLI som faktisk lar seg kjøre (ikke global install)',
-  !!relJobs.pushfunksjon && !/npm\s+(install|i)\b[^\n]*\bsupabase/i.test(pushKjør),
-  (pushKjør.match(/npm[^\n]*supabase[^\n]*/i) || ['—'])[0]);
-check('… kjørt med npx og en LÅST versjon (ingen @latest i en produksjonsflyt)',
-  !!relJobs.pushfunksjon && /npx\s+(--yes\s+|-y\s+)?supabase@\d+\.\d+\.\d+\s/.test(pushKjør),
-  (pushKjør.match(/supabase@[^\s]*/) || [''])[0]);
+     · `@latest` i en produksjonsflyt gjør deployen uforutsigbar.
+
+   JWT-verifiseringen er AV for begge: push-senderen kalles av pg_cron med en
+   secret key (ikke et JWT), og MCP-klientene sender Huskis' egne OAuth-tokener.
+   Porten er funksjonens egen sjekk (se under og docs/mcp.md). */
+const FUNKSJONER = [
+  { jobb: 'pushfunksjon', navn: 'push-send', steg: 'push', plan: 'push', fp: 'fp_push' },
+  { jobb: 'mcpfunksjon', navn: 'mcp', steg: 'mcp', plan: 'mcp', fp: 'fp_mcp' },
+];
+const kjørelinjer = (jobb) => (relJobs[jobb] || '').split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
+for (const f of FUNKSJONER) {
+  const kode = kjørelinjer(f.jobb);
+  check(`«${f.jobb}» venter på smoke-testen (den bruker det migreringen lager)`,
+    needsAv(relJobs[f.jobb]).includes('smoke'), needsAv(relJobs[f.jobb]).join(', '));
+  check(`… og kjører bare når planen sier ${f.plan}=true`,
+    new RegExp(`needs\\.plan\\.outputs\\.${f.plan} == 'true'`).test(relJobs[f.jobb] || ''));
+  check('… og deployjobben venter IKKE på den (ikke en port for frontenden)',
+    !!relJobs.deploy && !new RegExp('needs:[\\s\\S]*' + f.jobb).test(relJobs.deploy),
+    (relJobs.deploy.match(/needs:.*/) || [''])[0].trim());
+  check(`… deployer nøyaktig funksjonen ${f.navn}`,
+    new RegExp(`functions deploy ${f.navn}\\s[\\s\\S]{0,60}--project-ref`).test(kode));
+  check('… med en Supabase-CLI som faktisk lar seg kjøre (ikke global install)',
+    !!kode && !/npm\s+(install|i)\b[^\n]*\bsupabase/i.test(kode),
+    (kode.match(/npm[^\n]*supabase[^\n]*/i) || ['—'])[0]);
+  check('… kjørt med npx og en LÅST versjon (ingen @latest i en produksjonsflyt)',
+    /npx\s+(--yes\s+|-y\s+)?supabase@\d+\.\d+\.\d+\s/.test(kode), (kode.match(/supabase@[^\s]*/) || [''])[0]);
+  check('… med JWT-verifisering AV (funksjonen sjekker selv)',
+    /--no-verify-jwt/.test(kode), (kode.match(/--no-verify-jwt/) || ['—'])[0]);
+  check('… og hopper stille over når secretene ikke er satt',
+    /SUPABASE_ACCESS_TOKEN/.test(kode) && /exit 0/.test(kode));
+  check(`… stemples som «${f.navn}» bare etter en faktisk publisering, med planens fingeravtrykk`,
+    new RegExp(`if:\\s*steps\\.${f.steg}\\.outputs\\.publisert == 'true'`).test(relJobs[f.jobb] || '') &&
+    new RegExp(`komponent=${f.navn}\\s`).test(kode) &&
+    new RegExp(`needs\\.plan\\.outputs\\.${f.fp}\\b`).test(kode) &&
+    kode.indexOf('functions deploy') < kode.indexOf('publisert=true'));
+}
+/* MCP-serveren importerer appens delte regler fra `shared/`, som genereres
+   (ignorert av git). Uten byggesteget før deployen ville publiseringen feilet
+   — eller verre, tatt med en gammel kopi. */
+{
+  const kode = kjørelinjer('mcpfunksjon');
+  check('MCP-serverens delte regler pakkes inn FØR deployen',
+    /bygg-delt\.mjs/.test(kode) && kode.indexOf('bygg-delt.mjs') < kode.indexOf('functions deploy'));
+  check('… og jobben sjekker at den publiserte serveren svarer med riktig utsteder',
+    /oauth-authorization-server/.test(kode) && /issuer/.test(kode));
+}
+const pushKjør = kjørelinjer('pushfunksjon');
 /* Senderen kalles av pg_cron gjennom pg_net, ikke av en innlogget bruker, og
    Supabases mønster for det er en secret key på `apikey`-headeren. En secret
    key er ikke et JWT, så plattformens JWT-verifisering må være AV — ellers
    avvises tikket før funksjonen får se nøkkelen. Porten er funksjonens egen
    sjekk. Uten flagget her ville web push stille sluttet å virke den dagen
    prosjektet går over til de nye nøklene. */
-check('… og med JWT-verifisering AV (service-to-service, ikke en brukersesjon)',
-  /--no-verify-jwt/.test(pushKjør), (pushKjør.match(/--no-verify-jwt/) || ['—'])[0]);
 /* … og funksjonen må faktisk godta begge nøkkelgenerasjonene, ellers er
    flagget over bare et hull. */
 const pushFn = fs.readFileSync(
@@ -197,9 +224,6 @@ check('push_tick() sender headerne push_headers() bestemmer',
 check('… og hardkoder ikke en Authorization-header ved siden av',
   !/'Authorization', 'Bearer ' \|\| svc_key/.test(pushSql),
   (pushSql.match(/'Authorization'[^\n]*svc_key[^\n]*/) || ['—'])[0]);
-check('… og hopper stille over når secretene ikke er satt (kanalen er valgfri)',
-  !!relJobs.pushfunksjon && /SUPABASE_ACCESS_TOKEN/.test(relJobs.pushfunksjon) &&
-  /exit 0/.test(relJobs.pushfunksjon));
 /* Web push slås PÅ utenfor repoet, men de to bryterne virker først ved NESTE
    release-kjøring: funksjonsdeployen over hopper over seg selv til
    GitHub-secretene finnes, og `huskis-push-tick` registreres av skjemafila,
@@ -913,12 +937,12 @@ const brudd = [];
 const SVAR = ['true', 'false', '', 'TRUE', 'ja'];
 const kjørbare = rekkefølge;
 const utfallsRom = 1 << kjørbare.length;
-for (const migrer of SVAR) for (const smoke of SVAR) for (const deploy of ['true', 'false', '']) for (const push of ['true', 'false', '']) {
+for (const migrer of SVAR) for (const smoke of SVAR) for (const deploy of ['true', 'false', '']) for (const push of ['true', 'false', '']) for (const mcp of ['true', '']) {
   for (const [hendelse, hoppOverDeploy] of [['push', null], ['workflow_dispatch', false], ['workflow_dispatch', true]]) {
     for (let maske = 0; maske < utfallsRom; maske++) {
       const utfall = Object.fromEntries(kjørbare.map((j, k) => [j, (maske >> k) & 1 ? 'failure' : 'success']));
       for (const avbrutt of [false, true]) for (const modell of MODELLER) {
-        const planUt = { migrer, smoke, deploy, push };
+        const planUt = { migrer, smoke, deploy, push, mcp };
         const r = simuler({ planUt, utfall, hendelse, hoppOverDeploy, avbrutt, modell });
         kombinasjoner++;
         const kjørte = (j) => r[j] !== 'skipped';
@@ -926,7 +950,7 @@ for (const migrer of SVAR) for (const smoke of SVAR) for (const deploy of ['true
         const portOk = r.plan === 'success' && r.tester === 'success' && r.smoke === 'success' && migreringOk;
         const hvor = () => JSON.stringify({ modell, planUt, utfall, hendelse, avbrutt, r });
         if (kjørte('deploy') && !portOk) brudd.push('deploy uten grønn port: ' + hvor());
-        if (kjørte('pushfunksjon') && !portOk) brudd.push('pushfunksjon uten grønn port: ' + hvor());
+        for (const f of FUNKSJONER) if (kjørte(f.jobb) && !portOk) brudd.push(f.jobb + ' uten grønn port: ' + hvor());
         if (kjørte('migrering') && !(r.plan === 'success' && r.tester === 'success' && migrer.toLowerCase() === 'true')) brudd.push('migrering uten grønne tester: ' + hvor());
         if (kjørte('smoke') && !(r.plan === 'success' && r.tester === 'success' && migreringOk)) brudd.push('smoke uten grønn migrering: ' + hvor());
         if (kjørte('registrer-skjema') && !(r.migrering === 'success' && r.smoke === 'success')) brudd.push('stempel uten verifisert migrering: ' + hvor());
@@ -947,9 +971,9 @@ for (const modell of MODELLER) {
 const kjør = (planUt, hendelse = 'push') => simuler({ planUt, utfall: alleGrønne, hendelse, hoppOverDeploy: false, avbrutt: false, modell });
 const check = (navn, ok, info) => checkHoved(`[${modell}] ${navn}`, ok, info);
 {
-  const r = kjør({ migrer: 'true', smoke: 'true', deploy: 'true', push: 'true' });
-  check('alt endret: migrering → smoke → stempel, deploy og pushfunksjon kjører',
-    ['migrering', 'smoke', 'registrer-skjema', 'deploy', 'pushfunksjon'].every((j) => r[j] === 'success'), JSON.stringify(r));
+  const r = kjør({ migrer: 'true', smoke: 'true', deploy: 'true', push: 'true', mcp: 'true' });
+  check('alt endret: migrering → smoke → stempel, deploy og begge funksjonene kjører',
+    ['migrering', 'smoke', 'registrer-skjema', 'deploy', 'pushfunksjon', 'mcpfunksjon'].every((j) => r[j] === 'success'), JSON.stringify(r));
 }
 {
   const r = kjør({ migrer: 'false', smoke: 'true', deploy: 'true', push: 'false' });
@@ -977,8 +1001,14 @@ const check = (navn, ok, info) => checkHoved(`[${modell}] ${navn}`, ok, info);
 {
   const r = kjør({ migrer: 'false', smoke: 'true', deploy: 'false', push: 'true' });
   check('bare pushfunksjonen endret: den publiseres etter smoke-testen, uten migrering',
-    r.migrering === 'skipped' && r.smoke === 'success' && r.pushfunksjon === 'success' && r.deploy === 'skipped',
-    JSON.stringify(r));
+    r.migrering === 'skipped' && r.smoke === 'success' && r.pushfunksjon === 'success' && r.deploy === 'skipped' &&
+    r.mcpfunksjon === 'skipped', JSON.stringify(r));
+}
+{
+  const r = kjør({ migrer: 'false', smoke: 'true', deploy: 'false', push: 'false', mcp: 'true' });
+  check('bare MCP-serveren endret: den publiseres etter smoke-testen, uten migrering og deploy',
+    r.migrering === 'skipped' && r.smoke === 'success' && r.mcpfunksjon === 'success' && r.deploy === 'skipped' &&
+    r.pushfunksjon === 'skipped', JSON.stringify(r));
 }
 }
 
@@ -989,8 +1019,8 @@ check('planjobben leser stempelet i en read only-transaksjon',
 check('planjobben skriver aldri til databasen',
   !!relJobs.plan && !/drift-stempel\.sql|setup\.sql|users-and-sharing\.sql/.test(utenKommentarer(relJobs.plan)));
 const stempelJobber = JOBBER.filter((j) => /drift-stempel\.sql/.test(utenKommentarer(relJobs[j])));
-check('stempelet røres bare av migreringen, «registrer-skjema» og «pushfunksjon»',
-  JSON.stringify(stempelJobber.sort()) === JSON.stringify(['migrering', 'pushfunksjon', 'registrer-skjema']), stempelJobber.join(', '));
+check('stempelet røres bare av migreringen, «registrer-skjema» og funksjonsjobbene',
+  JSON.stringify(stempelJobber.sort()) === JSON.stringify(['migrering', 'registrer-skjema', ...FUNKSJONER.map((f) => f.jobb)].sort()), stempelJobber.join(', '));
 {
   const mig = utenKommentarer(relJobs.migrering || '');
   const reg = utenKommentarer(relJobs['registrer-skjema'] || '');
@@ -1003,13 +1033,10 @@ check('stempelet røres bare av migreringen, «registrer-skjema» og «pushfunks
     ['migrering', 'smoke'].every((d) => needsAv(relJobs['registrer-skjema']).includes(d)) &&
     /handling=bekreft/.test(reg) && /komponent=database/.test(reg) &&
     /KJORING:\s*\$\{\{\s*needs\.migrering\.outputs\.kjoring\s*\}\}/.test(reg) && !/handling=installert/.test(reg));
-  check('databasestempelet skrives aldri direkte (handling=installert brukes bare av pushfunksjonen)',
-    JOBBER.filter((j) => /handling=installert/.test(utenKommentarer(relJobs[j]))).join() === 'pushfunksjon');
+  check('databasestempelet skrives aldri direkte (handling=installert brukes bare av funksjonsjobbene)',
+    JOBBER.filter((j) => /handling=installert/.test(utenKommentarer(relJobs[j]))).sort().join() ===
+      FUNKSJONER.map((f) => f.jobb).sort().join());
 }
-check('pushfunksjonen stemples bare etter en faktisk publisering',
-  /if:\s*steps\.push\.outputs\.publisert == 'true'/.test(relJobs.pushfunksjon || '') &&
-  /komponent=push-send/.test(relJobs.pushfunksjon || '') &&
-  (relJobs.pushfunksjon || '').indexOf('functions deploy') < (relJobs.pushfunksjon || '').indexOf('publisert=true'));
 check('testkallet får planens omfang (base / full / hopp over)',
   !!relJobs.tester && ['base:', 'full:', 'hopp_over:'].every((k) => relJobs.tester.includes(k)));
 check('ingen workflow utenom release.yml skriver driftsstempelet',

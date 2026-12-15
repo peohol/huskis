@@ -117,6 +117,17 @@ check('sidekartet ser hovedappen og den offentlige oppskriftssiden',
     p.hurtig && !p.nettleser.length && !p.sql && !p.deploy, kort(p));
 }
 {
+  const p = plan(['supabase/functions/mcp/lib/tools/write.ts']);
+  check('MCP-serveren: hurtigsjekkene og SQL-jobben (der Deno-testene kjører) — ikke nettleser, ikke deploy av appen',
+    p.hurtig && p.sql && !p.nettleser.length && !p.deploy, kort(p));
+  for (const f of O.MCP_DELT) {
+    const q = plan([f]);
+    check(`delt regel (${f}): appens tester OG MCP-serverens (SQL-jobben)`, q.sql && q.deploy && q.hurtig, kort(q));
+  }
+  const q = plan(['app.js']);
+  check('app.js alene røres ikke av MCP-serveren: ingen SQL-jobb', !q.sql, kort(q));
+}
+{
   for (const f of ['.github/workflows/ci.yml', '.github/workflows/release.yml', '.github/scripts/ci-omfang.js',
     'tests/run-all.sh', 'tests/shard.js', 'supabase/drift-stempel.sql']) {
     const p = plan([f]);
@@ -172,8 +183,9 @@ check('sidekartet ser hovedappen og den offentlige oppskriftssiden',
 /* ---- 3. Release: hva må ut? ---- */
 const A = 'a'.repeat(64), B = 'b'.repeat(64), C = 'c'.repeat(64);
 const LIVE = '1'.repeat(40);
-const fp = { database: A, push: B };
-const installert = { database: A, 'push-send': B };
+const D = 'd'.repeat(64), E = 'e'.repeat(64);
+const fp = { database: A, push: B, mcp: D };
+const installert = { database: A, 'push-send': B, mcp: D };
 const release = (o) => O.planleggRelease(Object.assign({ tving: false, fp, gjenbruk: null, forrigeDiff: null }, o), ktx);
 const prod = (liveDiff, stempler = installert) => ({ liveCommit: LIVE, liveDiff, stempler });
 const sjekkSmoke = [];
@@ -182,7 +194,7 @@ function rel(navn, o, forventet) {
   sjekkSmoke.push(r);
   const avvik = Object.entries(forventet).filter(([k, v]) => (k === 'test' ? r.test.modus : r[k]) !== v);
   check(navn, avvik.length === 0,
-    `migrer=${r.migrer} push=${r.push} deploy=${r.deploy} smoke=${r.smoke} test=${r.test.modus}${r.test.base ? '@' + r.test.base.slice(0, 7) : ''}` +
+    `migrer=${r.migrer} push=${r.push} mcp=${r.mcp} deploy=${r.deploy} smoke=${r.smoke} test=${r.test.modus}${r.test.base ? '@' + r.test.base.slice(0, 7) : ''}` +
     (avvik.length ? ' — forventet ' + JSON.stringify(Object.fromEntries(avvik)) : ''));
   return r;
 }
@@ -201,31 +213,40 @@ rel('release, vanlig funksjonsendring: deploy og risikobasert testing',
   { prod: prod(['app.js', 'i18n.js']) },
   { migrer: false, push: false, deploy: true, smoke: true, test: 'base' });
 rel('release, skjemaendring testet fullt i PR-en: migrering, gjenbrukt testrunde',
-  { prod: prod(['supabase/users-and-sharing.sql', 'app.js']), fp: { database: C, push: B },
+  { prod: prod(['supabase/users-and-sharing.sql', 'app.js']), fp: { database: C, push: B, mcp: D },
     gjenbruk: { ok: true, grunn: 'PR' }, forrigeDiff: ['supabase/users-and-sharing.sql', 'app.js'] },
   { migrer: true, push: false, deploy: true, smoke: true, test: 'hopp' });
 rel('release, skjemaendring uten gjenbrukbar PR-runde: migrering og FULL testing',
-  { prod: prod(['supabase/users-and-sharing.sql']), fp: { database: C, push: B } },
+  { prod: prod(['supabase/users-and-sharing.sql']), fp: { database: C, push: B, mcp: D } },
   { migrer: true, smoke: true, test: 'full' });
 rel('release, pushfunksjonen endret: publiseres, appen deployes ikke, ingen migrering',
-  { prod: prod(['supabase/functions/push-send/index.ts']), fp: { database: A, push: C } },
-  { migrer: false, push: true, deploy: false, smoke: true, test: 'base' });
+  { prod: prod(['supabase/functions/push-send/index.ts']), fp: { database: A, push: C, mcp: D } },
+  { migrer: false, push: true, mcp: false, deploy: false, smoke: true, test: 'base' });
+rel('release, MCP-serveren endret: publiseres, appen deployes ikke, ingen migrering',
+  { prod: prod(['supabase/functions/mcp/lib/mcp.ts']), fp: { database: A, push: B, mcp: E } },
+  { migrer: false, push: false, mcp: true, deploy: false, smoke: true, test: 'base' });
+rel('release, delt oppskriftsregel endret: både appen og MCP-serveren ut',
+  { prod: prod(['recipe-core.js']), fp: { database: A, push: B, mcp: E } },
+  { migrer: false, push: false, mcp: true, deploy: true, smoke: true, test: 'base' });
+rel('release etter en mislykket publisering av MCP-serveren: publiserer igjen',
+  { prod: prod(['docs/a.md'], { database: A, 'push-send': B }) },
+  { migrer: false, push: false, mcp: true, smoke: true });
 
 /* Tidligere mislykkede utrullinger. Stempelet skrives først ETTER en
    verifisert installasjon, så en feilet migrering etterlater det gamle. */
 rel('release etter en mislykket produksjonsmigrering (bare dokumentasjon siden): migrerer igjen, fullt testet',
-  { prod: { liveCommit: LIVE, liveDiff: ['supabase/users-and-sharing.sql', 'app.js', 'docs/a.md'], stempler: { database: A, 'push-send': B } },
-    fp: { database: C, push: B }, gjenbruk: { ok: true, grunn: 'docs-PR' }, forrigeDiff: ['docs/a.md'] },
+  { prod: { liveCommit: LIVE, liveDiff: ['supabase/users-and-sharing.sql', 'app.js', 'docs/a.md'], stempler: { database: A, 'push-send': B, mcp: D } },
+    fp: { database: C, push: B, mcp: D }, gjenbruk: { ok: true, grunn: 'docs-PR' }, forrigeDiff: ['docs/a.md'] },
   { migrer: true, deploy: true, smoke: true, test: 'full' });
 rel('release der migreringen lyktes men stempelet aldri ble skrevet: migrerer igjen (trygt — idempotent)',
-  { prod: prod(['docs/a.md'], { 'push-send': B }) },
+  { prod: prod(['docs/a.md'], { 'push-send': B, mcp: D }) },
   { migrer: true, smoke: true, test: 'full' });
 rel('release etter en mislykket publisering av pushfunksjonen: publiserer igjen',
-  { prod: prod(['docs/a.md'], { database: A }) },
-  { migrer: false, push: true, smoke: true });
+  { prod: prod(['docs/a.md'], { database: A, mcp: D }) },
+  { migrer: false, push: true, mcp: false, smoke: true });
 rel('release der stemplene ikke kunne leses: migrerer og publiserer, fullt testet',
   { prod: { liveCommit: LIVE, liveDiff: ['docs/a.md'], stempler: null } },
-  { migrer: true, push: true, smoke: true, test: 'full' });
+  { migrer: true, push: true, mcp: true, smoke: true, test: 'full' });
 rel('release der produksjonens commit er ukjent: deployer, fullt testet',
   { prod: { liveCommit: null, liveDiff: null, stempler: installert } },
   { migrer: false, deploy: true, smoke: true, test: 'full' });
@@ -234,7 +255,7 @@ rel('release der produksjonens commit ikke er i historikken: deployer, fullt tes
   { deploy: true, test: 'full' });
 rel('manuell release: alt kjøres og alt testes, uansett stempler',
   { tving: true, prod: prod([]) },
-  { migrer: true, push: true, deploy: true, smoke: true, test: 'full' });
+  { migrer: true, push: true, mcp: true, deploy: true, smoke: true, test: 'full' });
 
 /* Gjenbruk av PR-runden krever at den DEKKET alt som nå skal ut. */
 rel('gjenbruk avslås når produksjonen henger etter med en utestet appendring',
@@ -247,8 +268,8 @@ rel('gjenbruk godtas når produksjonen bare henger etter med dokumentasjon',
   { prod: prod(['styles.css', 'docs/a.md']), gjenbruk: { ok: true, grunn: 'PR' }, forrigeDiff: ['styles.css'] },
   { deploy: true, test: 'hopp' });
 
-check('smoke-testen kjører hver gang noe skal ut (smoke = migrer ∨ push ∨ deploy)',
-  sjekkSmoke.every((r) => r.smoke === (r.migrer || r.push || r.deploy)), `${sjekkSmoke.length} planer`);
+check('smoke-testen kjører hver gang noe skal ut (smoke = migrer ∨ push ∨ mcp ∨ deploy)',
+  sjekkSmoke.every((r) => r.smoke === (r.migrer || r.push || r.mcp || r.deploy)), `${sjekkSmoke.length} planer`);
 check('ingen plan hopper over testene når noe skal ut, uten en grunn',
   sjekkSmoke.every((r) => !r.smoke || r.test.modus !== 'hopp' || /PR/.test(r.test.grunn)));
 
@@ -294,8 +315,30 @@ check('ingen plan hopper over testene når noe skal ut, uten en grunn',
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 
   const ekte = O.fingeravtrykkene();
-  check('fingeravtrykkene av repoets skjema og pushfunksjon er sha256',
-    /^[0-9a-f]{64}$/.test(ekte.database) && /^[0-9a-f]{64}$/.test(ekte.push) && ekte.database !== ekte.push);
+  check('fingeravtrykkene av repoets skjema og funksjoner er sha256 og ulike',
+    ['database', 'push', 'mcp'].every((k) => /^[0-9a-f]{64}$/.test(ekte[k])) &&
+    new Set([ekte.database, ekte.push, ekte.mcp]).size === 3);
+  /* MCP-serverens fingeravtrykk: det som publiseres (ikke testene, ikke den
+     genererte shared/), pluss NØYAKTIG appfilene bygg-delt.mjs pakker inn. */
+  const bygg = fs.readFileSync(path.join(ROOT, O.MCP_DIR, 'bygg-delt.mjs'), 'utf8');
+  const lest = [...bygg.matchAll(/(?:commonjs\(|join\(ROT, )'([^']+)'/g)].map((m) => m[1]).sort();
+  check('MCP_DELT er nøyaktig filene bygg-delt.mjs pakker inn',
+    JSON.stringify(lest) === JSON.stringify([...O.MCP_DELT].sort()), lest.join(', '));
+  const tmp2 = fs.mkdtempSync(path.join(os.tmpdir(), 'ci-mcp-'));
+  try {
+    const skriv = (f, t) => { fs.mkdirSync(path.dirname(path.join(tmp2, f)), { recursive: true }); fs.writeFileSync(path.join(tmp2, f), t); };
+    for (const f of [...O.DB_FILER, ...O.MCP_DELT]) skriv(f, f);
+    skriv('supabase/functions/push-send/index.ts', 'p');
+    skriv(O.MCP_DIR + '/index.ts', 'm');
+    const f0 = O.fingeravtrykkene(tmp2).mcp;
+    skriv(O.MCP_DIR + '/test/x.test.ts', 't');
+    skriv(O.MCP_DIR + '/shared/recipe-core.mjs', 'generert');
+    check('… endres ikke av serverens tester eller den genererte shared/', f0 === O.fingeravtrykkene(tmp2).mcp);
+    skriv(O.MCP_DIR + '/lib/ny.ts', 'n');
+    const f1 = O.fingeravtrykkene(tmp2).mcp;
+    skriv('note-core.js', 'endret');
+    check('… men av serverkoden og av en delt regel', f1 !== f0 && O.fingeravtrykkene(tmp2).mcp !== f1);
+  } finally { fs.rmSync(tmp2, { recursive: true, force: true }); }
   check('databasens fingeravtrykk dekker nøyaktig filene migreringen kjører',
     O.DB_FILER.every((f) => fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'release.yml'), 'utf8').includes('run_sql ' + f)),
     O.DB_FILER.join(', '));

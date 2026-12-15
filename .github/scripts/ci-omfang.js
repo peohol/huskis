@@ -40,7 +40,7 @@ const ROOT = path.join(__dirname, '..', '..');
 const KONTROLLER = {
   hurtig: 'Hurtigsjekker (node-testene: tekst, kontrakter, konfigurasjon)',
   nettleser: 'Nettlesertestene (Playwright mot mock-backenden)',
-  sql: 'SQL-suiten (nytt, eldre og halvmigrert skjema + smoke-testen)',
+  sql: 'SQL-suiten (nytt, eldre og halvmigrert skjema + smoke-testen + MCP-serveren)',
   bygg: 'Produksjonsbygget (node build.js)',
 };
 
@@ -185,6 +185,11 @@ function vurderFil(fil, ktx) {
     b.hurtig = true; b.sql = true; b.grunn = 'SQL-testene og deploy-porten';
     return b;
   }
+  if (fil.startsWith(MCP_DIR + '/')) {
+    // Serverens egne tester kjører mot den samme Postgres-en som SQL-suiten.
+    b.hurtig = true; b.sql = true; b.grunn = 'MCP-serveren (Deno-testene kjøres i SQL-jobben)';
+    return b;
+  }
   if (fil.startsWith('supabase/functions/')) {
     b.hurtig = true; b.grunn = 'pushfunksjonen (node-testene dekker den)';
     return b;
@@ -235,6 +240,7 @@ function vurderFil(fil, ktx) {
       b.alleNettleser = true;
       b.grunn = sider.length ? 'felles app-kode (lastes av hovedappen)' : 'publisert fil uten kjent side — kan lastes av app.js';
     }
+    if (MCP_DELT.includes(fil)) { b.sql = true; b.grunn += '; delt med MCP-serveren (testene i SQL-jobben)'; }
     return b;
   }
   return full('ukjent fil — usikker påvirkning', true);
@@ -309,7 +315,7 @@ function antallShards(tester, vekter, maks, maalS) {
    `prod` er det som FAKTISK er installert, lest rett før planen lages:
      liveCommit   commit-en i https://huskis.no/version.json (null = ukjent)
      liveDiff     filene endret fra liveCommit til HEAD (null = ukjent)
-     stempler     { database, 'push-send' } fra huskis_drift.installert
+     stempler     { database, 'push-send', mcp } fra huskis_drift.installert
                   (null = kunne ikke leses)
    `fp` er fingeravtrykkene av filene i DENNE commiten. */
 function planleggRelease({ tving, prod, fp, gjenbruk, forrigeDiff }, ktx) {
@@ -332,6 +338,14 @@ function planleggRelease({ tving, prod, fp, gjenbruk, forrigeDiff }, ktx) {
     stempler['push-send'] !== fp.push ? 'funksjonen er endret siden siste vellykkede publisering' :
     'uendret siden siste vellykkede publisering']);
 
+  const mcp = !!tving || !stempler || stempler.mcp !== fp.mcp;
+  grunner.push(['MCP-serveren', mcp,
+    tving ? 'manuell kjøring: alt kjøres' :
+    !stempler ? 'kunne ikke lese hva som er publisert — publiserer for sikkerhets skyld' :
+    !stempler.mcp ? 'ingen registrert vellykket publisering' :
+    stempler.mcp !== fp.mcp ? 'serveren eller en delt regel er endret siden siste vellykkede publisering' :
+    'uendret siden siste vellykkede publisering']);
+
   const liveKjent = !!prod.liveCommit && Array.isArray(prod.liveDiff);
   const endring = liveKjent ? klassifiser(prod.liveDiff, ktx) : null;
   const deploy = !!tving || !liveKjent || endring.deploy;
@@ -341,7 +355,7 @@ function planleggRelease({ tving, prod, fp, gjenbruk, forrigeDiff }, ktx) {
     endring.deploy ? 'appen er endret siden ' + prod.liveCommit.slice(0, 7) + ', som kjører nå' :
     'ingen endring i den kjørende appen siden ' + prod.liveCommit.slice(0, 7)]);
 
-  const smoke = migrer || push || deploy;
+  const smoke = migrer || push || mcp || deploy;
   grunner.push(['Smoke-test', smoke, smoke ? 'porten før alt som når produksjon' : 'ingenting skal ut']);
 
   /* Testene. Det som skal ut, testes — med omfanget endringen siden
@@ -364,7 +378,7 @@ function planleggRelease({ tving, prod, fp, gjenbruk, forrigeDiff }, ktx) {
         ikkeGjenbruk: gjenbruk && !gjenbruk.ok ? gjenbruk.grunn : (gjenbruk ? 'PR-runden dekket ikke alt som nå skal ut' : null) };
     }
   }
-  return { migrer, push, deploy, smoke, test, grunner };
+  return { migrer, push, mcp, deploy, smoke, test, grunner };
 }
 
 /* ---- «Tester – samlet»: stemmer resultatene med planen? -------------------
@@ -391,6 +405,11 @@ function vurderSamlet(planResultat, plan, resultater) {
 
 const DB_FILER = ['supabase/setup.sql', 'supabase/users-and-sharing.sql'];
 const PUSH_DIR = 'supabase/functions/push-send';
+const MCP_DIR = 'supabase/functions/mcp';
+/* Appens filer MCP-serveren kjører (bygg-delt.mjs pakker dem inn). */
+const MCP_DELT = ['recipe-core.js', 'note-core.js', 'schedule-core.js', 'vendor/yjs-13.6.32.js'];
+/* shared/ genereres ved deploy, test/ publiseres ikke. */
+const MCP_UTENFOR = /^supabase\/functions\/mcp\/(shared|test)\//;
 
 function fingeravtrykk(filer, root = ROOT) {
   const h = crypto.createHash('sha256');
@@ -414,7 +433,11 @@ function filerUnder(dir, root = ROOT) {
 }
 
 function fingeravtrykkene(root = ROOT) {
-  return { database: fingeravtrykk(DB_FILER, root), push: fingeravtrykk(filerUnder(PUSH_DIR, root), root) };
+  return {
+    database: fingeravtrykk(DB_FILER, root),
+    push: fingeravtrykk(filerUnder(PUSH_DIR, root), root),
+    mcp: fingeravtrykk([...filerUnder(MCP_DIR, root).filter((f) => !MCP_UTENFOR.test(f)), ...MCP_DELT], root),
+  };
 }
 
 /* `komponent fingeravtrykk`-linjer fra psql → objekt. Alt som ikke ser ut som
@@ -642,13 +665,14 @@ async function kommandoRelease() {
   const r = planleggRelease({ tving, prod, fp, gjenbruk, forrigeDiff }, ktx);
 
   skrivUtdata({
-    migrer: r.migrer, push: r.push, deploy: r.deploy, smoke: r.smoke,
+    migrer: r.migrer, push: r.push, mcp: r.mcp, deploy: r.deploy, smoke: r.smoke,
     test_hopp_over: r.test.modus === 'hopp',
     test_full: r.test.modus === 'full',
     test_base: r.test.base || '',
     test_grunn: r.test.grunn,
     fp_database: fp.database,
     fp_push: fp.push,
+    fp_mcp: fp.mcp,
   });
   const md = ['### Releaseplan for ' + sha.slice(0, 7), '',
     '| Ledd | Kjøres | Hvorfor |', '|---|---|---|',
@@ -686,7 +710,7 @@ function kommandoVis(base, head) {
 module.exports = {
   KONTROLLER, utenKommentarer, FULL, erNettlesertest, testkatalog, sidekart, byggSkip, repoKontekst,
   vurderFil, klassifiser, fullPlan, dekker, antallShards, planleggRelease, vurderSamlet,
-  fingeravtrykk, fingeravtrykkene, lesStempler, DB_FILER, PUSH_DIR, finnGjenbruk,
+  fingeravtrykk, fingeravtrykkene, lesStempler, DB_FILER, PUSH_DIR, MCP_DIR, MCP_DELT, finnGjenbruk,
 };
 
 if (require.main === module) {

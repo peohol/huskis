@@ -296,6 +296,22 @@ jobs:
           PGDATABASE: hk_test
         run: supabase/tests/run-tests.sh
 
+      # MCP-serveren (docs/mcp.md) testes mot den samme Postgres-en: hvert
+      # verktøy kjøres som brukeren, mot det ekte skjemaet og rettighetene.
+      # Skriptet bygger databasen på nytt selv.
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.5.x
+      - name: Kjør MCP-serverens tester
+        env:
+          PGHOST: localhost
+          PGPORT: '5432'
+          PGUSER: postgres
+          PGPASSWORD: postgres
+          PGDATABASE: hk_test
+          MCP_DB_URL: postgres://postgres:postgres@localhost:5432/hk_test
+        run: supabase/functions/mcp/test/kjor.sh
+
   build:
     name: Build
     needs: plan
