@@ -132,7 +132,7 @@ function settingsFrom(op: Row, zone: string): Settings {
   return { anchor: rel, at: null, offsetMin: mins ?? (days ?? 0) * 1440, clock: null, snoozeMs: null, tz: zone };
 }
 
-const WHEN_DOC = "Tidspunkt: enten at: 'YYYY-MM-DDTHH:MM' (lokal tid i brukerens sone), eller relative_to: 'due' | 'start' med minutes_before (f.eks. 30), eller days_before + clock: 'HH:MM' (f.eks. dagen før kl. 09:00). Uten tall er det på selve fristen/starten.";
+const WHEN_DOC = "Tidspunkt: enten at: 'YYYY-MM-DDTHH:MM' (lokal tid i brukerens sone), eller relative_to: 'due' | 'start' med minutes_before (f.eks. 30), eller days_before + clock: 'HH:MM' (f.eks. dagen før kl. 09:00). Uten tall er det på selve fristen/starten; en frist uten klokkeslett regnes som kl. 23:59, en start uten klokkeslett som kl. 00:00.";
 
 const getReminders: ToolDef = {
   name: 'get_reminders',

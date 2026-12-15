@@ -150,6 +150,23 @@ Deno.test('påminnelser: en tilkobling med bare «påminnelser» kan angre sine 
   const act = (await sql`select id from public.mcp_activity where grant_id = ${full.grantId} order by created_at desc limit 1`)[0].id;
   await sql`update public.mcp_grants set perms = ${['read', 'reminders']} where id = ${full.grantId}`;
   eq((await tool(full.access, 'undo_agent_action', { activity_id: act })).error?.code, 'permission_missing', 'innhold krever mer');
+  // Heller ikke delvis, og ikke utenfor avgrensningen: handlingen markeres ikke som angret.
+  await sql`update public.mcp_grants set scope = ${sql.json([{ type: 'universe', id: crypto.randomUUID() }])} where id = ${full.grantId}`;
+  eq((await tool(full.access, 'undo_agent_action', { activity_id: act, partial: true })).error?.code, 'permission_missing', 'delvis avvist');
+  eq((await sql`select undone_at from public.mcp_activity where id = ${act}`)[0].undone_at, null, 'ikke markert som angret');
+});
+
+Deno.test('påminnelser: «bare påminnelser» blir ikke spurt om å slette for godt ved angring av innhold', opts, async () => {
+  const u = await user('pm-purge');
+  const full = await connect(u, ALLE);
+  const area = await tool(full.access, 'create_container', { type: 'area', name: 'Hjem' });
+  const act = (await sql`select id from public.mcp_activity where grant_id = ${full.grantId} order by created_at desc limit 1`)[0].id;
+  await sql`update auth.users set raw_user_meta_data = coalesce(raw_user_meta_data, '{}'::jsonb) || '{"trash_retention": 0}'::jsonb where id = ${u}`;
+  await sql`update public.mcp_grants set perms = ${['read', 'reminders']} where id = ${full.grantId}`;
+  const r = await tool(full.access, 'undo_agent_action', { activity_id: act });
+  eq(r.error?.code, 'permission_missing', 'avvist før noen bekreftelse: ' + JSON.stringify(r));
+  assert(r.status !== 'confirmation_required', 'ingen bekreftelse');
+  assert(area.created?.id, 'området står');
 });
 
 Deno.test('påminnelser: bare Android-bakgrunnshenting — «innen ca. et kvarter» når varselet er nært, ellers klokkeslettet', () => {

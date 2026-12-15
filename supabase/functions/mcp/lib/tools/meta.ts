@@ -30,9 +30,15 @@ const undo: ToolDef = {
       id = r[0].id;
     }
     // Tilkoblingens fullmakter og avgrensning slik de er NÅ — ikke da handlingen ble gjort.
-    // Hver oppføring sjekker sin egen fullmakt; en tilkobling med bare
-    // «påminnelser» kan angre sine egne påminnelser.
-    if (!ctx.grant.perms.includes('reminders')) ctx.need('edit');
+    // Uten «redigere» kan bare en handling som KUN endret påminnelser angres
+    // (hver oppføring krever da «påminnelser»). Avgjøres FØR angringen, så
+    // verken avgrensningen eller søppelkassevakten rekker å røre noe annet.
+    if (!ctx.grant.perms.includes('edit')) {
+      const r: Row[] = await ctx.system(() => ctx.t`select undo from public.mcp_activity
+        where id = ${id} and grant_id = ${ctx.grant.id}`);
+      const entries: Row[] = r[0]?.undo?.entries || [];
+      if (!entries.length || !entries.every((e) => e.op === 'reminder')) ctx.need('edit');
+    }
     const m = await ctx.model();
     const guard = { need: (p: string) => ctx.need(p), sees: (oid: string) => !!m.get(oid) };
     // Angringen gjør selv rollebyttet til brukeren og fører sin egen aktivitetsrad.
