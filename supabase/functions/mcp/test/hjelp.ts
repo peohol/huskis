@@ -29,20 +29,21 @@ export async function asUser(uid: string, fn: (t: any) => Promise<any>): Promise
 let klienter = 0;
 export async function connect(uid: string, perms = ['read', 'create', 'edit', 'delete', 'shared'], scope: unknown[] = [], name = 'Testassistent') {
   const redirect = 'https://klient.test/callback';
-  // Hver testklient fra sin egen adresse: registreringens takt per IP testes for seg (oauth.test.ts).
-  const reg = await call('POST', '/mcp/oauth/register', { redirect_uris: [redirect], client_name: name }, { 'x-real-ip': '10.0.' + (++klienter >> 8 & 255) + '.' + (klienter & 255) });
+  // Hver testklient fra sin egen adresse gjennom hele flyten: taktgrensene per IP testes for seg (oauth.test.ts).
+  const ip = { 'x-real-ip': '10.0.' + (++klienter >> 8 & 255) + '.' + (klienter & 255) };
+  const reg = await call('POST', '/mcp/oauth/register', { redirect_uris: [redirect], client_name: name }, ip);
   if (reg.status !== 201) throw new Error('register ' + reg.status + JSON.stringify(reg.body));
   const clientId = reg.body.client_id;
   const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));
   const challenge = b64url(await sha256(verifier));
   const q = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: redirect, state: 'st', code_challenge: challenge, code_challenge_method: 'S256', resource: ISS + '/mcp' });
-  const auth = await handler(new Request(`http://x/mcp/oauth/authorize?${q}`));
+  const auth = await handler(new Request(`http://x/mcp/oauth/authorize?${q}`, { headers: ip }));
   const loc = auth.headers.get('location') || '';
   const reqId = new URL(loc).searchParams.get('mcp_auth');
   if (!reqId) throw new Error('authorize: ' + auth.status + ' ' + loc + ' ' + await auth.text());
   const ok = await asUser(uid, (t) => t`select public.mcp_auth_approve(${reqId}::uuid, ${perms}::text[], ${t.json(scope)}, ${name}) as r`);
   const back = new URL(ok[0].r.redirect);
-  const tok = await form('/mcp/oauth/token', { grant_type: 'authorization_code', code: back.searchParams.get('code')!, redirect_uri: redirect, client_id: clientId, code_verifier: verifier, resource: ISS + '/mcp' });
+  const tok = await form('/mcp/oauth/token', { grant_type: 'authorization_code', code: back.searchParams.get('code')!, redirect_uri: redirect, client_id: clientId, code_verifier: verifier, resource: ISS + '/mcp' }, ip);
   if (tok.status !== 200) throw new Error('token ' + JSON.stringify(tok.body));
   return { clientId, grantId: ok[0].r.grant_id, access: tok.body.access_token, refresh: tok.body.refresh_token, redirect, back };
 }
@@ -58,9 +59,9 @@ export async function call(method: string, path: string, body?: unknown, headers
   return { status: res.status, body: parsed, headers: res.headers };
 }
 
-export async function form(path: string, fields: Record<string, string>) {
+export async function form(path: string, fields: Record<string, string>, headers: Record<string, string> = {}) {
   const res = await handler(new Request('http://x' + path, {
-    method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(fields),
+    method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', ...headers }, body: new URLSearchParams(fields),
   }));
   return { status: res.status, body: await res.json().catch(() => null) };
 }
