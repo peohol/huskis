@@ -1,4 +1,5 @@
 {
+  "lock": false,
   "nodeModulesDir": "none",
   "compilerOptions": {
     "noImplicitAny": false

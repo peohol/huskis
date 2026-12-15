@@ -188,6 +188,11 @@ utsteder `https://huskis.no`, og stempler `mcp`. Feil utsteder er rødt: da er
 `app_config.app_url` feil, og ingen klient ville godtatt tokenene. Samme
 secrets og samme stille hopp som ledd 3b.
 
+Funksjonene har ingen `deno.lock` (`"lock": false` i `deno.json`, pakkene
+låst til eksakt versjon i importene): deployen bundler med Supabase sin
+edge-runtime, som har en eldre Deno enn utviklingen og avviser lockfiler fra
+nyere Deno. `tests/release-pipeline.test.js` holder det slik.
+
 ### Hvorfor migrering og deploy aldri kjører parallelt
 
 Vercels egen git-deploy for `main` er slått av i `vercel.json`:
