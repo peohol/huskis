@@ -1,9 +1,9 @@
 # Dokumentasjonskart
 
 Les det oppgaven berører, ikke mer. Hvert dokument beskriver **nåtilstanden** i
-sitt fagfelt; endringshistorikken ligger i git og i PR-ene. `mobilapp-plan.md` og
-`notater-plan.md` er de bevisste unntakene: levende arbeidsplaner som også viser
-fremdrift og neste steg.
+sitt fagfelt; endringshistorikken ligger i git og i PR-ene. `mobilapp-plan.md`,
+`notater-plan.md` og `mcp-plan.md` er de bevisste unntakene: levende
+arbeidsplaner som også viser fremdrift og neste steg.
 
 Ved motstrid gjelder det dokumentet som er merket autoritativt for feltet — og
 `rettigheter-og-deling.md` går foran alle andre i rettighetsspørsmål.
@@ -42,6 +42,8 @@ kontrollen, sammenslåingen og når eieren må spørres — står i
 | [mobilapp-plan.md](mobilapp-plan.md) | Capacitor, Android/iOS, native builds, OTA og hvor mobilprosjektet står | **ja** — mobilplan, fremdrift og neste steg |
 | [sikkerhetsheadere.md](sikkerhetsheadere.md) | innholdssikkerhetspolicyen (CSP) og unntakene i den, de øvrige sikkerhetsheaderne, de låste bibliotekversjonene i `vendor/`, hvorfor testmodusen ikke finnes i produksjon | **ja** — responsheadere og CSP |
 | [ci-og-testomfang.md](ci-og-testomfang.md) | hvor mye som testes av arbeidstråd, kontrollør og CI; hvordan CI velger kontroller ut fra endrede filer; gjenbruk etter merge; den ukentlige fulle runden | **ja** — testomfanget |
+| [mcp.md](mcp.md) | KI-assistenter (ChatGPT, Claude …) via MCP: serveren på `huskis.no/mcp`, OAuth-innloggingen, fullmakter og avgrensning, verktøyene, bekreftelser, aktivitet og angring, Konto → KI-assistenter | **ja** — MCP-serveren |
+| [mcp-plan.md](mcp-plan.md) | hva som gjenstår av MCP-oppdraget (påminnelser, test med ekte klienter) og hvorfor arkitekturen ble som den ble | **ja** — levende plan for MCP |
 | [release-og-deploy.md](release-og-deploy.md) | rekkefølgen fra merge til produksjon: releaseplanen, migrering (og når den hoppes over), smoke-test, Vercel-deploy, preview-deploys, feil/retry/rollback | **ja** — releaseprosessen |
 
 ## Kilder som ikke er dokumenter
@@ -57,6 +59,8 @@ kontrollen, sammenslåingen og når eieren må spørres — står i
   varsler i nettleseren. Arbeidsregler: `varsler.md`.
 - `supabase/functions/push-send/` — senderen for web push (Deno Edge Function)
   og den avhengighetsfrie kryptografien den bruker. Arbeidsregler: `varsler.md`.
+- `supabase/functions/mcp/` — MCP-serveren for KI-assistenter (Deno Edge
+  Function). Arbeidsregler: `mcp.md`.
 - `i18n.js` — ordboken (norsk/engelsk) og `t()`. Arbeidsregler: `sprak.md`.
 - `tests/` — regresjonstestene; kommentarblokken i hver fil sier hva den dekker.
   Arbeidsregler: `tests/CLAUDE.md`.

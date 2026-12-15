@@ -21,8 +21,9 @@ Statisk vanilla-JS uten bundler eller rammeverk. Tre hoveddeler bak én bryter �
   `docs/oppskrifter.md`.
 - **Dra-og-slipp:** dnd-kit via Smett på alle nivåer; politikken er felles
   (`docs/drag-and-drop.md`).
-- **Server:** `supabase/users-and-sharing.sql` og push-senderen i
-  `supabase/functions/push-send/`; `sw.js` gjør KUN varsler. Tilstanden ligger
+- **Server:** `supabase/users-and-sharing.sql`, push-senderen i
+  `supabase/functions/push-send/` og MCP-serveren for KI-assistenter i
+  `supabase/functions/mcp/` (`docs/mcp.md`); `sw.js` gjør KUN varsler. Tilstanden ligger
   i `localStorage` per konto og synkes mot Supabase. Ingen anonym modus.
 - **Mobil:** Capacitor-skallet i `android/` pakker den samme `dist/` som weben
   (`docs/mobilapp-plan.md`). `dist/` genereres av `node build.js`; aldri rediger den.
@@ -105,6 +106,7 @@ Mekanikken står i `docs/accounts.md` (synk, lagringsstatus, operasjonskø) og
   en Issue med prefikset `[teknisk]`.
 - Klient og database endres SAMMEN (`supabase/CLAUDE.md`): et felt klienten
   skriver må finnes i `supabase/users-and-sharing.sql`, ellers stopper synken.
+  En ny innholdsfunksjon vurderes også for MCP i samme endring (`docs/mcp.md`).
 - All autorisasjon håndheves serverside. Klientens gating er UX og feiler
   LUKKET: mangler capabilities fra serveren, skjul kontrollen. Opprettelse og
   flytting spør FORELDEREN om lov.

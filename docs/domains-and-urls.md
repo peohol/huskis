@@ -321,6 +321,13 @@ en av de tre navngitte redirect-hostene (se «Redirect til det kanoniske
 originet»). I mobilappen er verten `localhost`, som ikke står på den lista, så
 guarden gjør ingenting der — appen kan ikke navigere seg selv ut på nett.
 
+Det ene unntaket er **returen til en KI-assistent etter OAuth-samtykket**
+(`returnToAiClient` i `app.js`, [`mcp.md`](mcp.md)): protokollen krever at
+nettleseren sendes til klientens registrerte redirect-adresse med koden.
+Adressen kommer bare fra serveren (`mcp_auth_approve`/`mcp_auth_deny`), og i
+mobilappen sender Capacitor den til systemnettleseren som enhver fremmed vert.
+`tests/capacitor-android.test.js` låser at det er nøyaktig det ene stedet.
+
 ### Lenker i notater
 
 Notat-editoren har en **lenkeknapp** ([`notater-plan.md`](notater-plan.md)), og

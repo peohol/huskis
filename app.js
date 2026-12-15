@@ -25473,7 +25473,7 @@
         aiGrantModalEl.hidden = true;
         updateModalOpenClass();
         showToast(tr('ai.connectedReturning', { name: m.label || m.clientName }));
-        location.assign(data.redirect);
+        returnToAiClient(data.redirect);
         return;
       }
       const { data, error } = await client.rpc('mcp_grant_update', {
@@ -25500,7 +25500,16 @@
     if (!client) return;
     const { data } = await client.rpc('mcp_auth_deny', { p_id: m.requestId });
     showToast(tr('ai.denied'));
-    if (data && data.redirect) location.assign(data.redirect);
+    if (data && data.redirect) returnToAiClient(data.redirect);
+  }
+
+  /* Tilbake til assistenten etter samtykket — appens ENE utgående navigasjon
+     utenom guarden i index.html (docs/domains-and-urls.md, «Eksterne lenker»).
+     Adressen kommer bare fra mcp_auth_approve/mcp_auth_deny, som bygger den av
+     klientens registrerte redirect-adresse med code/state/iss. I Android-appen
+     sender Capacitor den til systemnettleseren, der assistenten venter. */
+  function returnToAiClient(redirect) {
+    location.assign(redirect);
   }
 
   /* ---- Godkjenningen: `?mcp_auth=<id>` ----

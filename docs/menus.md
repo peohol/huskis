@@ -506,9 +506,9 @@ tilbake til menyen. Detaljene står i [oppskrifter.md](oppskrifter.md).
 
 ## Konto-modalen (`#account-modal`, kontoknappen)
 
-Modalen er et **trekkspill med tre skuffer** (`#account-acc`) — pluss to ting
+Modalen er et **trekkspill med fem skuffer** (`#account-acc`) — pluss to ting
 som står utenfor dem. Prinsippet er at man skal se HVA kontoen tilbyr uten å
-lese alt den inneholder: sammenslått er hele modalen tre overskrifter og
+lese alt den inneholder: sammenslått er hele modalen fem overskrifter og
 språkvalget.
 
 Innhold (ovenfra og ned):
@@ -537,14 +537,19 @@ Innhold (ovenfra og ned):
    `#tour-restart` → «Vis på nytt» — demoen kjører i en simulering og rører aldri
    innholdet på kontoen, se `docs/introduksjon.md`) og **tastatursnarveiene**
    (`.menu-keys`). Det man går hit for å LÆRE, ikke for å endre.
-4. **«Logg ut / slett konto»** (`#acc-session`): `.menu-account-actions` med
+4. **«Enheter og økter»** (`#acc-devices`): innloggede enheter og fjern-utlogging
+   — se `docs/accounts.md`.
+5. **«KI-assistenter»** (`#acc-ai`): adressen og veiledningen for å koble til en
+   assistent, tilkoblingene med fullmakter og avgrensning, standardplasseringer
+   og Aktivitet med Angre. Lastes først når skuffen åpnes — se `docs/mcp.md`.
+6. **«Logg ut / slett konto»** (`#acc-session`): `.menu-account-actions` med
    **«Logg ut»** (GUL, med bekreftelse) i venstre ende og **«Slett konto»**
    (RØD, med søppelkasse-ikon) i høyre. Fargene skiller det reversible fra det
    endelige; avstanden hindrer feiltrykk. Slett-knappen åpner
    `#delete-account-modal` (advarsel + sveip-for-å-bekrefte) — se
    `docs/accounts.md`. At de to ligger bak en lukket skuff er halve poenget:
    ingen av dem er i veien for noe annet man kom hit for å gjøre.
-5. **Språk** (`#menu-language`) — UTENFOR trekkspillet, nederst: en
+7. **Språk** (`#menu-language`) — UTENFOR trekkspillet, nederst: en
    `.menu-setting`-rad med en `<select>` (Norsk/English). Etiketten står på
    BEGGE språk («Språk · Language»), og raden er synlig uten å åpne noe. Den som
    har havnet i feil språk skal ikke måtte gjette hvilken skuff valget ligger i,

@@ -35,7 +35,7 @@
   const NOTE_URL_SCHEMES = ['http:', 'https:', 'mailto:'];
   /* Skjemaet en adresse uten skjema får. Skrevet som en konstant og satt
      sammen ved bruk, fordi en absolutt adresse i webkilden ellers ville vært
-     en «fremmed URL» for vakten i tests/capacitor-android.test.js — og den
+     en «fremmed URL» for lenkevakten i Android-testene — og den
      vakten skal fortsette å fange ekte utgående lenker. */
   const NOTE_DEFAULT_SCHEME = 'https:';
   const NOTE_MAX_BLOCKS = 4000;   // tak per dokument (mot en ødelagt/ondsinnet rad)
