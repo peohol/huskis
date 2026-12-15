@@ -212,75 +212,40 @@ export async function callTool(def: ToolDef, args: Row, tokenHash: string, iss: 
         if (prev[0]) return toolResult({ ...prev[0].result, deduplicated: true });
       }
 
-      // Stemplene er strengt nyere enn raden de skriver over (Writer.update).
-      const w = new Writer(t, grant.user_id, 'mcp-' + grant.id.slice(0, 8));
-      let modelCache: Model | null = null;
-      const ctx: Ctx = {
-        t, uid: grant.user_id, grant, iss, tool: def.name, args, w,
-        model: async () => {
-          if (!modelCache) {
-            const m = await loadModel(t, grant, iss);
-            modelCache = m;
-            w.onRow = (table, row) => m.apply(table, row);
-          }
-          return modelCache;
-        },
-        refresh: () => { modelCache = null; w.onRow = null; },
-        need: (perm) => {
-          if (!grant.perms.includes(perm)) {
-            throw new ToolError('permission_missing',
-              `Tilkoblingen mangler fullmakten «${perm}». Brukeren kan gi den under Konto › KI-assistenter i Huskis.`);
-          }
-        },
-        system: async (fn) => {
-          await t.unsafe('reset role');
-          try { return await fn(); } finally { await t.unsafe('set local role authenticated'); }
-        },
-        confirm: async (op, preview) => {
-          const opHash = await sha256Hex(def.name + '\n' + stableJson(op));
-          const token = typeof args.confirm_token === 'string' ? args.confirm_token : '';
-          return await ctx.system(async () => {
-            if (token) {
-              const r = await t`update public.mcp_confirmations set used_at = now()
-                                 where id::text = ${token} and grant_id = ${grant.id} and op_hash = ${opHash}
-                                   and used_at is null and expires_at > now() returning id`;
-              if (r[0]) return null;
-            }
-            const r = await t`insert into public.mcp_confirmations (grant_id, op_hash) values (${grant.id}, ${opHash}) returning id`;
-            return {
-              status: 'confirmation_required',
-              confirm_token: r[0].id,
-              expires_in_seconds: 900,
-              message: token
-                ? 'Bekreftelsen gjaldt ikke akkurat denne operasjonen (eller er utløpt). Vis forhåndsvisningen til brukeren på nytt.'
-                : 'Dette er en stor eller vanskelig reversibel endring. Vis forhåndsvisningen til brukeren og kall verktøyet igjen med de SAMME argumentene pluss confirm_token bare hvis brukeren sier ja.',
-              preview,
-            };
-          });
-        },
-        summary: null,
-      };
-
+      // Selve verktøyet kjøres i et SAVEPOINT og SOM brukeren. ALLE spørringene
+      // i kallet går gjennom savepoint-forbindelsen (`sp`): da ruller en feil
+      // bare verktøyets egne skrivinger tilbake, og bokføringen under kan
+      // fortsatt skrives. (postgres.js avviser hele transaksjonen hvis en
+      // spørring på den YTRE forbindelsen feiler inne i et savepoint.)
+      let w: Writer | null = null;
+      let summary: Row | null = null;
       let body: Row;
       let isError = false;
       try {
-        if (def.perm) ctx.need(def.perm);
-        body = await t.savepoint(() => asUser(t, grant.user_id, () => def.run(ctx, args)));
+        if (def.perm && !grant.perms.includes(def.perm)) throw missingPerm(def.perm);
+        body = await t.savepoint((sp: Sql) => asUser(sp, grant.user_id, async () => {
+          const ctx = makeCtx(sp, def, grant, iss, args);
+          w = ctx.w;
+          const out = await def.run(ctx, args);
+          summary = ctx.summary;
+          return out;
+        }));
       } catch (e) {
         isError = true;
         body = { error: errorBody(e) };
       }
       if (isError || body.status === 'confirmation_required') return toolResult(body, isError);
 
-      if (def.mutating && w.touched.size) {
-        const objects = [...w.touched.values()].map((o) => ({ id: o.id, type: o.table, name: o.name, role: o.role }));
-        const irreversible = w.undo.some((u) => u.op === 'irreversible');
+      const wr = w as Writer | null;
+      if (def.mutating && wr && wr.touched.size) {
+        const objects = [...wr.touched.values()].map((o) => ({ id: o.id, type: o.table, name: o.name, role: o.role }));
+        const irreversible = wr.undo.some((u) => u.op === 'irreversible');
         await t`insert into public.mcp_activity (user_id, grant_id, client_label, tool, summary, objects, obj_ids, undo, undo_of)
                 values (${grant.user_id}, ${grant.id}, ${grant.label}, ${def.name},
-                        ${ctx.summary || { verb: def.name, n: objects.length }}, ${objects},
+                        ${t.json(summary || { verb: def.name, n: objects.length })}, ${t.json(objects)},
                         ${objects.map((o) => o.id)}::uuid[],
-                        ${irreversible || !w.undo.length ? null : { entries: w.undo }},
-                        ${(ctx.summary?.undo_of as string) || null})
+                        ${irreversible || !wr.undo.length ? null : t.json({ entries: wr.undo })},
+                        null)
                 returning id`.then((r: Row[]) => { body.activity_id = r[0].id; });
       }
       if (key) {
@@ -293,6 +258,59 @@ export async function callTool(def: ToolDef, args: Row, tokenHash: string, iss: 
     console.error('verktøykall feilet', def.name, e);
     return toolResult({ error: errorBody(e) }, true);
   }
+}
+
+const missingPerm = (perm: string) => new ToolError('permission_missing',
+  `Tilkoblingen mangler fullmakten «${perm}». Brukeren kan gi den under Konto › KI-assistenter i Huskis.`);
+
+/** Konteksten verktøyet ser. `t` er savepoint-forbindelsen, og rollen er brukerens. */
+function makeCtx(t: Sql, def: ToolDef, grant: Grant, iss: string, args: Row): Ctx {
+  // Stemplene er strengt nyere enn raden de skriver over (Writer.update).
+  const w = new Writer(t, grant.user_id, 'mcp-' + grant.id.slice(0, 8));
+  let modelCache: Model | null = null;
+  const ctx: Ctx = {
+    t, uid: grant.user_id, grant, iss, tool: def.name, args, w,
+    model: async () => {
+      if (!modelCache) {
+        const m = await loadModel(t, grant, iss);
+        modelCache = m;
+        w.onRow = (table, row) => m.apply(table, row);
+      }
+      return modelCache;
+    },
+    refresh: () => { modelCache = null; w.onRow = null; },
+    need: (perm) => { if (!grant.perms.includes(perm)) throw missingPerm(perm); },
+    // Kort tur ut av brukerrollen for det som ikke er brukerens innhold
+    // (bekreftelser, sletterens søppelfrist). Rollen settes tilbake etterpå.
+    system: async (fn) => {
+      await t.unsafe('reset role');
+      try { return await fn(); } finally { await t.unsafe('set local role authenticated'); }
+    },
+    confirm: async (op, preview) => {
+      const opHash = await sha256Hex(def.name + '\n' + stableJson(op));
+      const token = typeof args.confirm_token === 'string' ? args.confirm_token : '';
+      return await ctx.system(async () => {
+        if (token) {
+          const r = await t`update public.mcp_confirmations set used_at = now()
+                             where id::text = ${token} and grant_id = ${grant.id} and op_hash = ${opHash}
+                               and used_at is null and expires_at > now() returning id`;
+          if (r[0]) return null;
+        }
+        const r = await t`insert into public.mcp_confirmations (grant_id, op_hash) values (${grant.id}, ${opHash}) returning id`;
+        return {
+          status: 'confirmation_required',
+          confirm_token: r[0].id,
+          expires_in_seconds: 900,
+          message: token
+            ? 'Bekreftelsen gjaldt ikke akkurat denne operasjonen (eller er utløpt). Vis forhåndsvisningen til brukeren på nytt.'
+            : 'Dette er en stor eller vanskelig reversibel endring. Vis forhåndsvisningen til brukeren og kall verktøyet igjen med de SAMME argumentene pluss confirm_token bare hvis brukeren sier ja.',
+          preview,
+        };
+      });
+    },
+    summary: null,
+  };
+  return ctx;
 }
 
 function errorBody(e: unknown): Row {

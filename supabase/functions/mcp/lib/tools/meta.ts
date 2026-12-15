@@ -1,0 +1,70 @@
+// Angring og innstillinger for tilkoblingen.
+import type { ToolDef } from '../mcp.ts';
+import type { Row } from '../model.ts';
+import { undoActivity } from '../activity.ts';
+import { fail, isUuid } from '../util.ts';
+import { getPrefs, mutating, need, PREF_LABEL, PREF_TYPES, REQUEST_ID } from './common.ts';
+
+const undo: ToolDef = {
+  name: 'undo_agent_action',
+  title: 'Angre en agenthandling',
+  description: 'Angrer en hel handling en KI-assistent har gjort (alt det ene verktøykallet endret). Uten activity_id angres den siste handlingen fra denne tilkoblingen som kan angres. Har brukeren eller andre endret det samme siden, angres ingenting og du får en liste over konfliktene; partial: true angrer da det som går.',
+  inputSchema: {
+    type: 'object',
+    properties: { activity_id: { type: 'string' }, partial: { type: 'boolean' }, request_id: REQUEST_ID },
+    additionalProperties: false,
+  },
+  annotations: { ...mutating, destructiveHint: true, idempotentHint: false }, perm: null, mutating: true,
+  async run(ctx, a) {
+    let id = a.activity_id;
+    if (id !== undefined && !isUuid(id)) fail('invalid', 'Ugyldig activity_id.');
+    if (!id) {
+      const r: Row[] = await ctx.system(() => ctx.t`select id from public.mcp_activity
+        where grant_id = ${ctx.grant.id} and undo is not null and undone_at is null and undo_of is null
+          and created_at > now() - interval '30 days' order by created_at desc limit 1`);
+      if (!r[0]) fail('nothing_to_undo', 'Fant ingen handling fra denne tilkoblingen som kan angres.');
+      id = r[0].id;
+    }
+    // Angringen gjør selv rollebyttet til brukeren og fører sin egen aktivitetsrad.
+    const out = await ctx.system(() => undoActivity(ctx.t, ctx.uid, id, { partial: !!a.partial, grantId: ctx.grant.id, label: ctx.grant.label }));
+    ctx.refresh();
+    return out;
+  },
+};
+
+const prefs: ToolDef = {
+  name: 'update_preferences',
+  title: 'Standardplasseringer',
+  description: "Setter brukerens standardplasseringer for KI-assistenter: shopping_list og todo_list (lister), list_folder (mappe for nye lister), note_project/note_folder (bokhylle/notatbok for nye notater), recipe_book/recipe_chapter (kokebok/kapittel for nye oppskrifter), idea_category, og time_zone (IANA, f.eks. 'Europe/Oslo'). null fjerner en standard. Sett bare noe brukeren faktisk har bedt om eller bekreftet.",
+  inputSchema: {
+    type: 'object',
+    properties: {
+      ...Object.fromEntries(Object.keys(PREF_TYPES).map((k) => [k, { type: ['string', 'null'], description: `Id for ${PREF_LABEL[k]}.` }])),
+      time_zone: { type: ['string', 'null'] },
+      request_id: REQUEST_ID,
+    },
+    additionalProperties: false,
+  },
+  annotations: { ...mutating, destructiveHint: false, idempotentHint: true }, perm: 'edit', mutating: true,
+  async run(ctx, a) {
+    const m = await ctx.model();
+    const patch: Row = {};
+    for (const k of Object.keys(PREF_TYPES)) {
+      if (a[k] === undefined) continue;
+      patch[k] = a[k] === null ? null : need(m, a[k], PREF_TYPES[k]).id;
+    }
+    if (a.time_zone !== undefined) patch.tz = a.time_zone;
+    if (!Object.keys(patch).length) fail('invalid', 'Ingenting å endre.');
+    const before = await getPrefs(ctx);
+    try {
+      await ctx.w.safe((s) => s`select public.mcp_prefs_set(${patch}::jsonb)`);
+    } catch (e) {
+      fail('invalid', String((e as Error).message).slice(0, 160));
+    }
+    // Innstillinger er ikke innhold: ingen aktivitetsrad, men svaret viser før og etter.
+    return { before, after: await getPrefs(ctx) };
+  },
+};
+
+export const metaTools: ToolDef[] = [undo, prefs];
+

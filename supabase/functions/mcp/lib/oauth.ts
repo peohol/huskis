@@ -201,6 +201,7 @@ export async function register(req: Request): Promise<Response> {
   if (!grantTypes.every((g) => g === 'authorization_code' || g === 'refresh_token')) {
     return json({ error: 'invalid_client_metadata', error_description: 'støttede grant_types: authorization_code, refresh_token' }, 400);
   }
+  // deno-lint-ignore no-control-regex
   const name = String(body.client_name || 'KI-assistent').replace(/[\u0000-\u001f]/g, '').slice(0, 80);
   const clientUri = typeof body.client_uri === 'string' && body.client_uri.startsWith('https://') ? body.client_uri.slice(0, 300) : null;
   const id = randomToken('hkc_');

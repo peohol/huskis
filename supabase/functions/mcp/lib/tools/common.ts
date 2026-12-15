@@ -254,9 +254,9 @@ export async function actions(ctx: Ctx, o: Obj): Promise<string[]> {
 
 async function capsFor(ctx: Ctx, o: Obj): Promise<Row> {
   if (o.table === 'idea') return { editContent: true, createChild: true, delete: true, reorderInParent: true };
-  const r = await ctx.t.unsafe(`select public.can_edit_content($1, $2::uuid, auth.uid()) as "editContent",
-      public.can_delete_object($1, $2::uuid, auth.uid()) as "delete",
-      public.can_reorder_in_parent($1, $2::uuid, auth.uid()) as "reorderInParent"`, [o.table, o.id]);
+  const r = await ctx.t.unsafe(`select public.can_edit_content($1, $2::uuid, $3::uuid) as "editContent",
+      public.can_delete_object($1, $2::uuid, $3::uuid) as "delete",
+      public.can_reorder_in_parent($1, $2::uuid, $3::uuid) as "reorderInParent"`, [o.table, o.id, ctx.uid]);
   return r[0];
 }
 
@@ -265,6 +265,7 @@ async function capsFor(ctx: Ctx, o: Obj): Promise<Row> {
 export const normText = (s: unknown) => String(s ?? '').normalize('NFC').trim().toLowerCase().replace(/\s+/g, ' ');
 
 export function cleanName(v: unknown, what = 'Navnet', max = 500): string {
+  // deno-lint-ignore no-control-regex
   const s = String(v ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim();
   if (!s) fail('invalid', `${what} kan ikke være tomt.`);
   if (s.length > max) fail('invalid', `${what} er for langt (maks ${max} tegn).`);

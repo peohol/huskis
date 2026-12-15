@@ -2,7 +2,7 @@
 # Kjører MCP-serverens tester mot en LOKAL PostgreSQL med hele skjemaet.
 #
 #   PGHOST=/tmp/hkpg PGPORT=5433 PGUSER=postgres PGDATABASE=hk_test \
-#     supabase/functions/mcp/test/kjor.sh [filter]
+#     supabase/functions/mcp/test/kjor.sh [test/fil.test.ts ...]
 #
 # Databasen tømmes og bygges på nytt fra local-stub.sql + users-and-sharing.sql
 # (samme som supabase/tests/run-tests.sh). Krever deno.
@@ -19,4 +19,4 @@ export MCP_DB_URL="${MCP_DB_URL:-postgres://${PGUSER}@localhost:${PGPORT}/${PGDA
 psql -q -c "insert into public.app_config (key, value) values ('app_url', 'https://huskis.test/') on conflict (key) do update set value = excluded.value" >/dev/null
 export TZ=UTC
 cd "$HER/.."
-deno test --no-lock -A --no-check=remote ${1:+--filter "$1"} test/
+deno test --no-lock -A --no-check=remote "${@:-test/}"

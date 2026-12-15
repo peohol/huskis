@@ -52,6 +52,7 @@ export type UndoEntry =
   | { op: 'insert'; table: Table; id: string; ts: number; org: string }
   | { op: 'update'; table: Table; id: string; reg: 'content' | 'pos' | 'lab'; before: Row; ts: number; org: string }
   | { op: 'note_version'; id: string; version: string | null; ts: number; org: string }
+  | { op: 'link'; action: 'insert' | 'delete'; row: Row }
   | { op: 'irreversible'; reason: string };
 
 export type Touched = { id: string; table: Table; name: string; role: string };
@@ -81,7 +82,12 @@ export class Writer {
   }
 
   async lock(table: Table, id: string): Promise<Row> {
-    const rows = await this.t.unsafe(`select * from public.${TABLE_NAME[table]} where id = $1 for update`, [id]);
+    let rows: Row[];
+    try {
+      rows = await this.t.savepoint((sp: Sql) => sp.unsafe(`select * from public.${TABLE_NAME[table]} where id = $1 for update`, [id]));
+    } catch (e) {
+      throw dbError(e, 'edit');
+    }
     if (!rows[0]) fail('not_found', 'Fant ikke objektet, eller du har ikke tilgang til det.');
     return rows[0];
   }
@@ -99,14 +105,17 @@ export class Writer {
     const cols = Object.keys(row);
     const vals = cols.map((c) => JSON_COLS.has(c) && row[c] != null ? JSON.stringify(row[c]) : row[c]);
     const ph = cols.map((c, i) => JSON_COLS.has(c) ? `$${i + 1}::jsonb` : `$${i + 1}`);
-    let out: Row;
+    // Uten RETURNING: lesepolicyen gjelder ved RETURNING, og eierens rolle på
+    // et nytt område/en ny bokhylle legges først inn av en AFTER-trigger.
+    // Raden leses i stedet etterpå (da finnes rollen).
     try {
-      out = (await this.t.unsafe(
+      await this.t.savepoint((s: Sql) => s.unsafe(
         `insert into public.${TABLE_NAME[table]} (${cols.map((c) => `"${c}"`).join(', ')})
-         values (${ph.join(', ')}) returning *`, vals))[0];
+         values (${ph.join(', ')})`, vals));
     } catch (e) {
       throw dbError(e, 'create');
     }
+    const out: Row = (await this.t.unsafe(`select * from public.${TABLE_NAME[table]} where id = $1`, [id]))[0] || row;
     this.undo.push({ op: 'insert', table, id, ts, org: this.org });
     this.touch(table, id, row.name ?? row.title ?? row.text ?? '', role);
     this.onRow?.(table, out);
@@ -143,9 +152,9 @@ export class Writer {
     const vals = cols.map((c) => JSON_COLS.has(c) && set[c] != null ? JSON.stringify(set[c]) : set[c]);
     let out: Row;
     try {
-      out = (await this.t.unsafe(
+      out = (await this.t.savepoint((sp: Sql) => sp.unsafe(
         `update public.${TABLE_NAME[table]} set ${cols.map((c, i) => `"${c}" = $${i + 1}${JSON_COLS.has(c) ? '::jsonb' : ''}`).join(', ')}
-          where id = $${cols.length + 1} returning *`, [...vals, id]))[0];
+          where id = $${cols.length + 1} returning *`, [...vals, id])))[0];
     } catch (e) {
       throw dbError(e, 'edit');
     }
@@ -163,12 +172,17 @@ export class Writer {
     return out;
   }
 
+  /** En spørring som kan feile uten å ta resten av kallet med seg (eget savepoint). */
+  async safe(fn: (s: Sql) => Promise<Row[]>): Promise<Row[]> {
+    return await this.t.savepoint(fn);
+  }
+
   /** Kall en RPC som brukeren og oversett feilene. */
   async rpc(name: string, args: unknown[], cast: string[] = []): Promise<Row> {
     const ph = args.map((_, i) => `$${i + 1}${cast[i] ? '::' + cast[i] : ''}`).join(', ');
     try {
-      const rows = await this.t.unsafe(`select public.${name}(${ph}) as r`,
-        args.map((a) => a !== null && typeof a === 'object' && !Array.isArray(a) ? JSON.stringify(a) : a));
+      const rows = await this.t.savepoint((sp: Sql) => sp.unsafe(`select public.${name}(${ph}) as r`,
+        args.map((a) => a !== null && typeof a === 'object' && !Array.isArray(a) ? JSON.stringify(a) : a)));
       return rows[0].r;
     } catch (e) {
       throw dbError(e, 'edit');

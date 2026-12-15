@@ -13,7 +13,7 @@ import {
 
 export async function members(ctx: Ctx, list: Obj): Promise<Row[]> {
   try {
-    const r = await ctx.t`select public.get_members('group', ${list.row.group}::uuid) as m`;
+    const r = await ctx.w.safe((s) => s`select public.get_members('group', ${list.row.group}::uuid) as m`);
     const arr: Row[] = Array.isArray(r[0].m) ? r[0].m : (r[0].m?.members || []);
     return arr.map((x) => ({ id: x.id, name: x.display_name || '', email: x.email || '' }));
   } catch {

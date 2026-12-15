@@ -5,7 +5,7 @@
 // `authenticated` med brukerens claims: da er RLS, capability-funksjonene og
 // LWW-vaktene den autoritative kontrollen — nøyaktig som for appen. Ingen
 // brukeroperasjon gjøres med en rolle som går rundt RLS.
-import postgres from 'npm:postgres@3.4.7';
+import postgres from 'postgres';
 
 // deno-lint-ignore no-explicit-any
 export type Sql = any;
@@ -23,7 +23,6 @@ export function db(): Sql {
     connect_timeout: 10,
     connection: { application_name: 'huskis-mcp' },
     onnotice: () => {},
-    types: { bigint: postgres.BigInt },
   });
   return pool;
 }

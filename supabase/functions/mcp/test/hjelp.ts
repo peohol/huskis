@@ -1,7 +1,7 @@
 // Testhjelpere: en lokal PostgreSQL med hele skjemaet (supabase/tests/local-stub.sql
 // + users-and-sharing.sql), testbrukere, tilkoblinger og kall rett mot ruteren.
 // Kjør via test/kjor.sh, som setter opp databasen og miljøvariablene.
-import postgres from 'npm:postgres@3.4.7';
+import postgres from 'postgres';
 import { handler } from '../lib/router.ts';
 import { b64url, sha256 } from '../lib/util.ts';
 

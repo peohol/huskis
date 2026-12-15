@@ -26,13 +26,16 @@ export async function undoActivity(t: Sql, uid: string, activityId: string, opts
   if (a.undo_of) throw new ToolError('not_undoable', 'En angring kan ikke angres herfra. Gjør endringen på nytt i stedet.');
   if (!a.undo?.entries?.length) throw new ToolError('not_undoable', 'Denne handlingen kan ikke angres automatisk (for eksempel en flytting som laget nye kopier).');
 
-  const w = new Writer(t, uid, 'mcp-undo');
+  let w!: Writer;
   const conflicts: Row[] = [];
   let done = 0;
   const entries: UndoEntry[] = [...a.undo.entries].reverse();
   const handled = new Set<number>();
 
-  await t.savepoint(() => asUser(t, uid, async () => {
+  // Alt arbeid skjer på savepoint-håndtaket: en feil der ruller bare det
+  // tilbake, og bokføringen nedenfor gjøres på den ytre transaksjonen.
+  await t.savepoint((sp: Sql) => asUser(sp, uid, async () => {
+    w = new Writer(sp, uid, 'mcp-undo');
     for (let i = 0; i < entries.length; i++) {
       if (handled.has(i)) continue;
       const e = entries[i] as Row;
@@ -41,7 +44,7 @@ export async function undoActivity(t: Sql, uid: string, activityId: string, opts
           // Notatinnholdet: tilbake til bildet tatt før agentens endring —
           // gjennom CRDT-en, som alle andre skrivinger.
           const j = entries.findIndex((x: Row, k) => k > i && x.op === 'update' && x.table === 'note' && x.id === e.id && x.reg === 'content');
-          const cur = await lockOrNull(t, 'note', e.id);
+          const cur = await lockOrNull(sp, 'note', e.id);
           if (!cur) { conflicts.push({ id: e.id, reason: 'gone' }); continue; }
           const upd = j >= 0 ? entries[j] as Row : null;
           if (upd && !(Number(cur.ts) === Number(upd.ts) && cur.org === upd.org)) {
@@ -55,8 +58,19 @@ export async function undoActivity(t: Sql, uid: string, activityId: string, opts
           done++;
           continue;
         }
+        if (e.op === 'link') {
+          const cols = ['note_project_id', 'note_folder_id', 'note_id', 'universe_id', 'group_id', 'card_id'];
+          if (e.action === 'insert') {
+            await w.safe((s) => s`delete from public.object_links where id = ${e.row.id}`);
+          } else if (cols.includes(e.row.note_col) && cols.includes(e.row.list_col)) {
+            await w.safe((s) => s.unsafe(`insert into public.object_links (id, owner_id, ${e.row.note_col}, ${e.row.list_col}, ts, org)
+                            values ($1, $2, $3, $4, $5, 'mcp-undo')`, [crypto.randomUUID(), uid, e.row.note, e.row.list, w.stamp()]));
+          }
+          done++;
+          continue;
+        }
         if (e.op === 'insert') {
-          const cur = await lockOrNull(t, e.table, e.id);
+          const cur = await lockOrNull(sp, e.table, e.id);
           if (!cur || cur.trashed) continue;          // allerede borte
           if (!(Number(cur.ts) === Number(e.ts) && cur.org === e.org)) {
             conflicts.push({ id: e.id, name: cur.name ?? cur.title ?? cur.text, reason: 'changed_since' }); continue;
@@ -66,7 +80,7 @@ export async function undoActivity(t: Sql, uid: string, activityId: string, opts
           continue;
         }
         if (e.op === 'update') {
-          const cur = await lockOrNull(t, e.table, e.id);
+          const cur = await lockOrNull(sp, e.table, e.id);
           if (!cur) { conflicts.push({ id: e.id, reason: 'gone' }); continue; }
           const [tc, oc] = STAMP[e.reg];
           if (!(Number(cur[tc]) === Number(e.ts) && cur[oc] === e.org)) {
@@ -92,7 +106,7 @@ export async function undoActivity(t: Sql, uid: string, activityId: string, opts
   const objects = [...w.touched.values()].map((o) => ({ id: o.id, type: o.table, name: o.name, role: o.role }));
   await t`insert into public.mcp_activity (user_id, grant_id, client_label, tool, summary, objects, obj_ids, undo, undo_of)
           values (${uid}, ${opts.grantId ?? null}, ${opts.label ?? ''}, 'undo',
-                  ${{ verb: 'undo', n: done, of_tool: a.tool }}, ${objects}, ${objects.map((o) => o.id)}::uuid[],
+                  ${t.json({ verb: 'undo', n: done, of_tool: a.tool })}, ${t.json(objects)}, ${objects.map((o) => o.id)}::uuid[],
                   null, ${a.id})`;
   return { undone: done, conflicts, activity_id: a.id };
 }
