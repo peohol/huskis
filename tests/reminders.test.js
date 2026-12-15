@@ -332,10 +332,16 @@ async function run() {
   log('10a: forbigående feilkode (PGRST301): påminnelsen blir liggende i posten',
     (await ventende()).includes(rT) && !(await påServer(rT)) &&
     (await p.evaluate((rid) => window.__huskis.reminderList().some((r) => r.id === rid), rT)));
+  const status = await p.evaluate(() => (document.getElementById('sync-status') || {}).dataset);
+  log('10a2: … og lagringsstatusen sier «Lagrer», ikke «Lagret», så lenge den venter',
+    !!status && status.state === 'saving', status && status.state);
   await settle(p);
   await p.waitForFunction((rid) => window.HK_MOCK._loadDB().reminders.some((r) => r.id === rid),
     rT, { timeout: 8000 }).catch(() => {});
   log('10b: … og når serveren ved neste runde', (await påServer(rT)) && !(await ventende()).includes(rT));
+  await settle(p);
+  log('10b2: … og først da står det «Lagret»',
+    await p.evaluate(() => document.getElementById('sync-status').dataset.state === 'saved'));
   await p.evaluate(() => window.HK_MOCK.failRpc('reminder_upsert', '22023', 1, 'påminnelse: ugyldig'));
   const rF = await p.evaluate((oid) => window.__huskis.reminderSave({ objType: 'item', objId: oid,
     anchor: 'due', offsetMin: 45 }).id, id.ITID);

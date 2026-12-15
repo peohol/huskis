@@ -28047,6 +28047,7 @@
       if (saveTimer && cacheDirty) return true; // brukerens buffer-skriving venter
       if (opQueue.busy()) return true;          // delings-/lås-/mount-operasjon
       if (!lastMy) return true;                 // ikke ett svar fra serveren ennå
+      if (remindPending.size) return true;      // en påminnelse serveren ikke har kvittert
       return saveSeq !== syncedSeq;             // endringer uten kvittering
     }
     function state() {

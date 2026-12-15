@@ -819,9 +819,11 @@ og `reminder_delivery_status` sier om noe kan levere mens Huskis er LUKKET:
 en assistent skal aldri love et varsel som ikke kommer.
 
 **Feilkoder:** et objekt som ikke finnes for brukeren gir `P0002`, en ugyldig
-verdi `22023`. Det er de ENDELIGE avvisningene: bare da slipper appen en
-ventende endring (og sier fra). Alt annet — utløpt innlogging, tidsavbrudd,
-nettfeil — beholder den i posten til den kommer fram.
+verdi `22023`. Appen regner `P0002` og hele klassene `22xxx` (ugyldige data) og
+`23xxx` (brudd på en regel i databasen) som ENDELIGE avvisninger: bare da
+slipper den en ventende endring (og sier fra). Alt annet — utløpt innlogging,
+tidsavbrudd, nettfeil — beholder den i posten til den kommer fram, og
+lagringsstatusen sier «Lagrer» så lenge noe venter.
 
 ### Ett varsel, ikke to
 
