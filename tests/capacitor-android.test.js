@@ -574,7 +574,7 @@ check('workflowen laster opp det sammenslåtte manifestet som artifact',
    likevel ut av build.js og kjører i produksjon, så den skal skannes som
    enhver annen produksjonskilde. */
 const WEB_KILDE = ['index.html', 'app.js', 'config.js', 'i18n.js', 'theme.js', 'icons.js', 'update-check.js', 'styles.css', 'sw.js',
-  'recipe-core.js', 'oppskrift.html', 'recipe-public.js'];
+  'recipe-core.js', 'note-core.js', 'schedule-core.js', 'oppskrift.html', 'recipe-public.js'];
 const NEVNER_CAP = /\bCapacitor\b|@capacitor|capacitor\.js|cordova/i;
 /* Alle andre web-kildefiler enn app.js skal fortsatt være helt uvitende om at
    det finnes en native runtime. */
@@ -1994,12 +1994,27 @@ const NAV_TILDEL = new RegExp(
 /* Som lenkesjekkene: mot HELE den strippede fila. Et uttrykk som brekker foran
    egenskapen — `location` på én linje, `.assign(…)` på neste — har ellers ikke
    begge delene på samme linje. */
+/* DEN ANDRE NAVIGASJONEN: tilbake til KI-assistenten etter OAuth-samtykket
+   (docs/mcp.md). OAuth krever at nettleseren sendes til klientens registrerte
+   redirect-adresse med koden — det er selve protokollen, og den kan ikke
+   gjøres som en lenke brukeren klikker. Adressen lages av serveren
+   (`mcp_auth_approve`/`mcp_auth_deny`), aldri av klienten. I Android-appen
+   sender Capacitor den til systemnettleseren, som enhver annen fremmed vert.
+
+   Som `window.open`-fritaket er det knyttet til STEDET og er en PÅSTAND: én
+   forekomst, i app.js, på nøyaktig denne formen, inne i `returnToAiClient` —
+   og den funksjonen kalles bare med `data.redirect` fra de to RPC-ene. */
+const RETUR_FIL = 'app.js';
+const RETUR_FORM = 'location.assign(redirect)';
+const erReturen = (tekst, i) => tekst.startsWith(RETUR_FORM, i) || tekst.startsWith(RETUR_FORM, i + 1);
+let returFritatt = 0;
 const navSkriv = [];
 for (const f of WEB_KILDE) {
   const { tekst, linjeFor } = strippetMedLinjer(les(f), modusFor(f));
   for (const re of [NAV_KALL, NAV_TILDEL]) {
     re.lastIndex = 0;
     for (const m of tekst.matchAll(re)) {
+      if (f === RETUR_FIL && erReturen(tekst, m.index)) { returFritatt++; continue; }
       const nr = linjeFor(m.index);
       navSkriv.push({ sted: f + ':' + nr, l: (tekst.split('\n')[nr - 1] || '').trim() });
     }
@@ -2047,6 +2062,7 @@ const distTreff = [];
 let distAntall = 0;
 let guardFritatt = false;
 let distÅpne = 0;
+let distRetur = 0;
 let distAnker = 0;
 if (byggUt.status === 0 && fs.existsSync(DIST)) {
   for (const q of distFiler(DIST, true)) {
@@ -2101,6 +2117,8 @@ if (byggUt.status === 0 && fs.existsSync(DIST)) {
            fått sitt eget fritak. */
         if (!guardFritatt && rel === path.join('dist', 'index.html')
           && /location\.replace\(\s*target\s*\)/.test(etter)) { guardFritatt = true; continue; }
+        // Returen til KI-assistenten: samme fritak som i kilden, telt.
+        if (rel === path.join('dist', RETUR_FIL) && erReturen(tekst, m.index)) { distRetur++; continue; }
         distTreff.push(rel + ':' + linjeFor(m.index) + ' (navigasjon) ' + etter.split('\n')[0].trim());
       }
     }
@@ -2129,6 +2147,8 @@ check('den BYGDE dist/ har ingen utgående lenke heller (byggesteget legger inge
   distTreff.join(', ') || distAntall + ' filer skannet');
 check('den ene tillatte åpningen overlevde byggesteget — og fikk ingen selskap',
   byggUt.status === 0 && distÅpne === 1, distÅpne + ' i dist/' + ÅPNE_FIL);
+check('… og returen til KI-assistenten overlevde byggesteget — én, ingen flere',
+  byggUt.status === 0 && distRetur === 1, distRetur + ' i dist/' + RETUR_FIL);
 check('det ene tillatte ankeret overlevde byggesteget — og fikk ingen selskap',
   byggUt.status === 0 && distAnker === 2, (distAnker / 2) + ' i dist/' + ANKER_FIL);
 /* Fritaket er en PÅSTAND, ikke bare en unnskyldning. Sjekken over feller det
@@ -2155,6 +2175,7 @@ let synketAntall = 0;
 let synketGuard = false;
 let synketÅpne = 0;
 let synketAnker = 0;
+let synketRetur = 0;
 if (fs.existsSync(SYNKET)) {
   for (const q of distFiler(SYNKET, true)) {
     synketAntall++;
@@ -2198,6 +2219,8 @@ if (fs.existsSync(SYNKET)) {
         const etter = tekst.slice(m.index, m.index + 40);
         if (!synketGuard && rel === path.join('android', 'app', 'src', 'main', 'assets', 'public', 'index.html')
           && /location\.replace\(\s*target\s*\)/.test(etter)) { synketGuard = true; continue; }
+        // Returen til KI-assistenten: samme telte fritak som i kilden og dist.
+        if (rel === path.join(path.relative(ROOT, SYNKET), RETUR_FIL) && erReturen(tekst, m.index)) { synketRetur++; continue; }
         synketTreff.push(rel + ':' + linjeFor(m.index) + ' (navigasjon) ' + etter.split('\n')[0].trim());
       }
     }
@@ -2205,6 +2228,8 @@ if (fs.existsSync(SYNKET)) {
   check('web-assetene cap sync KOPIERTE inn i APK-en har ingen utgående lenke',
     synketAntall > 0 && synketTreff.length === 0,
     synketTreff.join(', ') || synketAntall + ' filer skannet');
+  check('… og nøyaktig ÉN retur til KI-assistenten i den kopierte builden',
+    synketRetur === 1, synketRetur + ' i ' + RETUR_FIL);
   check('… og nøyaktig ÉN tillatt åpning i den kopierte builden',
     synketÅpne === 1, synketÅpne + ' i den synkede ' + ÅPNE_FIL);
   check('… og nøyaktig ÉTT tillatt anker i den kopierte builden',
@@ -2294,8 +2319,20 @@ if (fs.existsSync(SYNKET)) {
   console.log('(hopper over de synkede web-assetene — kjør `npm run sync:android` først)');
 }
 
-check('web-kildekoden navigerer seg selv på nøyaktig ÉN linje',
+check('web-kildekoden navigerer seg selv på nøyaktig ÉN linje (utenom returen til KI-assistenten)',
   navSkriv.length === 1, navSkriv.map((x) => x.sted).join(', ') || 'ingen');
+{
+  const kode = strippet(les(RETUR_FIL), 'js');
+  const iFn = kode.indexOf('function returnToAiClient(redirect)');
+  const iForm = kode.indexOf(RETUR_FORM);
+  const kall = [...kode.matchAll(/returnToAiClient\(([^)]*)\)/g)].filter((m) => !/function\s+$/.test(kode.slice(m.index - 9, m.index)));
+  check('nøyaktig ÉN retur til KI-assistenten, i returnToAiClient',
+    returFritatt === 1 && iFn > -1 && iForm > iFn && iForm - iFn < 120, returFritatt + ' forekomst(er), fn@' + iFn + ' form@' + iForm);
+  check('… og den kalles bare med serverens redirect fra mcp_auth_approve/mcp_auth_deny',
+    kall.length === 2 && kall.every((m) => m[1].trim() === 'data.redirect' &&
+      /rpc\('mcp_auth_(approve|deny)'/.test(kode.slice(Math.max(0, m.index - 700), m.index))),
+    kall.map((m) => m[1]).join(', '));
+}
 check('den ene linjen er guardens location.replace(target) i index.html',
   navSkriv.length === 1
     && navSkriv[0].sted.startsWith('index.html:')

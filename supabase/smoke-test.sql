@@ -60,7 +60,10 @@ begin
     'notifications', 'notification_prefs',
     'push_subscriptions', 'push_deliveries', 'device_sessions',
     'native_notif_devices', 'reminders',
-    'migration_log', 'app_config', 'email_send_log'
+    'migration_log', 'app_config', 'email_send_log',
+    -- KI-assistentene (docs/mcp.md): MCP-serveren og innstillingene i appen.
+    'mcp_clients', 'mcp_grants', 'mcp_auth_requests', 'mcp_tokens', 'mcp_prefs',
+    'mcp_activity', 'mcp_confirmations', 'mcp_request_log', 'mcp_rate'
   ] loop
     if to_regclass('public.' || t) is null then
       feil := array_append(feil, 'tabell public.' || t || ' mangler');
@@ -453,7 +456,17 @@ begin
     'public.reminder_delete(uuid, bigint)',
     'public.reminder_snooze(uuid, bigint)',
     'public.reminder_list(text, uuid)',
-    'public.reminder_delivery_status()'
+    'public.reminder_delivery_status()',
+    -- KI-assistentene (docs/mcp.md): godkjenning, tilkoblinger, standarder, aktivitet.
+    'public.mcp_auth_request_get(uuid)',
+    'public.mcp_auth_approve(uuid, text[], jsonb, text)',
+    'public.mcp_auth_deny(uuid)',
+    'public.mcp_grants_list()',
+    'public.mcp_grant_update(uuid, text[], jsonb, text)',
+    'public.mcp_grant_revoke(uuid)',
+    'public.mcp_prefs_get()',
+    'public.mcp_prefs_set(jsonb)',
+    'public.mcp_activity_list(integer, timestamptz)'
   ] loop
     oid_ := to_regprocedure(fn);
     if oid_ is null then
@@ -674,6 +687,17 @@ begin
   if has_table_privilege('authenticated', 'public.object_links', 'UPDATE') then
     feil := array_append(feil, 'authenticated HAR UPDATE på public.object_links (skal være trukket tilbake)');
   end if;
+  -- KI-assistentenes tabeller (tokens, tilkoblinger, aktivitet) er HELT lukket
+  -- for klientrollene: appen når dem bare gjennom RPC-ene, og MCP-serveren
+  -- gjennom sin egen databaseforbindelse.
+  foreach t in array array['mcp_clients', 'mcp_grants', 'mcp_auth_requests', 'mcp_tokens', 'mcp_prefs',
+                           'mcp_activity', 'mcp_confirmations', 'mcp_request_log', 'mcp_rate'] loop
+    if to_regclass('public.' || t) is not null
+       and (has_table_privilege('authenticated', 'public.' || t, 'SELECT, INSERT, UPDATE, DELETE')
+            or has_table_privilege('anon', 'public.' || t, 'SELECT, INSERT, UPDATE, DELETE')) then
+      feil := array_append(feil, 'klientrollene har tilgang til public.' || t || ' (skal være trukket tilbake)');
+    end if;
+  end loop;
   if not has_table_privilege('authenticated', 'public.profiles', 'SELECT') then
     feil := array_append(feil, 'authenticated mangler SELECT på public.profiles');
   end if;
@@ -1094,7 +1118,8 @@ begin
   else
     for j in select * from (values
       ('huskis-push-tick',   'select public.push_tick()'),
-      ('huskis-trash-purge', 'select public.purge_expired_trash()')
+      ('huskis-trash-purge', 'select public.purge_expired_trash()'),
+      ('huskis-mcp-cleanup', 'select public.mcp_cleanup()')
     ) as v(navn, kommando) loop
       select c.schedule, c.command, c.active into r from cron.job c where c.jobname = j.navn;
       if not found then

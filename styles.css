@@ -4193,6 +4193,57 @@ body.no-auth .corner-controls { display: none; }
 .device-others[hidden] { display: none; }
 .device-error { margin: 0; font-size: var(--fs-xs); color: var(--danger-ink); font-weight: 600; }
 .device-error[hidden] { display: none; }
+
+/* ---------------- KI-assistenter (konto-modalen + godkjenningen) ----------------
+   Bygget av de samme delene som «Enheter og økter»: radene er `.device-row`,
+   bryterne `.menu-setting` + `.toggle-switch`, «Hele Huskis | Bare utvalgte»
+   er `.seg`. Det eneste nye er adressefeltet som skal kopieres, veiledningen
+   og den todelte etiketten (navn + forklaring) i fullmaktsbryterne.
+   Se docs/mcp.md. */
+.ai-address {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 8px 8px 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--primary-soft);
+}
+.ai-url {
+  flex: 1 1 12em; min-width: 0;
+  font-size: var(--fs-md); font-weight: 700; color: var(--ink);
+  user-select: all; word-break: break-all;
+}
+.ai-guide { font-size: var(--fs-sm); color: var(--ink); }
+.ai-guide > summary {
+  cursor: pointer; font-weight: 700; color: var(--primary-ink);
+  padding: 4px 0; border-radius: var(--radius-sm);
+}
+.ai-guide > summary:focus-visible { outline: var(--focus-w) solid var(--focus); outline-offset: 2px; }
+.ai-guide-head { margin: 8px 0 2px; font-weight: 700; }
+.ai-guide-steps { margin: 0; padding-left: 1.4em; display: flex; flex-direction: column; gap: 3px; line-height: 1.45; font-weight: 500; }
+.ai-guide .device-lead { margin-top: 8px; }
+.ai-pref { margin-top: 0; }
+.ai-prefs { display: flex; flex-direction: column; gap: 6px; }
+.ai-pref-select { max-width: 100%; }
+.ai-activity-objects { flex: 1 0 100%; font-size: var(--fs-sm); color: var(--ink); font-weight: 500; }
+.ai-obj-link {
+  border: none; background: none; padding: 0; font: inherit; font-weight: 700;
+  color: var(--primary-ink); text-decoration: underline; text-underline-offset: 2px; cursor: pointer;
+}
+.ai-obj-link:focus-visible { outline: var(--focus-w) solid var(--focus); outline-offset: 2px; border-radius: 3px; }
+.device-row.is-undone .device-name { text-decoration: line-through; color: var(--ink-soft); }
+#ai-activity-more { align-self: flex-start; }
+#ai-activity-more[hidden] { display: none; }
+
+.ai-grant-modal { width: min(480px, 100%); }
+.ai-grant-body { display: flex; flex-direction: column; gap: 8px; }
+.ai-grant-body > .panel-head { margin-top: 10px; }
+.ai-consent-lead { margin: 0; font-size: var(--fs-base); line-height: 1.5; color: var(--ink); font-weight: 500; }
+.ai-switch-row { margin-top: 0; }
+.ai-switch-label { flex-wrap: wrap; row-gap: 1px; }
+.ai-switch-title { flex: 1 1 auto; }
+.ai-switch-hint { flex: 1 0 100%; font-size: var(--fs-xs); color: var(--ink-soft); font-weight: 500; }
+.ai-scope-seg { width: 100%; }
+.ai-scope-list { display: flex; flex-direction: column; gap: 6px; }
+.ai-scope-list .menu-setting-icon .icon { width: 22px; height: 22px; }
 /* Inngangen fra varselpanelet: «Vis enheter» under linjen som teller dem.
    `.notif-channel` er ikke en flex-beholder, så knappen gjøres til en blokk med
    automatisk høyremarg — ellers ville den strukket seg over hele bredden. */

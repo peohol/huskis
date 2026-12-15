@@ -93,7 +93,8 @@ const src = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
 check('kildekoden står fortsatt på «dev» (auto-oppdatering av i lokal utvikling)', metaBuildId(src) === 'dev');
 
 const bid = a.version.buildId;
-['app.js', 'icons.js', 'i18n.js', 'theme.js', 'config.js', 'update-check.js'].forEach((f) => {
+['app.js', 'icons.js', 'i18n.js', 'theme.js', 'config.js', 'update-check.js', 'recipe-core.js',
+  'note-core.js', 'schedule-core.js'].forEach((f) => {
   check('index.html laster ' + f + ' med ?b=<build-ID>', a.html.indexOf('src="' + f + '?b=' + bid + '"') > -1);
 });
 check('index.html laster styles.css med ?b=<build-ID>', a.html.indexOf('href="styles.css?b=' + bid + '"') > -1);
@@ -179,7 +180,7 @@ check('ingen tooling-filer noe sted i dist/ [' + (lekkasjer.join(', ') || 'ingen
   lekkasjer.length === 0);
 
 ['app.js', 'styles.css', 'icons.js', 'i18n.js', 'theme.js', 'config.js', 'update-check.js',
-  'recipe-core.js', 'recipe-public.js', 'oppskrift.html', 'favicon.svg', 'sw.js', 'assets', 'vendor']
+  'recipe-core.js', 'note-core.js', 'schedule-core.js', 'recipe-public.js', 'oppskrift.html', 'favicon.svg', 'sw.js', 'assets', 'vendor']
   .forEach((n) => check('publiserer ' + n, names.indexOf(n) > -1));
 
 /* Og INGENTING ELLERS. Nektelistene over fanger bare det de nevner ved navn,
@@ -191,7 +192,7 @@ check('ingen tooling-filer noe sted i dist/ [' + (lekkasjer.join(', ') || 'ingen
    kildefil, hører den hjemme her. */
 const FASIT = ['index.html', 'version.json', 'favicon.svg', 'app.js', 'styles.css',
   'icons.js', 'i18n.js', 'theme.js', 'config.js', 'update-check.js', 'sw.js', 'assets', 'vendor',
-  'recipe-core.js', 'recipe-public.js', 'oppskrift.html'];
+  'recipe-core.js', 'note-core.js', 'schedule-core.js', 'recipe-public.js', 'oppskrift.html'];
 const uventet = names.filter((n) => FASIT.indexOf(n) === -1);
 check('publiserer ingenting utenom kildekoden [' + (uventet.join(', ') || 'ingen') + ']',
   uventet.length === 0);
@@ -217,7 +218,7 @@ check('HTML-en revalideres (reload henter ny side)',
   /must-revalidate/.test(headerFor('/')) && /must-revalidate/.test(headerFor('/index.html')) &&
   /must-revalidate/.test(headerFor('/oppskrift.html')));
 ['/app.js', '/icons.js', '/i18n.js', '/theme.js', '/config.js', '/update-check.js', '/styles.css',
-  '/recipe-core.js', '/recipe-public.js'].forEach((s) => {
+  '/recipe-core.js', '/note-core.js', '/schedule-core.js', '/recipe-public.js'].forEach((s) => {
   check('langtidscache på ' + s, /immutable/.test(headerFor(s)) && /max-age=31536000/.test(headerFor(s)));
 });
 // vendor/ får ikke ?b=<build-ID>: versjonen står i filnavnet, så URL-en endrer

@@ -1007,6 +1007,12 @@ begin
   values (rtype, old.id, greatest(old.ts, old.pos_ts, (extract(epoch from now()) * 1000)::bigint))
   on conflict (resource_type, resource_id)
     do update set ts = excluded.ts, deleted_at = now();
+  -- Slettet FOR GODT: KI-assistentenes angredata om objektet går samme vei
+  -- (seksjon 9i). Funksjonen defineres lenger ned i fila, og en sletting
+  -- tidligere i det samme migreringsløpet skal ikke kunne velte det.
+  if to_regprocedure('public.mcp_forget_object(uuid)') is not null then
+    perform public.mcp_forget_object(old.id);
+  end if;
   return old;
 end;
 $$;
@@ -9417,6 +9423,511 @@ returns jsonb language sql stable security definer set search_path = public as $
 $$;
 
 -- ------------------------------------------------------------
+-- 9i. KI-ASSISTENTER (MCP) — docs/mcp.md
+--
+--    ChatGPT, Claude og andre MCP-klienter kobles til en brukers konto med
+--    OAuth 2.1. Autorisasjonsserveren og MCP-serveren er Edge-funksjonen
+--    `mcp` (supabase/functions/mcp/); denne seksjonen er tilstanden deres.
+--
+--    TO VEIER INN, TO ROLLER:
+--      * Edge-funksjonen kobler til med plattformens egen databaseforbindelse
+--        og bruker tabellene direkte for det som IKKE er brukerens innhold:
+--        klientregistrering, token-oppslag, takt, idempotens og
+--        aktivitetsloggen. Selve verktøykallet kjøres i SAMME transaksjon,
+--        men som `authenticated` med brukerens claims — RLS, capabilities og
+--        LWW-vaktene er da den autoritative kontrollen, som for appen.
+--      * Appen (innlogget bruker) når tabellene KUN gjennom RPC-ene under:
+--        samtykkesiden, «KI-assistenter» under Konto og standardplasseringene.
+--
+--    TOKENENE er ugjennomsiktige og lagres bare som SHA-256. Klienten får
+--    aldri et Supabase-JWT, så den kan ikke gå rundt fullmaktene ved å snakke
+--    med PostgREST direkte. Tilbakekalling sletter tokenene, og hvert kall slår
+--    opp tokenet på nytt — den virker altså på neste kall, ikke ved utløp.
+--
+--    Alle tabellene er LÅST for klientrollene (RLS uten policy + revoke);
+--    RPC-ene er SECURITY DEFINER og setter brukeren fra auth.uid() selv.
+-- ------------------------------------------------------------
+
+create table if not exists public.mcp_clients (
+  id            text primary key,          -- client_id: 'hkc_…' (DCR) eller https-URL (CIMD)
+  kind          text not null check (kind in ('dcr', 'cimd')),
+  name          text not null default '',
+  client_uri    text,
+  redirect_uris text[] not null default '{}',
+  fetched_at    timestamptz,               -- CIMD: når metadata-dokumentet sist ble hentet
+  created_at    timestamptz not null default now(),
+  last_used_at  timestamptz
+);
+
+create table if not exists public.mcp_grants (
+  id           uuid primary key default gen_random_uuid(),
+  user_id      uuid not null references public.profiles (id) on delete cascade,
+  client_id    text not null references public.mcp_clients (id) on delete cascade,
+  label        text not null default '',   -- navnet brukeren ser («ChatGPT», «Claude»)
+  perms        text[] not null default '{read}',
+  -- [] = hele kontoen; ellers [{type, id}] — områder, mapper, bokhyller,
+  -- notatbøker (kokebøker/kapitler er de samme typene) og 'ideas'.
+  scope        jsonb not null default '[]'::jsonb,
+  created_at   timestamptz not null default now(),
+  updated_at   timestamptz not null default now(),
+  last_used_at timestamptz,
+  revoked_at   timestamptz,
+  rate_start   timestamptz,                -- takt: vinduets start
+  rate_count   integer not null default 0
+);
+do $$ begin
+  alter table public.mcp_grants add constraint mcp_grants_perms_chk
+    check (perms <@ array['read','create','edit','delete','shared','reminders']::text[]
+           and 'read' = any (perms));
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter table public.mcp_grants add constraint mcp_grants_scope_chk
+    check (jsonb_typeof(scope) = 'array');
+exception when duplicate_object then null; end $$;
+-- Én levende tilkobling per bruker og klient. Med CIMD har ChatGPT/Claude
+-- den samme klient-id-en for alle brukere; en ny tilkobling fra den samme
+-- klienten oppdaterer fullmakten i stedet for å lage en til.
+create unique index if not exists mcp_grants_live_key
+  on public.mcp_grants (user_id, client_id) where revoked_at is null;
+create index if not exists mcp_grants_user_idx on public.mcp_grants (user_id);
+
+create table if not exists public.mcp_auth_requests (
+  id             uuid primary key default gen_random_uuid(),
+  client_id      text not null references public.mcp_clients (id) on delete cascade,
+  redirect_uri   text not null,
+  state          text,
+  code_challenge text not null,
+  scope          text not null default '',
+  resource       text not null,
+  user_id        uuid references public.profiles (id) on delete cascade,
+  grant_id       uuid references public.mcp_grants (id) on delete cascade,
+  code_hash      text unique,
+  status         text not null default 'pending'
+                   check (status in ('pending', 'approved', 'denied', 'used')),
+  created_at     timestamptz not null default now(),
+  expires_at     timestamptz not null default now() + interval '15 minutes'
+);
+
+create table if not exists public.mcp_tokens (
+  hash       text primary key,                -- sha256(token), hex
+  grant_id   uuid not null references public.mcp_grants (id) on delete cascade,
+  kind       text not null check (kind in ('access', 'refresh')),
+  family     uuid not null,                   -- rotasjonsfamilie (én per autorisasjon)
+  resource   text not null default '',
+  expires_at timestamptz not null,
+  used_at    timestamptz,                     -- refresh: rotert (brukt) — gjenbruk = tyveri
+  created_at timestamptz not null default now()
+);
+create index if not exists mcp_tokens_grant_idx on public.mcp_tokens (grant_id);
+create index if not exists mcp_tokens_family_idx on public.mcp_tokens (family);
+
+-- Standardplasseringene («Legg melk på handlelisten») og tidssonen. Stabile
+-- id-er, så omdøping og flytting ikke ødelegger dem; en permanent sletting
+-- nullstiller pekeren (`on delete set null`), og en pekt-på rad som er i
+-- søppelkassen eller ikke lenger lesbar meldes som «utilgjengelig» av
+-- serveren og UI-et — den gjettes aldri om.
+create table if not exists public.mcp_prefs (
+  user_id        uuid primary key references public.profiles (id) on delete cascade,
+  shopping_list  uuid references public.cards (id) on delete set null,
+  todo_list      uuid references public.cards (id) on delete set null,
+  list_folder    uuid references public.groups (id) on delete set null,
+  note_project   uuid references public.note_projects (id) on delete set null,
+  note_folder    uuid references public.note_folders (id) on delete set null,
+  recipe_book    uuid references public.note_projects (id) on delete set null,
+  recipe_chapter uuid references public.note_folders (id) on delete set null,
+  idea_category  uuid references public.ideas (id) on delete set null,
+  tz             text,
+  updated_at     timestamptz not null default now()
+);
+
+-- Aktivitetshistorikken: ÉN rad per verktøykall som endret noe, slik at en hel
+-- bestilling kan angres samlet. `summary` er strukturert ({verb, n, kind}) og
+-- tegnes på brukerens språk av UI-et; `objects` er de berørte objektene med
+-- navnet slik det var. `undo` er det som trengs for å angre — før-verdiene
+-- til registrene agenten skrev, eller id-en til et øyeblikksbilde — og
+-- fjernes når et berørt objekt slettes for godt (`mcp_forget_object`), slik
+-- at historikken aldri blir en skjult kopi av noe brukeren har tømt.
+-- Levetid: 30 døgn (`mcp_cleanup`).
+create table if not exists public.mcp_activity (
+  id           uuid primary key default gen_random_uuid(),
+  user_id      uuid not null references public.profiles (id) on delete cascade,
+  grant_id     uuid references public.mcp_grants (id) on delete set null,
+  client_label text not null default '',
+  tool         text not null,
+  summary      jsonb not null default '{}'::jsonb,
+  objects      jsonb not null default '[]'::jsonb,
+  obj_ids      uuid[] not null default '{}',
+  undo         jsonb,
+  undo_of      uuid references public.mcp_activity (id) on delete set null,
+  undone_at    timestamptz,
+  created_at   timestamptz not null default now()
+);
+create index if not exists mcp_activity_user_idx on public.mcp_activity (user_id, created_at desc);
+create index if not exists mcp_activity_obj_idx on public.mcp_activity using gin (obj_ids);
+
+-- Serverbundne bekreftelser: en handling med store konsekvenser returnerer en
+-- forhåndsvisning og et engangsmerke knyttet til NØYAKTIG den operasjonen
+-- (`op_hash`) og den tilkoblingen. Merket kan ikke gjenbrukes på en annen
+-- operasjon, og det utløper.
+create table if not exists public.mcp_confirmations (
+  id         uuid primary key default gen_random_uuid(),
+  grant_id   uuid not null references public.mcp_grants (id) on delete cascade,
+  op_hash    text not null,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null default now() + interval '15 minutes',
+  used_at    timestamptz
+);
+
+-- Idempotens: et gjentatt kall (samme tilkobling, samme nøkkel) etter et
+-- tidsavbrudd får det lagrede svaret i stedet for å gjøre jobben to ganger.
+create table if not exists public.mcp_request_log (
+  grant_id   uuid not null references public.mcp_grants (id) on delete cascade,
+  key        text not null,
+  result     jsonb not null,
+  created_at timestamptz not null default now(),
+  primary key (grant_id, key)
+);
+
+-- Takt for de uautentiserte endepunktene (registrering, autorisasjon, token),
+-- per hashet IP og vindu. Inneholder ingen adresse i klartekst.
+create table if not exists public.mcp_rate (
+  key          text primary key,
+  window_start timestamptz not null default now(),
+  count        integer not null default 0
+);
+
+alter table public.mcp_clients       enable row level security;
+alter table public.mcp_grants        enable row level security;
+alter table public.mcp_auth_requests enable row level security;
+alter table public.mcp_tokens        enable row level security;
+alter table public.mcp_prefs         enable row level security;
+alter table public.mcp_activity      enable row level security;
+alter table public.mcp_confirmations enable row level security;
+alter table public.mcp_request_log   enable row level security;
+alter table public.mcp_rate          enable row level security;
+
+-- Utsteder-adressen (OAuth-issueren) — appens kanoniske origin. Samme verdi
+-- som e-postene bruker (`app_config.app_url`), uten avsluttende skråstrek.
+create or replace function public.mcp_issuer()
+returns text language sql stable security definer set search_path = public as $$
+  select rtrim(coalesce((select value from public.app_config where key = 'app_url'),
+                        'https://huskis.no'), '/');
+$$;
+
+create or replace function public.mcp_b64url(p bytea)
+returns text language sql immutable as $$
+  select translate(rtrim(encode(p, 'base64'), '='), E'+/\n', '-_');
+$$;
+
+create or replace function public.mcp_perms_valid(p_perms text[])
+returns boolean language sql immutable as $$
+  select p_perms is not null
+     and p_perms <@ array['read','create','edit','delete','shared','reminders']::text[]
+     and 'read' = any (p_perms);
+$$;
+
+-- Normaliserer og validerer en avgrensning: hver rot må være en støttet type
+-- og LESBAR for brukeren akkurat nå. Returnerer den normaliserte lista
+-- (duplikater fjernet), eller kaster en feil med en forståelig melding.
+create or replace function public.mcp_scope_clean(p_scope jsonb, p_uid uuid)
+returns jsonb language plpgsql stable security definer set search_path = public as $$
+declare e jsonb; t text; i uuid; out jsonb := '[]'::jsonb;
+begin
+  if p_scope is null then return '[]'::jsonb; end if;
+  -- Noe annet enn en liste er en feil, ALDRI «ingen avgrensning» (= alt).
+  if jsonb_typeof(p_scope) <> 'array' then raise exception 'avgrensningen må være en liste' using errcode = '22023'; end if;
+  if jsonb_array_length(p_scope) > 50 then raise exception 'for mange avgrensninger'; end if;
+  for e in select * from jsonb_array_elements(p_scope) loop
+    t := e ->> 'type';
+    if t = 'ideas' then
+      if not out @> '[{"type":"ideas"}]'::jsonb then out := out || '[{"type":"ideas"}]'::jsonb; end if;
+      continue;
+    end if;
+    if t not in ('universe', 'group', 'note_project', 'note_folder') then
+      raise exception 'ukjent avgrensning: %', coalesce(t, '(tom)');
+    end if;
+    begin i := (e ->> 'id')::uuid; exception when others then i := null; end;
+    if i is null or not public.can_read(t, i, p_uid) then
+      raise exception 'avgrensningen peker på noe du ikke har tilgang til';
+    end if;
+    if not out @> jsonb_build_array(jsonb_build_object('type', t, 'id', i)) then
+      out := out || jsonb_build_array(jsonb_build_object('type', t, 'id', i));
+    end if;
+  end loop;
+  return out;
+end;
+$$;
+
+-- ---- Samtykkesiden (appen) ----
+
+create or replace function public.mcp_auth_request_get(p_id uuid)
+returns jsonb language plpgsql stable security definer set search_path = public as $$
+declare uid uuid := auth.uid(); r public.mcp_auth_requests; c public.mcp_clients; g public.mcp_grants;
+begin
+  if uid is null then raise exception 'ikke innlogget'; end if;
+  select * into r from public.mcp_auth_requests where id = p_id;
+  if not found or r.status <> 'pending' or r.expires_at < now() then
+    return jsonb_build_object('status', 'expired');
+  end if;
+  select * into c from public.mcp_clients where id = r.client_id;
+  select * into g from public.mcp_grants
+   where user_id = uid and client_id = r.client_id and revoked_at is null;
+  return jsonb_build_object(
+    'status', 'pending',
+    'id', r.id,
+    'client', jsonb_build_object('id', c.id, 'kind', c.kind, 'name', c.name,
+                                 'uri', c.client_uri),
+    'redirect_uri', r.redirect_uri,
+    'redirect_host', substring(r.redirect_uri from '^[a-z][a-z0-9+.-]*://([^/?#]+)'),
+    'scope', r.scope,
+    'expires_at', r.expires_at,
+    'existing', case when g.id is null then null else jsonb_build_object(
+      'id', g.id, 'label', g.label, 'perms', to_jsonb(g.perms), 'scope', g.scope,
+      'created_at', g.created_at) end);
+end;
+$$;
+
+-- Godkjenner forespørselen: lager (eller oppdaterer) tilkoblingen og en
+-- engangskode, og returnerer adressen appen skal sende nettleseren til —
+-- klientens redirect med `code`, `state` og `iss` (RFC 9207).
+create or replace function public.mcp_auth_approve(p_id uuid, p_perms text[], p_scope jsonb,
+                                                   p_label text default null)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  uid uuid := auth.uid(); r public.mcp_auth_requests; c public.mcp_clients;
+  gid uuid; code text; v_scope jsonb; sep text;
+begin
+  if uid is null then raise exception 'ikke innlogget'; end if;
+  select * into r from public.mcp_auth_requests where id = p_id for update;
+  if not found or r.status <> 'pending' or r.expires_at < now() then
+    raise exception 'forespørselen er utløpt — start tilkoblingen på nytt fra assistenten'
+      using errcode = 'P0002';
+  end if;
+  if not public.mcp_perms_valid(p_perms) then raise exception 'ugyldige fullmakter'; end if;
+  v_scope := public.mcp_scope_clean(p_scope, uid);
+  select * into c from public.mcp_clients where id = r.client_id;
+
+  select id into gid from public.mcp_grants
+   where user_id = uid and client_id = r.client_id and revoked_at is null for update;
+  if gid is null then
+    insert into public.mcp_grants (user_id, client_id, label, perms, scope)
+    values (uid, r.client_id, left(coalesce(nullif(trim(p_label), ''), c.name, ''), 80),
+            p_perms, v_scope)
+    returning id into gid;
+  else
+    update public.mcp_grants
+       set perms = p_perms, scope = v_scope, updated_at = now(),
+           label = left(coalesce(nullif(trim(p_label), ''), label), 80)
+     where id = gid;
+  end if;
+
+  code := public.mcp_b64url(extensions.gen_random_bytes(32));
+  update public.mcp_auth_requests
+     set status = 'approved', user_id = uid, grant_id = gid,
+         code_hash = encode(extensions.digest(code, 'sha256'), 'hex'),
+         expires_at = now() + interval '2 minutes'
+   where id = r.id;
+
+  sep := case when position('?' in r.redirect_uri) > 0 then '&' else '?' end;
+  return jsonb_build_object('redirect',
+    r.redirect_uri || sep || 'code=' || code
+    || coalesce('&state=' || public.url_encode(r.state), '')
+    || '&iss=' || public.url_encode(public.mcp_issuer()),
+    'grant_id', gid);
+end;
+$$;
+
+create or replace function public.mcp_auth_deny(p_id uuid)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare uid uuid := auth.uid(); r public.mcp_auth_requests; sep text;
+begin
+  if uid is null then raise exception 'ikke innlogget'; end if;
+  select * into r from public.mcp_auth_requests where id = p_id for update;
+  if not found or r.status <> 'pending' then return jsonb_build_object('redirect', null); end if;
+  update public.mcp_auth_requests set status = 'denied', user_id = uid where id = r.id;
+  sep := case when position('?' in r.redirect_uri) > 0 then '&' else '?' end;
+  return jsonb_build_object('redirect',
+    r.redirect_uri || sep || 'error=access_denied'
+    || coalesce('&state=' || public.url_encode(r.state), '')
+    || '&iss=' || public.url_encode(public.mcp_issuer()));
+end;
+$$;
+
+-- ---- «KI-assistenter» under Konto ----
+
+create or replace function public.mcp_grants_list()
+returns jsonb language sql stable security definer set search_path = public as $$
+  select coalesce(jsonb_agg(jsonb_build_object(
+      'id', g.id, 'label', g.label, 'client_name', c.name, 'client_kind', c.kind,
+      'client_uri', c.client_uri,
+      'perms', to_jsonb(g.perms), 'scope', g.scope,
+      'created_at', g.created_at, 'updated_at', g.updated_at,
+      'last_used_at', g.last_used_at) order by g.created_at), '[]'::jsonb)
+  from public.mcp_grants g join public.mcp_clients c on c.id = g.client_id
+  where g.user_id = auth.uid() and g.revoked_at is null;
+$$;
+
+create or replace function public.mcp_grant_update(p_id uuid, p_perms text[], p_scope jsonb,
+                                                   p_label text default null)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare uid uuid := auth.uid(); v_scope jsonb;
+begin
+  if uid is null then raise exception 'ikke innlogget'; end if;
+  if not public.mcp_perms_valid(p_perms) then raise exception 'ugyldige fullmakter'; end if;
+  v_scope := public.mcp_scope_clean(p_scope, uid);
+  update public.mcp_grants
+     set perms = p_perms, scope = v_scope, updated_at = now(),
+         label = left(coalesce(nullif(trim(p_label), ''), label), 80)
+   where id = p_id and user_id = uid and revoked_at is null;
+  if not found then raise exception 'fant ikke tilkoblingen' using errcode = 'P0002'; end if;
+  return public.mcp_grants_list();
+end;
+$$;
+
+-- Frakobling: tilkoblingen markeres som tilbakekalt og ALLE tokenene slettes.
+-- Neste kall fra klienten får 401 — uansett hvor lenge tokenet ellers ville
+-- vært gyldig. Raden selv står (uten tokener) så aktivitetsloggen kan vise
+-- hvem som gjorde hva, og ryddes av `mcp_cleanup` etter 30 døgn.
+create or replace function public.mcp_grant_revoke(p_id uuid)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare uid uuid := auth.uid();
+begin
+  if uid is null then raise exception 'ikke innlogget'; end if;
+  update public.mcp_grants set revoked_at = now(), updated_at = now()
+   where id = p_id and user_id = uid and revoked_at is null;
+  delete from public.mcp_tokens where grant_id = p_id
+     and exists (select 1 from public.mcp_grants g where g.id = p_id and g.user_id = uid);
+  return public.mcp_grants_list();
+end;
+$$;
+
+create or replace function public.mcp_prefs_get()
+returns jsonb language sql stable security definer set search_path = public as $$
+  select coalesce((select jsonb_build_object(
+      'shopping_list', p.shopping_list, 'todo_list', p.todo_list,
+      'list_folder', p.list_folder, 'note_project', p.note_project,
+      'note_folder', p.note_folder, 'recipe_book', p.recipe_book,
+      'recipe_chapter', p.recipe_chapter, 'idea_category', p.idea_category,
+      'tz', p.tz, 'updated_at', p.updated_at)
+    from public.mcp_prefs p where p.user_id = auth.uid()), '{}'::jsonb);
+$$;
+
+-- Setter standardplasseringene. Bare nøklene som er med endres; `null`
+-- fjerner en plassering. Hver peker må være av riktig slag og LESBAR nå.
+create or replace function public.mcp_prefs_set(p jsonb)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  uid uuid := auth.uid();
+  k text; v uuid; ok boolean;
+begin
+  if uid is null then raise exception 'ikke innlogget'; end if;
+  if p is null or jsonb_typeof(p) <> 'object' then raise exception 'ugyldig'; end if;
+  insert into public.mcp_prefs (user_id) values (uid) on conflict (user_id) do nothing;
+  for k in select jsonb_object_keys(p) loop
+    if k = 'tz' then
+      if p ->> 'tz' is not null
+         and not exists (select 1 from pg_timezone_names where name = p ->> 'tz') then
+        raise exception 'ukjent tidssone';
+      end if;
+      update public.mcp_prefs set tz = p ->> 'tz' where user_id = uid;
+      continue;
+    end if;
+    if k not in ('shopping_list', 'todo_list', 'list_folder', 'note_project', 'note_folder',
+                 'recipe_book', 'recipe_chapter', 'idea_category') then
+      raise exception 'ukjent innstilling: %', k;
+    end if;
+    begin v := (p ->> k)::uuid; exception when others then raise exception 'ugyldig id for %', k; end;
+    if v is not null then
+      ok := case k
+        when 'shopping_list'  then public.can_read('card', v, uid)
+        when 'todo_list'      then public.can_read('card', v, uid)
+        when 'list_folder'    then public.can_read('group', v, uid)
+                                   and not (select is_cat from public.groups where id = v)
+        when 'note_project'   then public.can_read('note_project', v, uid)
+                                   and (select kind from public.note_projects where id = v) = 'note'
+        when 'note_folder'    then public.can_read('note_folder', v, uid)
+                                   and (select kind from public.note_folders where id = v) = 'note'
+        when 'recipe_book'    then public.can_read('note_project', v, uid)
+                                   and (select kind from public.note_projects where id = v) = 'recipe'
+        when 'recipe_chapter' then public.can_read('note_folder', v, uid)
+                                   and (select kind from public.note_folders where id = v) = 'recipe'
+        when 'idea_category'  then exists (select 1 from public.ideas
+                                            where id = v and owner_id = uid and is_cat)
+      end;
+      if not coalesce(ok, false) then
+        raise exception 'plasseringen finnes ikke eller er ikke tilgjengelig' using errcode = 'P0002';
+      end if;
+    end if;
+    execute format('update public.mcp_prefs set %I = $1, updated_at = now() where user_id = $2', k)
+      using v, uid;
+  end loop;
+  return public.mcp_prefs_get();
+end;
+$$;
+
+-- Aktiviteten, nyeste først. Angredataene selv forlater aldri databasen her —
+-- bare om raden KAN angres.
+create or replace function public.mcp_activity_list(p_limit integer default 50,
+                                                    p_before timestamptz default null)
+returns jsonb language sql stable security definer set search_path = public as $$
+  select coalesce(jsonb_agg(jsonb_build_object(
+      'id', a.id, 'grant_id', a.grant_id, 'client_label', a.client_label, 'tool', a.tool,
+      'summary', a.summary, 'objects', a.objects,
+      'undoable', a.undo is not null and a.undone_at is null and a.undo_of is null,
+      'undone_at', a.undone_at, 'undo_of', a.undo_of, 'created_at', a.created_at)
+      order by a.created_at desc), '[]'::jsonb)
+  from (select * from public.mcp_activity
+         where user_id = auth.uid()
+           and (p_before is null or created_at < p_before)
+           and created_at > now() - interval '30 days'
+         order by created_at desc
+         limit least(greatest(coalesce(p_limit, 50), 1), 200)) a;
+$$;
+
+-- Et objekt er slettet FOR GODT: angredataene som nevner det, og navnet det
+-- hadde, forsvinner fra historikken. Kalles av gravsteinstriggerne.
+create or replace function public.mcp_forget_object(p_id uuid)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  update public.mcp_activity
+     set undo = null,
+         objects = coalesce((select jsonb_agg(o) from jsonb_array_elements(objects) o
+                              where o ->> 'id' is distinct from p_id::text), '[]'::jsonb),
+         obj_ids = array_remove(obj_ids, p_id)
+   where obj_ids @> array[p_id];
+end;
+$$;
+
+-- Opprydding: utløpte forespørsler og tokener, historikk eldre enn 30 døgn,
+-- idempotensnøkler eldre enn ett døgn, tilbakekalte tilkoblinger etter 30
+-- døgn, og DCR-klienter som aldri ble tatt i bruk.
+create or replace function public.mcp_cleanup()
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  delete from public.mcp_auth_requests where expires_at < now() - interval '1 day';
+  delete from public.mcp_tokens where expires_at < now() - interval '1 day';
+  delete from public.mcp_confirmations where expires_at < now() - interval '1 day';
+  delete from public.mcp_request_log where created_at < now() - interval '1 day';
+  delete from public.mcp_rate where window_start < now() - interval '1 day';
+  delete from public.mcp_activity where created_at < now() - interval '30 days';
+  delete from public.mcp_grants where revoked_at < now() - interval '30 days';
+  delete from public.mcp_clients c
+   where c.kind = 'dcr' and c.created_at < now() - interval '7 days'
+     and not exists (select 1 from public.mcp_grants g where g.client_id = c.id)
+     and not exists (select 1 from public.mcp_auth_requests r where r.client_id = c.id);
+end;
+$$;
+
+do $$
+begin
+  if exists (select 1 from pg_extension where extname = 'pg_cron') then
+    perform cron.schedule('huskis-mcp-cleanup', '17 * * * *', 'select public.mcp_cleanup()');
+  end if;
+exception when others then
+  raise warning 'kjøreplanen: fikk ikke lagt inn huskis-mcp-cleanup: %', sqlerrm;
+end $$;
+
+-- ------------------------------------------------------------
 -- 10. import_doc(p_doc) — migrering av dagens (lokale) doc inn som
 --     den innloggede brukerens egne data. Klienten normaliserer
 --     doc-et først (samme migreringssteg som i dag) og sender
@@ -9995,6 +10506,15 @@ begin
     'public.reminder_snooze(uuid, bigint)',
     'public.reminder_list(text, uuid)',
     'public.reminder_delivery_status()',
+    'public.mcp_auth_request_get(uuid)',
+    'public.mcp_auth_approve(uuid, text[], jsonb, text)',
+    'public.mcp_auth_deny(uuid)',
+    'public.mcp_grants_list()',
+    'public.mcp_grant_update(uuid, text[], jsonb, text)',
+    'public.mcp_grant_revoke(uuid)',
+    'public.mcp_prefs_get()',
+    'public.mcp_prefs_set(jsonb)',
+    'public.mcp_activity_list(integer, timestamptz)',
     'public.native_fetch_key(text, text)'
   ] loop
     execute format('revoke execute on function %s from public, anon', fn);
@@ -10088,6 +10608,18 @@ revoke all on function public.recipe_public_items(uuid, uuid) from public, anon,
 revoke all on function public.purge_expired_trash(uuid) from public, anon, authenticated;
 revoke all on function public.trash_retention(uuid) from public, anon, authenticated;
 revoke all on function public.trash_retention_default() from public, anon, authenticated;
+-- KI-assistentene (seksjon 9i): tabellene er låst for klientrollene, og
+-- hjelpefunksjonene er interne — appen når dem bare gjennom RPC-ene over.
+revoke all on public.mcp_clients, public.mcp_grants, public.mcp_auth_requests,
+              public.mcp_tokens, public.mcp_prefs, public.mcp_activity,
+              public.mcp_confirmations, public.mcp_request_log, public.mcp_rate
+  from public, anon, authenticated;
+revoke all on function public.mcp_issuer() from public, anon, authenticated;
+revoke all on function public.mcp_b64url(bytea) from public, anon, authenticated;
+revoke all on function public.mcp_perms_valid(text[]) from public, anon, authenticated;
+revoke all on function public.mcp_scope_clean(jsonb, uuid) from public, anon, authenticated;
+revoke all on function public.mcp_forget_object(uuid) from public, anon, authenticated;
+revoke all on function public.mcp_cleanup() from public, anon, authenticated;
 -- DEN ENE funksjonen anon får kalle: lesingen bak en offentlig lenke. Den
 -- sjekker nøkkelen selv og svarer null på alt annet (seksjon 9f).
 revoke all on function public.recipe_public_get(text) from public;

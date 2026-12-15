@@ -271,6 +271,83 @@
       .filter(function (s) { return s; }).join(' ');
   }
 
+  /* ---------------- Summering på tvers av oppskrifter ----------------
+     «Hva trenger jeg til disse tre middagene?» Like ingredienser legges
+     sammen — men BARE når enhetene faktisk kan regnes om til hverandre:
+     vekt med vekt, volum med volum, stykk med stykk, og ellers bare nøyaktig
+     samme enhet. «2 dl melk» og «1 boks melk» blir to linjer, aldri én gal.
+     Navnet må være det SAMME (store/små bokstaver og mellomrom ses bort fra);
+     «tomat» og «tomater» slås aldri sammen på gjetning. En mengde som ikke er
+     et tall («en klype», «etter smak») summeres aldri, men tas med én gang. */
+  var UNIT_DIM = {
+    mg: ['m', 0.001], g: ['m', 1], gr: ['m', 1], gram: ['m', 1], hg: ['m', 100], kg: ['m', 1000],
+    oz: ['m', 28.3495], lb: ['m', 453.592], lbs: ['m', 453.592],
+    ml: ['v', 1], cl: ['v', 10], dl: ['v', 100], l: ['v', 1000], liter: ['v', 1000],
+    krm: ['v', 1], ts: ['v', 5], tsk: ['v', 5], ss: ['v', 15], spsk: ['v', 15],
+    tsp: ['v', 4.92892], tbsp: ['v', 14.7868], cup: ['v', 236.588], cups: ['v', 236.588],
+    pint: ['v', 473.176], quart: ['v', 946.353], gallon: ['v', 3785.41],
+    '': ['n', 1], stk: ['n', 1], pcs: ['n', 1],
+  };
+  var UNIT_SINGULAR = { kopper: 'kopp', pakker: 'pakke', bokser: 'boks', klyper: 'klype', never: 'neve',
+    skiver: 'skive', cloves: 'clove', cans: 'can', slices: 'slice', sticks: 'stick' };
+  function unitKey(u) {
+    var k = String(u || '').toLowerCase().replace(/\.$/, '').trim();
+    return UNIT_SINGULAR[k] || k;
+  }
+  // Visningsenheten for en sum i grunnenheten (gram, milliliter, stykk).
+  function niceUnit(dim, base, units) {
+    if (units.length === 1) return units[0];
+    if (dim === 'm') return base >= 1000 ? 'kg' : 'g';
+    if (dim === 'v') return base >= 1000 ? 'l' : base >= 100 ? 'dl' : 'ml';
+    return units.indexOf('stk') > -1 ? 'stk' : '';
+  }
+  function aggregateIngredients(lines, dec) {
+    var groups = {}, order = [];
+    (lines || []).forEach(function (l) {
+      if (!l) return;
+      var name = String(l.t || '').trim();
+      var nameKey = name.toLowerCase().replace(/\s+/g, ' ');
+      var u = unitKey(l.u);
+      var info = l.q != null ? UNIT_DIM[u] : null;
+      var key = nameKey + '\u0000' + (l.q == null ? 'qs:' + String(l.qs || '').toLowerCase()
+        : info ? 'dim:' + info[0] : 'unit:' + u);
+      var g = groups[key];
+      if (!g) {
+        g = groups[key] = { name: name, dim: info ? info[0] : null, unit: u, lo: 0, hi: 0, range: false,
+          qs: l.q == null ? String(l.qs || '') : null, units: [], from: [], frac: !!l.f };
+        order.push(key);
+      }
+      if (l.q != null) {
+        var k = info ? info[1] : 1;
+        g.lo += l.q * k;
+        g.hi += (l.q2 != null ? l.q2 : l.q) * k;
+        if (l.q2 != null) g.range = true;
+        if (g.units.indexOf(u) === -1) g.units.push(u);
+        g.frac = g.frac && !!l.f;
+      }
+      if (l.from && g.from.indexOf(l.from) === -1) g.from.push(l.from);
+    });
+    return order.map(function (key) {
+      var g = groups[key];
+      var out = { name: g.name, from: g.from };
+      if (g.qs != null) {
+        out.text = [g.qs, g.name].filter(function (s) { return s; }).join(' ');
+        return out;
+      }
+      var unit = g.dim ? niceUnit(g.dim, g.hi, g.units) : g.unit;
+      var k = g.dim && UNIT_DIM[unit] ? UNIT_DIM[unit][1] : 1;
+      var line = { q: g.lo / k, q2: g.range ? g.hi / k : null, f: g.frac && g.units.length === 1 ? 1 : 0, qs: '', u: unit, t: g.name };
+      out.amount = line.q;
+      if (line.q2 != null) out.amount_to = line.q2;
+      out.unit = unit;
+      // En sum er alltid et regnestykke: vises avrundet («333 g»), som en skalert mengde.
+      var amt = formatNumber(line.q, !!line.f, true, dec)
+        + (line.q2 != null ? '–' + formatNumber(line.q2, !!line.f, true, dec) : '');
+      out.text = [amt, unit, g.name].filter(function (x) { return x; }).join(' ');
+      return out;
+    });
+  }
+
   /* ---------------- Underinndelingene ----------------
      Alle operasjonene MUTERER dokumentet de får og returnerer det de berører,
      slik at kalleren kan lagre én gang. `sec` er 'ing' eller 'step'. */
@@ -846,6 +923,7 @@
     parseAmount: parseAmount, parseIngredientLine: parseIngredientLine, isUnit: isUnit,
     formatNumber: formatNumber, formatAmount: formatAmount, amountInputText: amountInputText,
     ingredientText: ingredientText, scaleFactor: scaleFactor,
+    aggregateIngredients: aggregateIngredients,
     addLine: addLine, updateLine: updateLine, removeLine: removeLine, moveLine: moveLine,
     isEmptyLine: isEmptyLine,
     addSub: addSub, renameSub: renameSub, moveSub: moveSub,

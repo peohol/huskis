@@ -28,6 +28,14 @@
       "statusCode": 308
     }
   ],
+  "rewrites": [
+    { "source": "/mcp", "destination": "https://bmkynefxgklxzcofflqu.supabase.co/functions/v1/mcp" },
+    { "source": "/oauth/:path*", "destination": "https://bmkynefxgklxzcofflqu.supabase.co/functions/v1/mcp/oauth/:path*" },
+    { "source": "/.well-known/oauth-protected-resource", "destination": "https://bmkynefxgklxzcofflqu.supabase.co/functions/v1/mcp/.well-known/oauth-protected-resource" },
+    { "source": "/.well-known/oauth-protected-resource/:path*", "destination": "https://bmkynefxgklxzcofflqu.supabase.co/functions/v1/mcp/.well-known/oauth-protected-resource/:path*" },
+    { "source": "/.well-known/oauth-authorization-server", "destination": "https://bmkynefxgklxzcofflqu.supabase.co/functions/v1/mcp/.well-known/oauth-authorization-server" },
+    { "source": "/.well-known/oauth-authorization-server/:path*", "destination": "https://bmkynefxgklxzcofflqu.supabase.co/functions/v1/mcp/.well-known/oauth-authorization-server/:path*" }
+  ],
   "headers": [
     {
       "source": "/(.*)",
@@ -106,6 +114,14 @@
     },
     {
       "source": "/recipe-core.js",
+      "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }]
+    },
+    {
+      "source": "/note-core.js",
+      "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }]
+    },
+    {
+      "source": "/schedule-core.js",
       "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }]
     },
     {

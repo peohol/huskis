@@ -43,7 +43,9 @@ utenfor migreringen og produksjonsdeployen.
                  ↓ needs                 (read-only transaksjon mot produksjon)
                  ├───────────────→ 3a. stempel (etter en migrering)
                  ├───────────────→ 3b. pushfunksjon (VED SIDEN AV, ikke en port)
-                 ↓ needs                    supabase functions deploy push-send
+                 │                          supabase functions deploy push-send
+                 ├───────────────→ 3c. mcpfunksjon (VED SIDEN AV, ikke en port)
+                 ↓ needs                    supabase functions deploy mcp
 4. deploy      preflight mot Vercels API → OTA-bundle (bygget + signert)
                → vercel deploy --prod   — bare når appen er endret
 ```
@@ -58,6 +60,7 @@ kan ha feilet, blitt avbrutt eller hoppet over et ledd:
 |---|---|---|
 | Migrering | stempelet `database` i produksjonsdatabasen: fingeravtrykket (sha256) av `setup.sql` + `users-and-sharing.sql` fra siste migrering som både ble fullført OG besto smoke-testen | fingeravtrykket av filene i commiten er et annet, eller stempelet mangler eller ikke kan leses |
 | Pushfunksjonen | stempelet `push-send`: fingeravtrykket av `supabase/functions/push-send/` fra siste vellykkede publisering | funksjonen er endret, eller stempelet mangler eller ikke kan leses |
+| MCP-serveren | stempelet `mcp`: fingeravtrykket av `supabase/functions/mcp/` (uten `test/` og den genererte `shared/`) + de delte reglene den kjører (`recipe-core.js`, `note-core.js`, `schedule-core.js`, Yjs) | serveren eller en delt regel er endret, eller stempelet mangler eller ikke kan leses |
 | Deploy | `commit` i `https://huskis.no/version.json` | noe som påvirker den kjørende appen er endret siden den commiten, eller den ikke kan leses / ikke finnes i historikken |
 | Smoke-test | — | når noe av det over kjøres |
 | Tester | se [`ci-og-testomfang.md`](ci-og-testomfang.md#etter-merge) | når noe skal ut; fullt omfang når databasen migreres |
@@ -66,7 +69,7 @@ Stemplene ligger i `huskis_drift.installert`, skrevet av
 `supabase/drift-stempel.sql` — et eget skjema utenfor appens, uten tilgang for
 `anon`/`authenticated` og ikke eksponert gjennom API-et. Planen leser dem i en
 read only-transaksjon. Et stempel skrives bare ETTER en verifisert
-installasjon: `push-send` av pushfunksjonsjobben etter en faktisk publisering,
+installasjon: `push-send` og `mcp` av funksjonsjobbene etter en faktisk publisering,
 og `database` i to steg:
 
 1. Migreringsjobben sletter `database`-stempelet FØR SQL-en kjøres, og
@@ -168,6 +171,22 @@ Migreringen kjøres når skjemaet i commiten ikke er bekreftet installert (ledd
 git-historikken, så en betingelse som ikke kjørte kan ikke etterlate skjemaet
 bak: uten et stempel som stemmer, migreres det. Smoke-testen kjører uansett før
 alt som når produksjon.
+
+
+### Ledd 3c: MCP-serveren
+
+Edge-funksjonen `mcp` er serveren KI-assistenter kobler seg til
+([`mcp.md`](mcp.md)), nådd på `https://huskis.no/mcp` gjennom rewrites i
+`vercel.json`. Den bruker tabellene og RPC-ene migreringen lager og deployes
+derfor etter smoke-testen — og av samme grunn som pushfunksjonen er den
+**ikke en port for ledd 4**: appen virker uten den.
+
+Jobben bygger først `shared/` (`bygg-delt.mjs` pakker appens delte regler inn
+som moduler), deployer med `--no-verify-jwt` (klientene sender Huskis' egne
+OAuth-tokener, som funksjonen sjekker selv), sjekker at metadataen svarer med
+utsteder `https://huskis.no`, og stempler `mcp`. Feil utsteder er rødt: da er
+`app_config.app_url` feil, og ingen klient ville godtatt tokenene. Samme
+secrets og samme stille hopp som ledd 3b.
 
 ### Hvorfor migrering og deploy aldri kjører parallelt
 
@@ -435,8 +454,8 @@ pågående release.
 | `VERCEL_ORG_ID` | `.vercel/project.json` etter `vercel link` | deploy |
 | `VERCEL_PROJECT_ID` | samme fil | deploy |
 | `OTA_SIGNING_KEY` | privat RSA-nøkkel, PKCS#8 PEM (`openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096`). Den offentlige halvdelen står som `publicKey` i `capacitor.config.json` og er pakket inn i APK-en | deploy (OTA-signeringen) |
-| `SUPABASE_ACCESS_TOKEN` | Supabase → Account → Access Tokens | pushfunksjon (**valgfri**) |
-| `SUPABASE_PROJECT_REF` | prosjekt-ref-en fra Supabase-URL-en | pushfunksjon (**valgfri**) |
+| `SUPABASE_ACCESS_TOKEN` | Supabase → Account → Access Tokens | pushfunksjon, mcpfunksjon (**valgfri**) |
+| `SUPABASE_PROJECT_REF` | prosjekt-ref-en fra Supabase-URL-en | pushfunksjon, mcpfunksjon (**valgfri**) |
 
 Mangler en av de fem første, feiler jobben med en eksplisitt melding om hvilken
 — den feiler ALDRI stille videre til neste ledd. De to siste er unntaket, og

@@ -41,6 +41,7 @@ $PSQL --no-psqlrc --echo-errors -f tests/test-push.sql
 $PSQL --no-psqlrc --echo-errors -f tests/test-sessions.sql
 $PSQL --no-psqlrc --echo-errors -f tests/test-native-notif.sql
 $PSQL --no-psqlrc --echo-errors -f tests/test-reminders.sql
+$PSQL --no-psqlrc --echo-errors -f tests/test-mcp.sql
 $PSQL --no-psqlrc --echo-errors -f tests/test-native-fetch.sql
 
 # Låsen i push_subscribe() kan ikke bevises fra ÉN databaseøkt: den handler om

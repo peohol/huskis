@@ -42,6 +42,7 @@ hånd når noen ber om det (Actions → «Tester» → «Run workflow» er allti
 | Capacitor, `android/`, npm-tooling | `node tests/capacitor-android.test.js` + `node tests/build-version.test.js`, og Android debug-APK-workflowen |
 | De native varslene på en ekte enhet | `node tests/android-alarm-queue.test.js` + enhetsrunden `node tests/android-device.js` (krever en tilkoblet enhet; CI kjører den på en emulator) |
 | Sikkerhetsheadere, CSP, tredjepartsressurser | `node tests/security-headers.test.js` + `node tests/csp-enforced.test.js` |
+| MCP-serveren (`supabase/functions/mcp/`) eller en regel den deler (`recipe-core.js`, `note-core.js`, `schedule-core.js`) | `supabase/functions/mcp/test/kjor.sh` (Deno mot lokal PostgreSQL) + `supabase/tests/test-mcp.sql`; UI-et `tests/ai-assistants.test.js` — [`mcp.md`](mcp.md) |
 | Releaseprosessen og CI (workflows, `.github/scripts/`, `vercel.json`, smoke-test) | `node tests/release-pipeline.test.js` + `node tests/ci-omfang.test.js` + `node tests/db-contract.test.js`, og SQL-suiten hvis `smoke-test.sql` eller `drift-stempel.sql` er endret |
 
 Regnestykker og faglige regler (porsjonsskalering og mengder, datoer, tidssoner
@@ -64,7 +65,8 @@ filer kan aldri gi færre kontroller.
 | En fil bare den offentlige oppskriftssiden laster (`recipe-public.js`, `oppskrift.html`) | hurtigsjekkene, testene som åpner den siden, bygget |
 | Én testfil, eller en testhjelper | testen selv / testene som bruker hjelperen |
 | SQL-testene eller `smoke-test.sql` | hurtigsjekkene, SQL-suiten |
-| Pushfunksjonen (`supabase/functions/`) | hurtigsjekkene (som kjører kryptografien og autentiseringen) |
+| Pushfunksjonen (`supabase/functions/push-send/`) | hurtigsjekkene (som kjører kryptografien og autentiseringen) |
+| MCP-serveren (`supabase/functions/mcp/`) | hurtigsjekkene, SQL-jobben (som også kjører serverens Deno-tester). Delte regler (`recipe-core.js`, `note-core.js`, `schedule-core.js`, Yjs) gir i tillegg SQL-jobben |
 | Mobilskallet, `build.js`, `vercel.json` | hurtigsjekkene, bygget og de nettlesertestene som nevner fila — ikke hele nettlesersuiten: den kjører mot en lokal server uten Vercels headere og byggsteg, så den kan ikke se disse filene. Headerne dekkes av `security-headers`, bygget av `build-version` (begge hurtigsjekker). Android-workflowene har egne stifiltre |
 | **Databaseskjema og tilgangskontroll** (`setup.sql`, `users-and-sharing.sql`) | **alt** |
 | **Test- og utrullingsløpet selv** (`ci.yml`, `release.yml`, `.github/scripts/`, `run-all.sh`, `shard.js`, `drift-stempel.sql`) | **alt** |

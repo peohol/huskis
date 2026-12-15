@@ -1,0 +1,16 @@
+{
+  "nodeModulesDir": "none",
+  "compilerOptions": {
+    "noImplicitAny": false
+  },
+  "lint": {
+    "rules": {
+      "exclude": [
+        "no-explicit-any"
+      ]
+    }
+  },
+  "imports": {
+    "postgres": "npm:postgres@3.4.7"
+  }
+}

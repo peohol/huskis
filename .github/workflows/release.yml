@@ -8,8 +8,8 @@ name: Release
 #                    · databasen: fingeravtrykket av skjemafilene mot
 #                      stempelet fra siste verifiserte migrering
 #                      (supabase/drift-stempel.sql)
-#                    · pushfunksjonen: mot stempelet fra siste vellykkede
-#                      publisering
+#                    · pushfunksjonen og MCP-serveren: mot stemplene fra
+#                      siste vellykkede publisering
 #                    · frontenden: commit-en i https://huskis.no/version.json
 #                  Ukjent eller uleselig tilstand → alt kjøres.
 #   1. tester    — ci.yml med omfanget endringen krever, eller INGEN nye
@@ -56,7 +56,8 @@ name: Release
 #
 # Valgfrie secrets (uten dem hoppes jobben over, og releasen er fortsatt grønn):
 #   SUPABASE_ACCESS_TOKEN — Supabase → Account → Access Tokens. Brukes kun til
-#                      å deploye Edge-funksjonen `push-send` (web push-senderen).
+#                      å deploye Edge-funksjonene `push-send` (web push-senderen)
+#                      og `mcp` (serveren for KI-assistenter).
 #   SUPABASE_PROJECT_REF — prosjekt-ref-en fra Supabase-URL-en.
 #                      Se docs/varsler.md og TODO.md.
 # ============================================================
@@ -137,6 +138,7 @@ jobs:
     outputs:
       migrer: ${{ steps.plan.outputs.migrer }}
       push: ${{ steps.plan.outputs.push }}
+      mcp: ${{ steps.plan.outputs.mcp }}
       deploy: ${{ steps.plan.outputs.deploy }}
       smoke: ${{ steps.plan.outputs.smoke }}
       test_hopp_over: ${{ steps.plan.outputs.test_hopp_over }}
@@ -145,6 +147,7 @@ jobs:
       test_grunn: ${{ steps.plan.outputs.test_grunn }}
       fp_database: ${{ steps.plan.outputs.fp_database }}
       fp_push: ${{ steps.plan.outputs.fp_push }}
+      fp_mcp: ${{ steps.plan.outputs.fp_mcp }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -425,6 +428,86 @@ jobs:
         run: |
           psql "$SUPABASE_DB_URL" -X -v ON_ERROR_STOP=1 -v handling=installert \
             -v komponent=push-send -v fingeravtrykk="$FINGERAVTRYKK" -v commit="$COMMIT" \
+            -v kjoring="$KJORING" -f supabase/drift-stempel.sql
+
+  # ---- 3c. MCP-serveren for KI-assistenter ----------------------------
+  #
+  # Edge-funksjonen `mcp` (docs/mcp.md) er serveren ChatGPT, Claude og andre
+  # assistenter kobler seg til på https://huskis.no/mcp (vercel.json sender
+  # adressen videre hit). Den bruker tabellene og RPC-ene migreringen lager,
+  # og deployes derfor etter smoke-testen — som pushfunksjonen, og av samme
+  # grunn er den ikke en port for frontenden: appen virker uten den.
+  #
+  # Funksjonen bruker appens egne regler (recipe-core.js, note-core.js,
+  # schedule-core.js og Yjs). `bygg-delt.mjs` gjør dem importerbare FØR
+  # publiseringen; fingeravtrykket i planen dekker dem også, så en endring i
+  # en delt regel publiserer funksjonen på nytt.
+  #
+  # `--no-verify-jwt`: MCP-klientene sender Huskis' egne OAuth-tokener (ikke
+  # Supabase-JWT-er), og metadata-adressene er offentlige. Funksjonen sjekker
+  # tokenet selv for hvert kall, og appens /api/undo sjekker brukerens
+  # Supabase-innlogging mot Auth (lib/appapi.ts).
+  mcpfunksjon:
+    name: MCP-server for KI-assistenter (Supabase Edge Function)
+    needs: [plan, smoke]
+    if: >-
+      !cancelled()
+      && needs.plan.result == 'success'
+      && needs.smoke.result == 'success'
+      && needs.plan.outputs.mcp == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Deploy mcp
+        id: mcp
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SUPABASE_ACCESS_TOKEN" ] || [ -z "$SUPABASE_PROJECT_REF" ]; then
+            echo "::warning::SUPABASE_ACCESS_TOKEN/SUPABASE_PROJECT_REF er ikke satt — MCP-serveren ble ikke deployet."
+            exit 0
+          fi
+          node supabase/functions/mcp/bygg-delt.mjs
+          npx --yes supabase@2.60.0 functions deploy mcp \
+            --no-verify-jwt \
+            --project-ref "$SUPABASE_PROJECT_REF"
+          echo "publisert=true" >> "$GITHUB_OUTPUT"
+
+      # Svarer den publiserte funksjonen, og med riktig utsteder? Feil
+      # utsteder betyr at app_config.app_url ikke er huskis.no — da vil ingen
+      # klient godta tokenene, og det skal være rødt, ikke stille.
+      - name: Sjekk at serveren svarer
+        if: steps.mcp.outputs.publisert == 'true'
+        env:
+          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          set -euo pipefail
+          for forsok in 1 2 3 4 5 6; do
+            if meta=$(curl -fsS --max-time 15 "https://${SUPABASE_PROJECT_REF}.supabase.co/functions/v1/mcp/.well-known/oauth-authorization-server"); then
+              break
+            fi
+            sleep 10
+          done
+          echo "$meta" | node -e 'const m=JSON.parse(require("fs").readFileSync(0,"utf8")); if (m.issuer!=="https://huskis.no") { console.error("feil utsteder: "+m.issuer); process.exit(1); } console.log("utsteder "+m.issuer+" OK");'
+
+      - name: Registrer den publiserte funksjonen
+        if: steps.mcp.outputs.publisert == 'true'
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          FINGERAVTRYKK: ${{ needs.plan.outputs.fp_mcp }}
+          COMMIT: ${{ github.sha }}
+          KJORING: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          psql "$SUPABASE_DB_URL" -X -v ON_ERROR_STOP=1 -v handling=installert \
+            -v komponent=mcp -v fingeravtrykk="$FINGERAVTRYKK" -v commit="$COMMIT" \
             -v kjoring="$KJORING" -f supabase/drift-stempel.sql
 
   # ---- 4. Produksjonsdeploy -------------------------------------------
