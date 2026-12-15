@@ -1,0 +1,274 @@
+// Felles byggeklosser for verktøyene: oppslag med tydelige feil, plassering
+// (pos), standardplasseringer, tid i brukerens tidssone, fullmakter per
+// operasjon og «hvem får se dette» når noe flyttes.
+import type { Ctx } from '../mcp.ts';
+import type { ExtType, Model, Obj, Row, Table } from '../model.ts';
+import { S } from '../shared.ts';
+import { fail, isUuid } from '../util.ts';
+
+// ---------------------------------------------------------------- skjema-fragmenter
+
+export const ID = { type: 'string', description: 'Id fra et tidligere svar (uuid).' };
+export const REQUEST_ID = {
+  type: 'string',
+  description: 'Valgfri. Samme request_id = samme forespørsel: et nytt forsøk etter et tidsavbrudd gjør ikke jobben to ganger. Like kall innen 60 sekunder regnes uansett som et nytt forsøk; send en ny request_id hvis du MENER å gjenta.',
+};
+export const CONFIRM = {
+  type: 'string',
+  description: 'Bare etter at et tidligere svar hadde status «confirmation_required» OG brukeren har sagt ja: send confirm_token derfra, med ellers like argumenter.',
+};
+export const TIME = {
+  type: ['string', 'null'],
+  description: "Lokal veggtid i brukerens tidssone: 'YYYY-MM-DD' (hele dagen) eller 'YYYY-MM-DDTHH:MM'. null fjerner tiden.",
+};
+
+export const mutating = { readOnlyHint: false, openWorldHint: false };
+
+// ---------------------------------------------------------------- oppslag
+
+export const TABLE_OF: Record<ExtType, Table> = {
+  area: 'universe', folder_category: 'group', folder: 'group', list: 'card', item_category: 'item', item: 'item',
+  idea_category: 'idea', idea: 'idea', shelf: 'note_project', notebook: 'note_folder', note: 'note',
+  cookbook: 'note_project', chapter: 'note_folder', recipe: 'note',
+};
+
+export const TYPE_LABEL: Record<ExtType, string> = {
+  area: 'område', folder_category: 'mappekategori', folder: 'mappe', list: 'liste', item_category: 'kategori',
+  item: 'listepunkt', idea_category: 'idékategori', idea: 'idé', shelf: 'bokhylle', notebook: 'notatbok',
+  note: 'notat', cookbook: 'kokebok', chapter: 'kapittel', recipe: 'oppskrift',
+};
+
+/** Et synlig objekt av en av de gitte typene, ellers en forståelig feil. */
+export function need(m: Model, id: unknown, types?: ExtType[], opts: { allowDead?: boolean } = {}): Obj {
+  if (!isUuid(id)) fail('invalid', 'Ugyldig id. Bruk en id fra et tidligere svar (search, get_overview eller get_content).');
+  const o = m.get(id);
+  if (!o) fail('not_found', 'Fant ikke objektet, eller denne tilkoblingen har ikke tilgang til det.');
+  if (types && !types.includes(o!.type)) {
+    fail('wrong_type', `Forventet ${types.map((t) => TYPE_LABEL[t]).join(' eller ')}, men dette er ${TYPE_LABEL[o!.type]} («${o!.name}»).`);
+  }
+  if (o!.dead && !opts.allowDead) {
+    fail('in_trash', `«${o!.name}» ligger i søppelkassen. Gjenopprett det med restore_content først.`);
+  }
+  return o!;
+}
+
+/** Fullmakten en operasjon trenger, og delt innhold krever i tillegg `shared` (sjekket av synligheten). */
+export function needPerm(ctx: Ctx, perm: 'create' | 'edit' | 'delete') { ctx.need(perm); }
+
+// ---------------------------------------------------------------- posisjoner (fraksjonsindeksering som appen)
+
+export function between(a: number | null, b: number | null): number {
+  if (a == null && b == null) return 0;
+  if (a == null) return b! - 1;
+  if (b == null) return a + 1;
+  return (a + b) / 2;
+}
+
+/** Søsknene et nytt/flyttet objekt skal sorteres blant (levende, uansett synlighet). */
+export function siblings(m: Model, table: Table, parent: string | null, cat: string | null): Row[] {
+  const d = m.doc;
+  const live = (r: Row) => !r.trashed;
+  switch (table) {
+    case 'item': return (d.items || []).filter((r: Row) => r.home === parent && (r.cat || null) === cat && live(r));
+    case 'card': return (d.cards || []).filter((r: Row) => r.group === parent && live(r));
+    case 'group': return (d.groups || []).filter((r: Row) => r.uni === parent && (r.cat || null) === cat && live(r));
+    case 'idea': return (d.ideas || []).filter((r: Row) => (r.cat || null) === cat && live(r));
+    case 'note_folder': return (d.noteFolders || []).filter((r: Row) => r.project === parent && live(r));
+    case 'note': return (d.notes || []).filter((r: Row) => (r.folder || null) === (cat) && r.project === parent && live(r));
+    case 'universe': return (d.universes || []).filter(live);
+    case 'note_project': return (d.noteProjects || []).filter(live);
+  }
+}
+
+/**
+ * Posisjon i en søskenrekke. `position`: 'end' (standard), 'start', et tall
+ * (0 = først), eller { before | after: id }.
+ */
+export function posIn(rows: Row[], position: unknown, selfId?: string): number {
+  const sorted = rows.filter((r) => r.id !== selfId).sort((a, b) => (a.pos || 0) - (b.pos || 0) || (a.id < b.id ? -1 : 1));
+  const p = sorted.map((r) => Number(r.pos || 0));
+  let idx = sorted.length;
+  if (position === 'start' || position === 0) idx = 0;
+  else if (typeof position === 'number') idx = Math.max(0, Math.min(sorted.length, Math.floor(position)));
+  else if (position && typeof position === 'object') {
+    const ref = (position as Row).before || (position as Row).after;
+    const i = sorted.findIndex((r) => r.id === ref);
+    if (i < 0) fail('not_found', 'Fant ikke naboen det skulle plasseres ved, i samme beholder.');
+    idx = (position as Row).before ? i : i + 1;
+  }
+  return between(idx > 0 ? p[idx - 1] : null, idx < p.length ? p[idx] : null);
+}
+
+export const POSITION = {
+  description: "Plassering: 'end' (standard), 'start', en indeks (0 = først), eller {\"before\": id} / {\"after\": id}.",
+  anyOf: [
+    { type: 'string', enum: ['start', 'end'] },
+    { type: 'integer', minimum: 0 },
+    { type: 'object', properties: { before: { type: 'string' }, after: { type: 'string' } } },
+  ],
+};
+
+// ---------------------------------------------------------------- tid i brukerens tidssone
+
+export async function userTz(ctx: Ctx): Promise<string> {
+  const m = await ctx.model();
+  const prefs = await getPrefs(ctx);
+  return prefs.tz || m.doc.notify_prefs?.tz || 'Europe/Oslo';
+}
+
+/** «Nå» som veggtid i tidssonen, uttrykt i serverens (UTC) millisekunder — samme skala som S.timeMs. */
+export function wallNowMs(tz: string, at = new Date()): number {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+    timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  }).formatToParts(at).map((p) => [p.type, p.value]));
+  return Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute, +parts.second);
+}
+
+export const wallToday = (tz: string) => new Date(wallNowMs(tz)).toISOString().slice(0, 10);
+
+/**
+ * Normaliserer en tidsverdi fra agenten til appens format. Tar også imot
+ * ISO med sekunder eller tidssone (regnes om til brukerens veggtid).
+ */
+export function normTime(v: unknown, tz: string): string | null | undefined {
+  if (v === undefined) return undefined;
+  if (v === null || v === '') return null;
+  const s = String(v).trim();
+  let m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (m) return validDate(s) ? s : fail('invalid_time', `Ugyldig dato: ${s}`);
+  m = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?$/.exec(s);
+  if (m) {
+    if (!validDate(m[1]) || +m[2] > 23 || +m[3] > 59) fail('invalid_time', `Ugyldig tid: ${s}`);
+    return `${m[1]}T${m[2]}:${m[3]}`;
+  }
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/.test(s)) {
+    const d = new Date(s);
+    if (isNaN(d.getTime())) fail('invalid_time', `Ugyldig tid: ${s}`);
+    const w = new Date(wallNowMs(tz, d));
+    return w.toISOString().slice(0, 16);
+  }
+  return fail('invalid_time', `Ugyldig tid «${s}». Bruk 'YYYY-MM-DD' eller 'YYYY-MM-DDTHH:MM' (lokal tid).`);
+}
+
+function validDate(s: string): boolean {
+  const [y, mo, d] = s.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d && y >= 1900 && y <= 2200;
+}
+
+/**
+ * Den harde fristinvarianten (docs/scheduling.md), med appens egen kode:
+ * et barn kan ikke få senere frist enn en forelder, og en forelder kan ikke
+ * flyttes foran et barns frist. `card` er listen i appens form (med items).
+ */
+export function checkDue(card: Row, obj: Row, due: string | null) {
+  if (due == null) return;
+  const c = S.dueConflict(card, obj, due);
+  if (!c) return;
+  const name = c.obj.title ?? c.obj.text ?? '';
+  if (c.dir === 'parent') {
+    fail('due_conflict', `Fristen kan ikke være senere enn fristen til ${c.kind === 'category' ? 'kategorien' : 'listen'} «${name}» (${c.obj.due}). Flytt den fristen først, eller velg en tidligere frist.`,
+      { limit: c.obj.due, limited_by: c.obj.id });
+  }
+  fail('due_conflict', `Fristen kan ikke være tidligere enn fristen til «${name}» (${c.obj.due}), som ligger inni. Flytt den først.`,
+    { blocking: c.obj.id, blocking_due: c.obj.due });
+}
+
+// ---------------------------------------------------------------- standardplasseringer
+
+export async function getPrefs(ctx: Ctx): Promise<Row> {
+  const r = await ctx.t`select public.mcp_prefs_get() as p`;
+  return r[0].p || {};
+}
+
+export const PREF_TYPES: Record<string, ExtType[]> = {
+  shopping_list: ['list'], todo_list: ['list'], list_folder: ['folder'],
+  note_project: ['shelf'], note_folder: ['notebook'], recipe_book: ['cookbook'],
+  recipe_chapter: ['chapter'], idea_category: ['idea_category'],
+};
+
+export const PREF_LABEL: Record<string, string> = {
+  shopping_list: 'handlelisten', todo_list: 'gjøremålslisten', list_folder: 'mappen for nye lister',
+  note_project: 'bokhyllen for nye notater', note_folder: 'notatboken for nye notater',
+  recipe_book: 'kokeboken for nye oppskrifter', recipe_chapter: 'kapittelet for nye oppskrifter',
+  idea_category: 'idékategorien',
+};
+
+/** Løser en standardplassering til et LEVENDE, synlig objekt — eller sier tydelig hvorfor ikke. */
+export async function resolvePref(ctx: Ctx, key: string, required = true): Promise<Obj | null> {
+  const prefs = await getPrefs(ctx);
+  const m = await ctx.model();
+  const id = prefs[key];
+  if (!id) {
+    if (!required) return null;
+    fail('no_default', `Ingen standard for ${PREF_LABEL[key]} er valgt. Spør brukeren hvor det skal, og oppgi id-en — eller sett en standard med update_preferences.`,
+      { preference: key });
+  }
+  const o = m.get(id);
+  if (!o || o.dead || !PREF_TYPES[key].includes(o.type)) {
+    if (!required) return null;
+    fail('default_unavailable', `Standarden for ${PREF_LABEL[key]} finnes ikke lenger, ligger i søppelkassen eller er utenfor denne tilkoblingens tilgang. Spør brukeren hvor det skal.`,
+      { preference: key });
+  }
+  return o!;
+}
+
+// ---------------------------------------------------------------- deling
+
+/** Hvem kan se dette? Den øverste delte forfaren (eller selve objektet), eller 'privat'. */
+export function audience(m: Model, o: Obj): string {
+  const ids = [...o.chain].reverse().concat(o.id);
+  for (const id of ids) {
+    const a = m.objs.get(id);
+    if (a && (a.row.shared || a.row.free)) return id;
+  }
+  return 'private';
+}
+
+/** Endrer en flytting hvem som kan se innholdet? (krever bekreftelse) */
+export function audienceChanges(m: Model, o: Obj, target: Obj): boolean {
+  const from = audience(m, o);
+  const to = audience(m, target);
+  return from !== to && to !== 'private';
+}
+
+// ---------------------------------------------------------------- tilgjengelige handlinger
+
+/** Rettighetene brukeren har på objektet (databasens egne capability-funksjoner) snittet med tilkoblingens fullmakter. */
+export async function actions(ctx: Ctx, o: Obj): Promise<string[]> {
+  const caps = o.row.caps || await capsFor(ctx, o);
+  const p = new Set(ctx.grant.perms);
+  const out: string[] = [];
+  const edit = !!caps.editContent && p.has('edit');
+  const create = !!(caps.createChild ?? caps.createList ?? caps.editContent) && p.has('create');
+  if (edit) out.push('rename', 'edit');
+  if (create && ['area', 'folder', 'list', 'item_category', 'shelf', 'notebook', 'cookbook', 'chapter', 'folder_category'].includes(o.type)) out.push('create_inside');
+  if (edit && ['list', 'item', 'item_category'].includes(o.type)) out.push('schedule');
+  if (edit && o.type === 'item') out.push('check');
+  if ((caps.reorderInParent || caps.move) && p.has('edit')) out.push('move', 'sort');
+  if (caps.delete && p.has('delete')) out.push('trash');
+  if (p.has('create') && ['folder', 'list', 'note', 'recipe', 'notebook', 'chapter'].includes(o.type)) out.push('copy');
+  return out;
+}
+
+async function capsFor(ctx: Ctx, o: Obj): Promise<Row> {
+  if (o.table === 'idea') return { editContent: true, createChild: true, delete: true, reorderInParent: true };
+  const r = await ctx.t.unsafe(`select public.can_edit_content($1, $2::uuid, auth.uid()) as "editContent",
+      public.can_delete_object($1, $2::uuid, auth.uid()) as "delete",
+      public.can_reorder_in_parent($1, $2::uuid, auth.uid()) as "reorderInParent"`, [o.table, o.id]);
+  return r[0];
+}
+
+// ---------------------------------------------------------------- små ting
+
+export const normText = (s: unknown) => String(s ?? '').normalize('NFC').trim().toLowerCase().replace(/\s+/g, ' ');
+
+export function cleanName(v: unknown, what = 'Navnet', max = 500): string {
+  const s = String(v ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim();
+  if (!s) fail('invalid', `${what} kan ikke være tomt.`);
+  if (s.length > max) fail('invalid', `${what} er for langt (maks ${max} tegn).`);
+  return s;
+}
+
+export const MAX_BATCH = 200;
