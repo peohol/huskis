@@ -1095,8 +1095,8 @@ reset role;
 -- Den lokale testsuiten har ingen pg_cron og sender ikke flagget; der hoppes
 -- seksjonen over. Har en lokal database pg_cron likevel, sjekkes jobbene.
 --
--- Lista er hver `cron.schedule(...)` i users-and-sharing.sql;
--- `tests/db-contract.test.js` holder dem i takt.
+-- Lista er hver `cron.schedule(...)` i users-and-sharing.sql, med samme
+-- navn, kjøreplan og kommando; `tests/db-contract.test.js` holder dem i takt.
 \if :{?require_cron}
 \else
 \set require_cron 0
@@ -1117,20 +1117,20 @@ begin
     end if;
   else
     for j in select * from (values
-      ('huskis-push-tick',   'select public.push_tick()'),
-      ('huskis-trash-purge', 'select public.purge_expired_trash()'),
-      ('huskis-mcp-cleanup', 'select public.mcp_cleanup()')
-    ) as v(navn, kommando) loop
+      ('huskis-push-tick',   '* * * * *',  'select public.push_tick()'),
+      ('huskis-trash-purge', '* * * * *',  'select public.purge_expired_trash()'),
+      ('huskis-mcp-cleanup', '17 * * * *', 'select public.mcp_cleanup()')
+    ) as v(navn, plan, kommando) loop
       select c.schedule, c.command, c.active into r from cron.job c where c.jobname = j.navn;
       if not found then
         feil := array_append(feil, 'kjøreplanen mangler jobben «' || j.navn || '» (migreringen fikk ikke lagt den inn — se advarslene i migreringsloggen)');
       elsif not r.active then
         feil := array_append(feil, 'jobben «' || j.navn || '» finnes, men er slått av');
-      elsif r.command <> j.kommando or r.schedule <> '* * * * *' then
+      elsif r.command <> j.kommando or r.schedule <> j.plan then
         feil := array_append(feil, 'jobben «' || j.navn || '» kjører «' || r.command || '» etter «' || r.schedule
-          || '», ventet «' || j.kommando || '» hvert minutt');
+          || '», ventet «' || j.kommando || '» etter «' || j.plan || '»');
       else
-        raise notice '  ✓ %: aktiv, hvert minutt', j.navn;
+        raise notice '  ✓ %: aktiv, etter «%»', j.navn, j.plan;
       end if;
     end loop;
   end if;
