@@ -383,6 +383,25 @@ const clone = (x) => JSON.parse(JSON.stringify(x));
   log('et ødelagt dokument på én side krasjer ikke', R.mergeRecipe(base, 'tull', a).ing.items.length >= 0);
 }
 {
+  // Mengde og enhet er ÉN verdi. Fasit regnet for hånd:
+  //   base «2 dl melk», a «3 dl melk», b «2 l melk» → «3 dl melk» (a) og
+  //   «2 l melk» som egen linje rett under — aldri «3 l melk».
+  //   base «200 g smør», a «200 kg smør», b «100 g smør» → «200 kg» og «100 g».
+  const b0 = mk({ ing: { items: [I('m', 2, 'dl', 'melk'), I('s', 200, 'g', 'smør')], subs: [] } });
+  const a = clone(b0); a.ing.items[0].q = 3; a.ing.items[1].u = 'kg';
+  const b = clone(b0); b.ing.items[0].u = 'l'; b.ing.items[1].q = 100;
+  const k = R.mergeRecipeInfo(b0, a, b);
+  const rows = k.doc.ing.items.map((l) => [l.q, l.u, l.t]);
+  log('mengde mot enhet i samme linje er én konflikt: begge versjonene står, ingen blanding',
+    eq(rows, [[3, 'dl', 'melk'], [2, 'l', 'melk'], [200, 'kg', 'smør'], [100, 'g', 'smør']])
+    && k.conflicts === 2 && k.doc.ing.items[0].id === 'm' && k.doc.ing.items[2].id === 's', JSON.stringify(rows));
+  // Mengde mot NAVN er fortsatt to felt: «3 dl melk» + «2 dl havremelk» → «3 dl havremelk».
+  const c = clone(b0); c.ing.items[0].t = 'havremelk';
+  const k2 = R.mergeRecipeInfo(b0, a, c);
+  log('mengden og navnet i samme linje flettes fortsatt hver for seg',
+    eq(k2.doc.ing.items.map((l) => [l.q, l.u, l.t]), [[3, 'dl', 'havremelk'], [200, 'kg', 'smør']]) && k2.conflicts === 0);
+}
+{
   // Grensene: to beskrivelser på 3000 tegn blir 3000 + 2 + 3000 > 5000 —
   // det som kuttes, er tapt fra dokumentet, og det skal meldes.
   const a = clone(base); a.desc = 'a'.repeat(3000);

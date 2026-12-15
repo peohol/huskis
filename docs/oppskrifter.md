@@ -119,7 +119,8 @@ alt som fletter oppskrifter bruker den samme regelen). Appens synk fletter oppsk
 serverversjonen den sist flettet mot (`mergeRecipeContent` i `reconcile`):
 
 - Linjene og underinndelingene har egne id-er og flettes hver for seg, og hver
-  ingredienslinje FELT FOR FELT: mengden (ett felt), enheten og navnet. To
+  ingredienslinje FELT FOR FELT: mengden med enheten (ett felt, så «3 dl» mot
+  «2 l» aldri blir «3 l») og navnet. To
   endringer i ulike linjer — eller ulike felt i samme linje — overlever begge.
 - Endret begge det SAMME feltet til hver sin verdi, står den nyeste versjonen
   av linjen, og den andre står som en egen linje rett under. Brukeren ser begge
@@ -139,10 +140,13 @@ serverversjonen den sist flettet mot (`mergeRecipeContent` i `reconcile`):
   enhetens varige kø av historikkbilder (`keepLosingRecipes`, den samme køen som
   notatenes strandede utkast), og slippes først når serveren har bekreftet den.
   Sier enhetens lagring nei, venter synk-runden.
-- Er resultatet noe ingen av sidene hadde, stemples raden nyere enn begge. Er
-  serverens versjon et ekko av vår egen skriving (`ownRecipeWrites`), er den
-  utgangspunktet — ellers ville det vi skrev mens skrivingen var underveis, sett
-  ut som en konflikt med oss selv.
+- Er resultatet noe ingen av sidene hadde, stemples raden nyere enn begge.
+- Utgangspunktet (basen) er den siste versjonen enheten VET at serveren tok imot:
+  svarer serveren på en skriving med vårt eget stempel, byttes raden inn i den
+  lagrede basen med en gang (`ackRecipeWrite`). Lander en skriving uten at neste
+  runde gjør det, og en annen enhet så sletter eller retter noe, kommer det
+  slettede ikke tilbake — heller ikke etter en omstart. Og det vi skrev mens
+  skrivingen var underveis, ser ikke ut som en konflikt med oss selv.
 
 **2. Ingen blind overskriving** (`recipe_base` i `notes_before_update`). Klienten
 sender stempelet (`ts:org`) til serverversjonen den flettet mot. Har noen andre

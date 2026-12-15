@@ -292,8 +292,9 @@ samme nested `state` som før; synken går slik (`cloudCycle`):
    så den skriver aldri en update — der er det gravsteinene som avgjør;
    eksistens avgjøres 3-veis (base skiller «lokalt slettet» fra
    «fjern-opprettet»). `opts` bærer de tre vaktene under (gravsteiner, kjent
-   base, fremmede rader), og `ownRecipe`, som kjenner igjen ekkoet av en
-   oppskrift denne fanen selv skrev.
+   base, fremmede rader). For en oppskrift er basen den siste versjonen
+   serveren har BEKREFTET å ha tatt imot fra oss (`ackRecipeWrite`), lagret
+   sammen med resten av basen.
 3. **Push**: rad-CRUD (`insert`/`update`/`delete`) mot tabellene for radene der
    vår tilstand vant. Serveren håndhever RLS + felt-LWW (BEFORE UPDATE-
    triggere), så klienten stempler bare registrene som før og lar serveren

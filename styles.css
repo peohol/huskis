@@ -6554,7 +6554,9 @@ body.note-editing .corner-controls { display: none; }
   background: var(--surface-2);
 }
 .recipe-serv-icon { display: inline-flex; font-size: 22px; margin-right: 2px; }
-.recipe-serv-value { min-width: 7.5em; text-align: center; font-weight: 700; }
+/* Fast bredde så tallet ikke hopper — men aldri bredere enn plassen ved
+   siden av knappene (i en smal visning, som historikkens lesevisning). */
+.recipe-serv-value { min-width: min(7.5em, calc(100% - 150px)); text-align: center; font-weight: 700; }
 .recipe-serv-btn {
   appearance: none;
   border: 1.5px solid var(--line);

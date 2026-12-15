@@ -458,8 +458,9 @@
      endringer»). Svaret er ett dokument med begge endringene.
 
      Det som flettes er linjene og underinndelingene — de har egne id-er — og
-     hver linje FELT FOR FELT: mengden (q, q2, f og qs henger sammen og er ett
-     felt), enheten og navnet. Det som bare den ene siden endret, tas med.
+     hver linje FELT FOR FELT: mengden med enheten (q, q2, f, qs og u henger
+     sammen og er ett felt — «3 dl» mot «2 l» skal aldri bli «3 l», en mengde
+     ingen skrev) og navnet. Det som bare den ene siden endret, tas med.
      Bare når begge endret det SAMME feltet til hver sin verdi, er det en
      konflikt, og da vinner `a` — kalleren gir den nyeste versjonen som `a`.
 
@@ -490,11 +491,11 @@
   function same(x, y) { return JSON.stringify(x) === JSON.stringify(y); }
   function lineVals(sec, l) {
     if (sec === 'step') return { t: l.t };
-    return { amt: [l.q, l.q2, l.f, l.qs], u: l.u, t: l.t };
+    return { amt: [l.q, l.q2, l.f, l.qs, l.u], t: l.t };
   }
   function lineFrom(sec, id, v) {
     if (sec === 'step') return { id: id, t: v.t };
-    return { id: id, q: v.amt[0], q2: v.amt[1], f: v.amt[2], qs: v.amt[3], u: v.u, t: v.t };
+    return { id: id, q: v.amt[0], q2: v.amt[1], f: v.amt[2], qs: v.amt[3], u: v.amt[4], t: v.t };
   }
   // Én verdi i tre versjoner: den siden som endret den, vinner; endret begge
   // den til hver sin verdi, er det en konflikt, og `a` vinner.

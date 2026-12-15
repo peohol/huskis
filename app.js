@@ -25160,8 +25160,6 @@
     const keep = (v) => {
       if (ctx) ctx.recipeKeep.push({ id: L.id, title: v.title || '', recipe: v.recipe });
     };
-    // Serverens versjon er vårt eget ekko: den er utgangspunktet for det vi har.
-    if (ctx && ctx.own && ctx.own(R)) B = R;
     if (!B || noteKindOfTree(B.kind) !== 'recipe') { keep(loser); return; }
     const info = RECIPE.mergeRecipeInfo(B.recipe, winner.recipe, loser.recipe);
     const titleConflict = winner.title !== loser.title && B.title !== winner.title && B.title !== loser.title;
@@ -26736,9 +26734,6 @@
                         slettet; å sette den inn igjen ville gjort OSS til
                         oppretter av andres innhold. Hvem som havner i settet
                         bestemmes av kalleren (cloudCycle) — se der.
-       • `ownRecipe`  — kjenner igjen en oppskriftsrad som er ekkoet av vår
-                        egen skriving (`isOwnRecipeWrite`); den er da
-                        utgangspunktet for oppskriftsflettingen.
 
      Svaret bærer i tillegg `recipeKeep`: lokale oppskriftsversjoner som tapte
      noe i flettingen og skal i historikken før resultatet tas i bruk. */
@@ -26755,7 +26750,7 @@
     const merged = emptyDoc();
     const ops = [];
     const unverified = [];
-    const ctx = { recipeKeep: [], own: opts.ownRecipe || null };
+    const ctx = { recipeKeep: [] };
     const TYPES = [
       { key: 'universes', t: 'universe', merge: mergeUniverseScalar },
       { key: 'groups', t: 'group', merge: mergeGroupScalar },
@@ -27139,19 +27134,29 @@
      rukket å lagre imellom, beholdes deres, og neste runde fletter på nytt
      (docs/oppskrifter.md, «Samtidige endringer»). */
   const recipeStamp = (r) => (r.ts || 0) + ':' + (r.org || '');
-  /* Oppskriftsversjonene DENNE fanen har sendt, som `id@ts:org`. Kommer en av
-     dem tilbake fra serveren, er den et ekko av vår egen skriving — en
-     forgjenger av det vi har lokalt — og flettingen bruker den som
-     utgangspunkt. Ellers ville det vi skrev ETTER skrivingen, men før
-     bekreftelsen, sett ut som en konflikt med oss selv. Bare i minnet: etter
-     en omstart er basen den lagrede. */
-  const ownRecipeWrites = new Set();
-  function noteOwnRecipeWrite(t, row) {
-    if (t !== 'note' || noteKindOfTree(row.kind) !== 'recipe') return;
-    ownRecipeWrites.add(row.id + '@' + recipeStamp(row));
-    if (ownRecipeWrites.size > 500) ownRecipeWrites.delete(ownRecipeWrites.values().next().value);
+  const isRecipeOp = (o) => o.t === 'note' && !!o.row && noteKindOfTree(o.row.kind) === 'recipe';
+  /* BASEN FOR EN OPPSKRIFT er den siste versjonen denne enheten VET at
+     serveren tok imot — ikke bare den siste den hentet. Lander en skriving, men
+     ikke runden etter (nettbrudd, appen lagt bort), og en annen enhet skriver
+     videre, ville basen ellers vært versjonen FØR vår skriving: det den andre
+     slettet, så ut som noe vi la til, og kom tilbake. Raden byttes derfor inn i
+     basen straks serveren har bekreftet den (`ack`), og basen lagres — så det
+     overlever en omstart. Bekreftelsen er serverens svar: databasen kan
+     beholde sin egen versjon i stillhet (`recipe_base`, LWW), og da er det
+     DENS stempel som kommer tilbake. Bare rader som ligger i `state` (se
+     cloudCycle), ellers ville basen beskrevet noe staten ikke har. */
+  function ackRecipeWrite(o, res) {
+    if (!o.ack || !cloudBase) return;
+    if (o.op === 'update') {
+      const got = res && Array.isArray(res.data) ? res.data[0] : null;
+      if (!got || Number(got.ts) !== (o.row.ts || 0) || String(got.org || '') !== (o.row.org || '')) return;
+    }
+    const row = JSON.parse(JSON.stringify(o.row));
+    const notes = (cloudBase.notes || []).filter((n) => n.id !== row.id);
+    notes.push(row);
+    cloudBase = Object.assign({}, cloudBase, { notes });
+    persistBase(cloudBase);
   }
-  const isOwnRecipeWrite = (row) => ownRecipeWrites.has(row.id + '@' + recipeStamp(row));
   function updatePayload(t, row, from) {
     const base = { trashed: !!row.trashed, ts: row.ts || 0, org: row.org || '',
       pos: row.pos || 0, pos_ts: row.posTs || 0, pos_org: row.posOrg || '' };
@@ -27388,12 +27393,17 @@
           continue;
         }
         if (!reportWriteResult(o.t, res, o.row.id)) failed++;
+        else ackRecipeWrite(o, res);
       } catch (e) { noteThrow(e); /* nettverk – poll/realtime prøver igjen */ }
     }
     if (tombed) saveLocal();
     for (const o of upd) {
       try {
-        if (!reportWriteResult(o.t, await client.from(TABLE[o.t]).update(updatePayload(o.t, o.row, o.base)).eq('id', o.row.id), o.row.id)) failed++;
+        let q = client.from(TABLE[o.t]).update(updatePayload(o.t, o.row, o.base)).eq('id', o.row.id);
+        if (o.ack) q = q.select('ts,org');   // hvilken versjon står nå? (ackRecipeWrite)
+        const res = await q;
+        if (!reportWriteResult(o.t, res, o.row.id)) failed++;
+        else ackRecipeWrite(o, res);
       } catch (e) { noteThrow(e); /* nettverk */ }
     }
     for (const o of del) {
@@ -28071,8 +28081,7 @@
         foreignIds().forEach((id) => { if (doubted.has(id)) f.add(id); });
         return f;
       };
-      const opts = () => ({ tombs: tombIds(), foreign: doubtedForeign(), unknown: unknownHistory,
-        ownRecipe: isOwnRecipeWrite });
+      const opts = () => ({ tombs: tombIds(), foreign: doubtedForeign(), unknown: unknownHistory });
       // Fanges FØR staten leses: en endring som kommer mens runden pågår teller
       // som usynket (fail closed — heller «vent» enn en reload som mister den).
       const seq = saveSeq;
@@ -28114,11 +28123,11 @@
       // runde i en push-retry-løkke board-et på nytt → hover-flimmer).
       const sig = viewSignature(merged, meta);
       const applied = !isBusyEditing();
-      /* En oppskriftsskriving er et ekko vi kan flette mot (`ownRecipeWrites`)
-         bare når innholdet faktisk ligger i `state`: enten fordi
-         fletteresultatet tas i bruk nå, eller fordi raden er den lokale. Ellers
-         ville neste runde lest det `state` mangler som slettet her. */
-      ops.forEach((o) => { if (applied || o.local) noteOwnRecipeWrite(o.t, o.row); });
+      /* En bekreftet oppskriftsskriving kan bli basen (`ackRecipeWrite`) bare
+         når innholdet faktisk ligger i `state`: enten fordi fletteresultatet
+         tas i bruk nå, eller fordi raden er den lokale. Ellers ville neste
+         runde lest det `state` mangler som slettet her. */
+      ops.forEach((o) => { o.ack = isRecipeOp(o) && (applied || !!o.local); });
       if (applied) {
         if (sig !== lastViewSig) { applyMyDoc(merged, meta); lastViewSig = sig; }
         // Basen rykker fram KUN når fletteresultatet faktisk er tatt i bruk i

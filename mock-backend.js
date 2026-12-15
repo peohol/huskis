@@ -3535,11 +3535,13 @@
       // .eq()/.in() kjeder filtre (.in = «kolonnen er én av disse verdiene»,
       // brukt av gravsteins-oppslaget i synken).
       var filters = {};
+      var returning = null;   // .select(kolonner) etter en update: radene slik de står etterpå
       var builder = {
         eq: function (col, val) { filters[col] = { op: 'eq', val: val }; return builder; },
         in: function (col, vals) { filters[col] = { op: 'in', val: vals || [] }; return builder; },
+        select: function (cols) { returning = String(cols || '*'); return builder; },
         then: function (resolve, reject) {
-          return serverCall(function () { return fn(filters); }).then(resolve, reject);
+          return serverCall(function () { return fn(filters, returning); }).then(resolve, reject);
         },
       };
       return builder;
@@ -3682,7 +3684,7 @@
             });
           },
           update: function (payload) {
-            return thenable(function (filters) {
+            return thenable(function (filters, returning) {
               var u = getSess(); if (!u) return { data: null, error: { message: 'ikke innlogget' } };
               return transact(function (db) {
                 var fk = catFkError(db, table, payload);
@@ -3690,7 +3692,16 @@
                 var førUpdate = trashSnapshot(db);
                 applyUpdate(db, table, u.id, clone(payload), filters);
                 stampTrashClock(db, u.id, førUpdate);
-                return { data: null, error: null };
+                if (!returning) return { data: null, error: null };
+                /* PostgREST svarer med radene ETTER triggerne — en skriving
+                   databasen beholdt sin egen versjon over, kommer tilbake med
+                   den versjonens verdier. */
+                var cols = returning === '*' ? null : returning.split(',').map(function (c) { return c.trim(); });
+                var rows = db[table].filter(function (r) { return matches(r, filters); }).map(function (r) {
+                  if (!cols) return clone(r);
+                  var o = {}; cols.forEach(function (c) { o[c] = clone(r[c]); }); return o;
+                });
+                return { data: rows, error: null };
               });
             });
           },
