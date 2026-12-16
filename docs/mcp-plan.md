@@ -112,8 +112,10 @@ sist til det tynne verktøyet `manage_reminders` over RPC-ene `reminder_upsert`,
 
 ### Leveranse 3 — integrasjonstesting og ferdigstilling (PR 3)
 
-- [ ] Reell tilkobling fra ChatGPT (utviklermodus) og Claude (egendefinert
-      connector) — krever eierens kontoer; se «Manuelle steg».
+- [x] Reell tilkobling fra ChatGPT (plugin via chatgpt.com/plugins) —
+      bekreftet av eieren 2026-12-16 etter #230.
+- [ ] Reell tilkobling fra Claude (egendefinert connector) — krever eierens
+      konto; se «Manuelle steg».
 - [ ] Justere verktøybeskrivelser/skjemaer etter faktiske kall, kutte antall
       kall og datamengde.
 - [ ] Ende-til-ende-scenarioene fra bestillingen punkt 2 som skriptede
@@ -139,5 +141,10 @@ sist til det tynne verktøyet `manage_reminders` over RPC-ene `reminder_upsert`,
   nettlesertesten `ai-assistants` 38/38. Lærdom: `jsonb`-parametere må sendes
   som objekter til postgres.js — `JSON.stringify` lagret JSON-strenger.
   Ute i drift 2026-12-15 (#221, #226, #227); `huskis.no/mcp` svarer.
-  Påminnelsesverktøyene kom i en egen PR etter #220/#222. Gjenstår:
-  Leveranse 3 (ekte klienter).
+  Påminnelsesverktøyene kom i en egen PR etter #220/#222 (#229).
+- 2026-12-16: Første ekte ChatGPT-test stoppet: ChatGPT legger nå til
+  servere som plugin og bruker CIMD-dokumentet
+  `https://chatgpt.com/oauth/client.json` (foretrekker `private_key_jwt`,
+  støtter `none`), og feilsiden fra funksjonen ble vist som ren tekst
+  (Supabase serverer ikke HTML). Rettet i #230; eieren bekreftet deretter at
+  tilkoblingen virker. Gjenstår: Claude med ekte konto.
