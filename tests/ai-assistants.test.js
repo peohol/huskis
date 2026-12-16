@@ -9,7 +9,8 @@
        i hele Huskis; brukeren kan slå på sletting og avgrense til ett område.
        «Gi tilgang» lagrer akkurat det og sender nettleseren tilbake med
        code, state og iss. «Avvis» sender access_denied. `?mcp_auth_error=`
-       (serveren kunne ikke sende tilbake) gir en forklaring som blir stående.
+       (serveren kunne ikke sende tilbake) gir en forklaring som blir stående,
+       også på innloggingssiden når brukeren er utlogget.
     2. En avgrensning uten ett eneste valgt sted godtas ikke.
     3. Konto › KI-assistenter: adressen å lime inn, tilkoblingen med fullmakter
        og avgrensning, endring og frakobling.
@@ -202,6 +203,15 @@ async function run(navn, viewport, mobil) {
     errClean && /kjenner ikke igjen assistenten\. Prøv å koble til på nytt fra assistenten\./.test(errToast), errToast);
   if (SHOTS) await p.screenshot({ path: `${SHOTS}/ai-auth-error-${navn}.png`, fullPage: false });
   await p.click('#toast .toast-action');
+  // Utlogget: toasten ligger under innloggingssiden, så forklaringen står der.
+  const sess = await p.evaluate(() => { const x = sessionStorage.getItem('hk-mock-session'); sessionStorage.removeItem('hk-mock-session'); return x; });
+  await p.goto(BASE + '/?mock=1&mcp_auth_error=redirect');
+  await p.waitForSelector('#auth-screen:not([hidden])', { timeout: 15000 });
+  await p.waitForTimeout(500);
+  const authErr = await p.textContent('#auth-msg');
+  log(tag('mcp_auth_error utlogget: forklaringen står på innloggingssiden'), /ukjent tilbakeadresse/.test(authErr), authErr);
+  if (SHOTS) await p.screenshot({ path: `${SHOTS}/ai-auth-error-utlogget-${navn}.png`, fullPage: false });
+  await p.evaluate((x) => sessionStorage.setItem('hk-mock-session', x), sess);
 
   // ---- 3. Konto › KI-assistenter ----
   await p.goto(BASE + '/?mock=1');
