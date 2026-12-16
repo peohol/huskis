@@ -12,7 +12,7 @@
 //  * `resource` (RFC 8707) må være MCP-adressen; tokenet er bundet til den.
 import { tx, type Sql } from './db.ts';
 import {
-  b64url, clientIp, escapeHtml, html, json, randomToken, redirect, sha256, sha256Hex,
+  b64url, clientIp, json, randomToken, redirect, sha256, sha256Hex,
 } from './util.ts';
 
 export const ACCESS_TTL_S = 3600;
@@ -156,8 +156,14 @@ async function fetchCimd(id: string): Promise<Omit<Client, 'kind'>> {
   if (!doc || doc.client_id !== id) throw new Error('client_id i dokumentet stemmer ikke');
   const uris = Array.isArray(doc.redirect_uris) ? doc.redirect_uris.filter((x: unknown) => typeof x === 'string') : [];
   if (!uris.length || uris.length > 20 || !uris.every(redirectAllowed)) throw new Error('ugyldige redirect_uris');
+  // Huskis har bare offentlige klienter (PKCE, ingen klienthemmelighet). Et
+  // dokument som foretrekker en annen metode, men oppgir at det også kan
+  // bruke «none» (ChatGPT: private_key_jwt + none), godtas som offentlig —
+  // metadataen vår annonserer bare «none», og token-endepunktet avviser
+  // klientpåstander i stedet for å overse dem.
   const method = doc.token_endpoint_auth_method ?? 'none';
-  if (method !== 'none') throw new Error('bare offentlige klienter (none) støttes');
+  const supported = Array.isArray(doc.token_endpoint_auth_methods_supported) ? doc.token_endpoint_auth_methods_supported : [];
+  if (method !== 'none' && !supported.includes('none')) throw new Error('bare offentlige klienter (none) støttes');
   return {
     id,
     name: String(doc.client_name || new URL(id).hostname).slice(0, 80),
@@ -230,13 +236,10 @@ export async function register(req: Request): Promise<Response> {
 
 // ---------------------------------------------------------------- autorisasjon
 
-function errorPage(title: string, text: string): Response {
-  return html(`<!doctype html><html lang="nb"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>Huskis</title>
-<body style="font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem;color:#222">
-<h1 style="font-size:1.3rem">${escapeHtml(title)}</h1><p>${escapeHtml(text)}</p>
-<p style="color:#666;font-size:.9rem">Gå tilbake til assistenten og prøv å koble til på nytt.</p></body></html>`, 400);
-}
+/** Feil før tilbakeadressen er kjent: nettleseren kan ikke sendes tilbake til
+ *  assistenten, så den sendes til appen, som forklarer (Supabase serverer ikke
+ *  HTML fra funksjoner — en side herfra ville blitt vist som rå tekst). */
+const appError = (iss: string, code: 'client' | 'redirect') => redirect(`${iss}/?mcp_auth_error=${code}`);
 
 function withParams(uri: string, params: Record<string, string | null | undefined>): string {
   const u = new URL(uri);
@@ -252,11 +255,11 @@ export async function authorize(req: Request): Promise<Response> {
   return await tx(async (t) => {
     if (!await rateHit(t, 'auth:' + ip, 60, 600)) return tooMany();
     const client = await resolveClient(t, clientId);
-    if (!client) return errorPage('Ukjent assistent', 'Huskis kjenner ikke igjen appen som prøvde å koble seg til.');
+    if (!client) return appError(iss, 'client');
     let redirectUri = q.get('redirect_uri') || '';
     if (!redirectUri && client.redirect_uris.length === 1) redirectUri = client.redirect_uris[0];
     if (!redirectUri || !redirectMatches(client.redirect_uris, redirectUri)) {
-      return errorPage('Ugyldig tilbakeadresse', 'Adressen assistenten ba om å bli sendt tilbake til, er ikke registrert.');
+      return appError(iss, 'redirect');
     }
     const state = q.get('state');
     const back = (error: string, desc: string) =>
@@ -324,6 +327,10 @@ export async function token(req: Request): Promise<Response> {
   return await tx(async (t) => {
     if (!await rateHit(t, 'tok:' + ip, 120, 600)) return tooMany();
     if (f.resource && !resourceOk(f.resource, iss)) return tokenError('invalid_target', 'resource må være ' + resourceUrl(iss));
+    // Bare «none» annonseres; en klientpåstand vi ikke verifiserer, avvises.
+    if (f.client_assertion || f.client_assertion_type) {
+      return tokenError('invalid_client', 'bare offentlige klienter (none) støttes; send ingen client_assertion', 401);
+    }
     if (f.grant_type === 'authorization_code') {
       const code = f.code || '';
       const rows = await t`select r.*, g.revoked_at, g.client_id as g_client

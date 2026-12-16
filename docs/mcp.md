@@ -59,13 +59,20 @@ Serveren er sin egen autorisasjonsserver. Utsteder (`iss`) er
   Redirect-adresser må være https, http til egen maskin eller en app-adresse
   (eget skjema); `javascript:`, `data:` o.l. avvises. CIMD-adresser må være
   https med et vanlig vertsnavn (ingen IP-er, porter eller interne navn).
+  Alle klienter er offentlige (`none` + PKCE): et CIMD-dokument godtas når
+  metoden er `none` eller `token_endpoint_auth_methods_supported` har `none`
+  (ChatGPT foretrekker `private_key_jwt`, men følger det vi annonserer), og
+  token-endepunktet avviser `client_assertion` i stedet for å overse den.
 - **Flyt:** `/oauth/authorize` krever PKCE S256 og `resource`, lagrer
   forespørselen (15 min) og sender nettleseren til appen med
   `?mcp_auth=<id>`. Appen viser samtykket til den innloggede brukeren
   (`mcp_auth_request_get` → `mcp_auth_approve`/`mcp_auth_deny`), og
   redirecten tilbake har `code`, `state` og `iss` (RFC 9207). Koden lever i
   2 minutter, kan brukes én gang og krever klientens `client_id`; brukes den
-  igjen, trekkes tokenene den ga.
+  igjen, trekkes tokenene den ga. Feil før tilbakeadressen er godkjent
+  (ukjent klient eller tilbakeadresse) sendes til appen med
+  `?mcp_auth_error=client|redirect`, som forklarer: Supabase-funksjoner kan
+  ikke servere HTML (den vises som ren tekst).
 - **Tokener:** ugjennomsiktige (`hka_…` tilgang, 1 time; `hkr_…` fornyelse,
   90 døgn, roteres ved bruk med gjenbruksdeteksjon og 60 s nåde for et tapt
   svar). Bare SHA-256 lagres. Tokenet slås opp ved HVERT kall, så frakobling
@@ -74,8 +81,10 @@ Serveren er sin egen autorisasjonsserver. Utsteder (`iss`) er
   Det er ikke et Supabase-JWT og gir aldri tilgang til PostgREST eller andre
   funksjoner.
 - **Kjente klienter:** Claude (`https://claude.ai/api/mcp/auth_callback`) og
-  ChatGPT (`https://chatgpt.com/connector_platform_oauth_redirect`, krever
-  `authorization_response_iss_parameter_supported`). Andre klienter fungerer
+  ChatGPT (CIMD `https://chatgpt.com/oauth/client.json`, tilbake til
+  `https://chatgpt.com/connector_platform_oauth_redirect`, krever
+  `authorization_response_iss_parameter_supported`; legges til som plugin
+  på chatgpt.com/plugins). Andre klienter fungerer
   via CIMD eller DCR.
 
 ## Fullmakter og avgrensning

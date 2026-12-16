@@ -59,9 +59,9 @@ Deno.test('PKCE: feil verifier og gjenbrukt kode avvises', opts, async () => {
   // Plain og manglende metode avvises før samtykke.
   const plain = await handler(new Request(`http://x/mcp/oauth/authorize?${new URLSearchParams({ response_type: 'code', client_id: reg.body.client_id, redirect_uri: redirect, code_challenge: 'x'.repeat(43), code_challenge_method: 'plain' })}`));
   assert((plain.headers.get('location') || '').includes('error=invalid_request'), 'plain avvist');
-  // Ukjent redirect: ingen omdirigering (feilside).
+  // Ukjent redirect: aldri dit — nettleseren sendes til appens feilmelding.
   const evil = await handler(new Request(`http://x/mcp/oauth/authorize?${new URLSearchParams({ response_type: 'code', client_id: reg.body.client_id, redirect_uri: 'https://ond.test/cb', code_challenge: 'x'.repeat(43), code_challenge_method: 'S256' })}`));
-  eq(evil.status, 400, 'ukjent redirect gir feilside, ikke redirect');
+  eq(evil.headers.get('location'), ISS + '/?mcp_auth_error=redirect', 'ukjent redirect gir appens feilmelding, ikke redirect dit');
   // Feil ressurs.
   const res = await handler(new Request(`http://x/mcp/oauth/authorize?${new URLSearchParams({ response_type: 'code', client_id: reg.body.client_id, redirect_uri: redirect, code_challenge: 'x'.repeat(43), code_challenge_method: 'S256', resource: 'https://annen.test/mcp' })}`));
   assert((res.headers.get('location') || '').includes('error=invalid_target'), 'feil resource avvist');
@@ -143,6 +143,63 @@ Deno.test('token: feil publikum gir 401; fornyelsestoken er ikke et tilgangstoke
   assert(!(await tool(c.access, 'get_overview')).isError, 'tokenet virker før publikum endres');
   await sql`update public.mcp_tokens set resource = 'https://annen.test/mcp' where hash = ${await sha256Hex(c.access)}`;
   eq((await tool(c.access, 'get_overview')).http, 401, 'token for en annen ressurs');
+});
+
+/** CIMD-dokumentet slik ChatGPT publiserer det (https://chatgpt.com/oauth/client.json):
+ *  foretrekker private_key_jwt, men oppgir at det også kan bruke none. */
+const CHATGPT = 'https://chatgpt.com/oauth/client.json';
+const CHATGPT_CB = 'https://chatgpt.com/connector_platform_oauth_redirect';
+const chatgptDoc = (over: Record<string, unknown> = {}) => ({
+  client_id: CHATGPT, client_name: 'ChatGPT', redirect_uris: [CHATGPT_CB],
+  grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'],
+  token_endpoint_auth_method: 'private_key_jwt', token_endpoint_auth_methods_supported: ['none', 'private_key_jwt'],
+  token_endpoint_auth_signing_alg: 'RS256', jwks_uri: 'https://chatgpt.com/oauth/jwks.json', ...over,
+});
+async function medDokument<T>(docs: Record<string, unknown>, fn: () => Promise<T>): Promise<T> {
+  const ekte = globalThis.fetch;
+  globalThis.fetch = ((u: string | URL | Request) => {
+    const doc = docs[String(u instanceof Request ? u.url : u)];
+    return Promise.resolve(doc ? new Response(JSON.stringify(doc), { headers: { 'content-type': 'application/json' } }) : new Response('nei', { status: 404 }));
+  }) as typeof fetch;
+  try { return await fn(); } finally { globalThis.fetch = ekte; }
+}
+
+Deno.test('CIMD: ChatGPT (private_key_jwt, men også none) kobler til som offentlig klient', opts, async () => {
+  const u = await user('chatgpt');
+  await sql`delete from public.mcp_clients where id = ${CHATGPT}`;
+  const ip = { 'x-real-ip': '10.9.0.1' };
+  const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));
+  const q = new URLSearchParams({ response_type: 'code', client_id: CHATGPT, redirect_uri: CHATGPT_CB, scope: 'huskis', state: 's1',
+    code_challenge: b64url(await sha256(verifier)), code_challenge_method: 'S256', resource: ISS + '/mcp', ui_locales: 'nb-NO' });
+  const auth = await medDokument({ [CHATGPT]: chatgptDoc() }, () => handler(new Request(`http://x/mcp/oauth/authorize?${q}`, { headers: ip })));
+  const loc = new URL(auth.headers.get('location') || 'http://tom');
+  eq(loc.origin + loc.pathname, ISS + '/', 'til samtykket i appen');
+  const reqId = loc.searchParams.get('mcp_auth');
+  assert(reqId, 'forespørsel lagret: ' + loc);
+  const ok = await asUser(u, (t) => t`select public.mcp_auth_approve(${reqId}::uuid, ${['read']}::text[], '[]'::jsonb) as r`);
+  const back = new URL(ok[0].r.redirect);
+  eq(back.origin + back.pathname, CHATGPT_CB, 'tilbake til ChatGPT');
+  const felt = { grant_type: 'authorization_code', code: back.searchParams.get('code')!, redirect_uri: CHATGPT_CB, client_id: CHATGPT, code_verifier: verifier, resource: ISS + '/mcp' };
+  // En klientpåstand vi ikke verifiserer, avvises — ikke stille oversett.
+  const påstand = await form('/mcp/oauth/token', { ...felt, client_assertion_type: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer', client_assertion: 'a.b.c' }, ip);
+  eq([påstand.status, påstand.body.error], [401, 'invalid_client'], 'client_assertion avvist');
+  const tok = await form('/mcp/oauth/token', felt, ip);
+  eq(tok.status, 200, 'token som offentlig klient: ' + JSON.stringify(tok.body));
+  const init = await call('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } }, { authorization: 'Bearer ' + tok.body.access_token });
+  eq(init.status, 200, 'MCP svarer');
+});
+
+Deno.test('CIMD: et dokument uten none, og en ukjent klient, gir appens feilmelding', opts, async () => {
+  const id = 'https://bare-jwt.example/client.json';
+  await sql`delete from public.mcp_clients where id = ${id}`;
+  const q = (cid: string) => new URLSearchParams({ response_type: 'code', client_id: cid, redirect_uri: CHATGPT_CB,
+    code_challenge: 'x'.repeat(43), code_challenge_method: 'S256', resource: ISS + '/mcp' });
+  const ip = { 'x-real-ip': '10.9.0.2' };
+  const kun = await medDokument({ [id]: chatgptDoc({ client_id: id, token_endpoint_auth_methods_supported: ['private_key_jwt'] }) },
+    () => handler(new Request(`http://x/mcp/oauth/authorize?${q(id)}`, { headers: ip })));
+  eq([kun.status, kun.headers.get('location')], [302, ISS + '/?mcp_auth_error=client'], 'bare private_key_jwt avvist');
+  const ukjent = await handler(new Request(`http://x/mcp/oauth/authorize?${q('hkc_finnesikke')}`, { headers: ip }));
+  eq(ukjent.headers.get('location'), ISS + '/?mcp_auth_error=client', 'ukjent klient');
 });
 
 Deno.test({ name: 'rydd', ...opts, fn: async () => { await sql.end(); await closeDb(); } });

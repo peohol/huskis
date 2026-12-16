@@ -26423,21 +26423,35 @@
      Skjemaet åpnes når kontoen og innholdet er lastet — da finnes navnene
      avgrensningen skal velges blant. */
   function clearAiPending() { try { sessionStorage.removeItem(AI_PENDING_KEY); } catch (e) { /* ignorer */ } }
+  let aiAuthError = null;   // i18n-nøkkel for `?mcp_auth_error=`, til den er vist
   function readAiAuthParam() {
-    let id = null;
-    try { id = new URLSearchParams(location.search).get('mcp_auth'); } catch (e) { return; }
-    if (!id) return;
+    let id = null, err = null;
+    try {
+      const q = new URLSearchParams(location.search);
+      id = q.get('mcp_auth');
+      err = q.get('mcp_auth_error');
+    } catch (e) { return; }
+    if (!id && !err) return;
     try {
       const url = new URL(location.href);
       url.searchParams.delete('mcp_auth');
+      url.searchParams.delete('mcp_auth_error');
       history.replaceState(null, '', url.pathname + url.search + url.hash);
     } catch (e) { /* ignorer */ }
+    // Serveren kunne ikke sende brukeren tilbake til assistenten (ukjent
+    // klient eller tilbakeadresse). Forklaringen vises på innloggingssiden
+    // (setAuthMode) eller, når kontoen er klar, som en melding som blir stående.
+    if (err) { aiAuthError = err === 'redirect' ? 'ai.authErrorRedirect' : 'ai.authErrorClient'; return; }
     if (!/^[0-9a-f-]{36}$/i.test(id)) return;
     try { sessionStorage.setItem(AI_PENDING_KEY, id); } catch (e) { /* ignorer */ }
   }
   readAiAuthParam();
   let aiConsentBusy = false;
   async function flushAiConsent() {
+    if (aiAuthError && authUser && lastMy) {
+      showToast(tr(aiAuthError), { label: tr('common.ok'), fn: hideToast }, { tip: true, sticky: true });
+      aiAuthError = null;
+    }
     let id = null;
     try { id = sessionStorage.getItem(AI_PENDING_KEY); } catch (e) { return; }
     if (!id || aiConsentBusy || !authUser || !lastMy || aiModal) return;
@@ -26932,7 +26946,10 @@
     authFirstName.required = reg;
     authLastName.required = reg;
     authPassword.autocomplete = mode === 'register' ? 'new-password' : 'current-password';
-    authMsg(authNotice || '', !!authNotice);
+    // En feil fra en assistent-tilkobling står også her: toasten ligger under
+    // innloggingssiden, og brukeren må kunne lese den uten å logge inn.
+    const notice = authNotice || (aiAuthError && tr(aiAuthError));
+    authMsg(notice || '', !!authNotice);
     authForm.hidden = false;
     authSent.hidden = true;
     // Lenkene bytter ut fra modus.
@@ -26941,7 +26958,7 @@
       const b = document.createElement('button');
       b.type = 'button'; b.className = 'auth-link'; b.dataset.mode = target; b.textContent = label;
       // Brukeren tar over skjermen → beskjeden fra forrige økt har gjort sitt.
-      b.addEventListener('click', () => { authNotice = null; setAuthMode(target); });
+      b.addEventListener('click', () => { authNotice = null; aiAuthError = null; setAuthMode(target); });
       authLinks.appendChild(b);
     };
     if (mode === 'login') { link(tr('auth.toRegister'), 'register'); link(tr('auth.toForgot'), 'forgot'); }
@@ -27091,7 +27108,7 @@
     const password = authPassword.value;
     if (!email) { authMsg(tr('auth.enterEmail')); return; }
     authSubmit.disabled = true;
-    authNotice = null; // brukeren er i gang selv — beskjeden har gjort sitt
+    authNotice = null; aiAuthError = null; // brukeren er i gang selv — beskjeden har gjort sitt
     authMsg('');
     try {
       if (authModeCur === 'login') {

@@ -65,22 +65,9 @@ export function json(body: unknown, status = 200, extra: Record<string, string> 
   });
 }
 
-export function html(body: string, status = 200): Response {
-  return new Response(body, {
-    status,
-    headers: {
-      'Content-Type': 'text/html; charset=utf-8', ...NO_STORE,
-      'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
-    },
-  });
-}
-
 export function redirect(location: string): Response {
   return new Response(null, { status: 302, headers: { Location: location, ...NO_STORE } });
 }
-
-export const escapeHtml = (s: string) => s.replace(/[&<>"']/g,
-  (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 
 /** En feil som skal nå agenten som en forståelig melding (verktøyfeil). */
 export class ToolError extends Error {
