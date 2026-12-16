@@ -276,6 +276,6 @@ Påvirker den fullmakter eller avgrensning? Mangler MCP-støtte, si det i PR-en.
 
 ## Begrensninger nå
 
-- Testet mot protokollen og en ekte database. ChatGPT (plugin via
-  chatgpt.com/plugins) er bekreftet med eierens konto 2026-12-16; Claude med en
-  ekte konto er ikke prøvd ennå (`mcp-plan.md`, Leveranse 3).
+- Testet mot protokollen og en ekte database, og bekreftet med eierens egne
+  kontoer 2026-12-16: ChatGPT (plugin via chatgpt.com/plugins) og Claude
+  (egen kobling).
