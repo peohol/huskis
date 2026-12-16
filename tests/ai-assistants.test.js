@@ -8,7 +8,8 @@
        åpner skjemaet når kontoen er klar. Standardvalget er lese/opprette/endre
        i hele Huskis; brukeren kan slå på sletting og avgrense til ett område.
        «Gi tilgang» lagrer akkurat det og sender nettleseren tilbake med
-       code, state og iss. «Avvis» sender access_denied.
+       code, state og iss. «Avvis» sender access_denied. `?mcp_auth_error=`
+       (serveren kunne ikke sende tilbake) gir en forklaring som blir stående.
     2. En avgrensning uten ett eneste valgt sted godtas ikke.
     3. Konto › KI-assistenter: adressen å lime inn, tilkoblingen med fullmakter
        og avgrensning, endring og frakobling.
@@ -189,6 +190,18 @@ async function run(navn, viewport, mobil) {
   await p.click('#ai-grant-cancel');
   for (let i = 0; i < 30 && !redirects.length; i++) await p.waitForTimeout(100);
   log(tag('avvis sender access_denied tilbake'), /error=access_denied&state=def/.test(redirects[0] || ''), redirects[0]);
+
+  // Serveren kunne ikke sende tilbake (ukjent klient): appen forklarer, og
+  // meldingen blir stående til den er lest.
+  await p.goto(BASE + '/?mock=1&mcp_auth_error=client');
+  await p.waitForFunction(() => window.__huskis && window.__huskis.lastMy, null, { timeout: 15000 });
+  const errClean = await p.evaluate(() => !location.search.includes('mcp_auth_error'));
+  await p.waitForTimeout(3000);
+  const errToast = await p.evaluate(() => { const t = document.getElementById('toast'); return t && t.classList.contains('show') ? t.textContent : ''; });
+  log(tag('mcp_auth_error: forklaring som blir stående, og tas ut av adressen'),
+    errClean && /kjenner ikke igjen assistenten\. Prøv å koble til på nytt fra assistenten\./.test(errToast), errToast);
+  if (SHOTS) await p.screenshot({ path: `${SHOTS}/ai-auth-error-${navn}.png`, fullPage: false });
+  await p.click('#toast .toast-action');
 
   // ---- 3. Konto › KI-assistenter ----
   await p.goto(BASE + '/?mock=1');

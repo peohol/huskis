@@ -26424,14 +26424,26 @@
      avgrensningen skal velges blant. */
   function clearAiPending() { try { sessionStorage.removeItem(AI_PENDING_KEY); } catch (e) { /* ignorer */ } }
   function readAiAuthParam() {
-    let id = null;
-    try { id = new URLSearchParams(location.search).get('mcp_auth'); } catch (e) { return; }
-    if (!id) return;
+    let id = null, err = null;
+    try {
+      const q = new URLSearchParams(location.search);
+      id = q.get('mcp_auth');
+      err = q.get('mcp_auth_error');
+    } catch (e) { return; }
+    if (!id && !err) return;
     try {
       const url = new URL(location.href);
       url.searchParams.delete('mcp_auth');
+      url.searchParams.delete('mcp_auth_error');
       history.replaceState(null, '', url.pathname + url.search + url.hash);
     } catch (e) { /* ignorer */ }
+    // Serveren kunne ikke sende brukeren tilbake til assistenten (ukjent
+    // klient eller tilbakeadresse) — si hvorfor, og bli stående til den er lest.
+    if (err) {
+      showToast(tr(err === 'redirect' ? 'ai.authErrorRedirect' : 'ai.authErrorClient'),
+        { label: tr('common.ok'), fn: hideToast }, { tip: true, sticky: true });
+      return;
+    }
     if (!/^[0-9a-f-]{36}$/i.test(id)) return;
     try { sessionStorage.setItem(AI_PENDING_KEY, id); } catch (e) { /* ignorer */ }
   }
