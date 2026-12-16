@@ -114,8 +114,8 @@ sist til det tynne verktøyet `manage_reminders` over RPC-ene `reminder_upsert`,
 
 - [x] Reell tilkobling fra ChatGPT (plugin via chatgpt.com/plugins) —
       bekreftet av eieren 2026-12-16 etter #230.
-- [ ] Reell tilkobling fra Claude (egendefinert connector) — krever eierens
-      konto; se «Manuelle steg».
+- [x] Reell tilkobling fra Claude (egendefinert connector) — bekreftet med
+      eierens konto 2026-12-16 (lesing av lister).
 - [ ] Justere verktøybeskrivelser/skjemaer etter faktiske kall, kutte antall
       kall og datamengde.
 - [ ] Ende-til-ende-scenarioene fra bestillingen punkt 2 som skriptede
@@ -147,4 +147,4 @@ sist til det tynne verktøyet `manage_reminders` over RPC-ene `reminder_upsert`,
   `https://chatgpt.com/oauth/client.json` (foretrekker `private_key_jwt`,
   støtter `none`), og feilsiden fra funksjonen ble vist som ren tekst
   (Supabase serverer ikke HTML). Rettet i #230; eieren bekreftet deretter at
-  tilkoblingen virker. Gjenstår: Claude med ekte konto.
+  tilkoblingen virker. Samme dag virket også Claude med eierens konto.
