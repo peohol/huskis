@@ -11,13 +11,14 @@
 // Samtidige endringer fra en app som har notatet åpent flettes da tegn for
 // tegn i stedet for at én vinner.
 import { N, Yjs } from './shared.ts';
-import { b64url, b64urlDecode, fail } from './util.ts';
+import { b64url, b64urlDecode, fail, stableJson } from './util.ts';
 import type { Row } from './model.ts';
 import type { Writer } from './write.ts';
 
 const EXCERPT = 200;   // samme som appens NOTE_VERSION_EXCERPT
 
-export type Loaded = { ydoc: any; seed: Uint8Array | null; doc: Row };
+/** `ids`: radene i CRDT-loggen, i loggens rekkefølge (tom = notatet er sådd fra projeksjonen). */
+export type Loaded = { ydoc: any; seed: Uint8Array | null; doc: Row; ids: string[] };
 
 // deno-lint-ignore no-explicit-any
 type Any = any;
@@ -36,7 +37,16 @@ export async function loadNote(w: Writer, noteId: string, body: Row): Promise<Lo
       try { Yjs.applyUpdate(ydoc, b64urlDecode(u.u), 'remote'); } catch { /* en ødelagt rad hoppes over, som i appen */ }
     }
   }
-  return { ydoc, seed, doc: N.noteYDoc(ydoc) };
+  return { ydoc, seed, doc: N.noteYDoc(ydoc), ids: updates.map((u) => String(u.id)) };
+}
+
+/**
+ * Innholdet i en normalform: et dokument gjennom Yjs og tilbake, med sorterte
+ * nøkler. To dokumenter med samme tekst og formatering er like her, uansett
+ * om det ene kommer fra projeksjonen og det andre fra CRDT-loggen.
+ */
+export function noteContentKey(doc: Row): string {
+  return stableJson(N.noteYDoc(N.noteYSeed(doc || N.emptyNoteDoc())));
 }
 
 /** Lagrer et bilde i historikken (idempotent mot det ferskeste). Returnerer id-en. */

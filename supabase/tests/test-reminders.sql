@@ -115,6 +115,10 @@ select public.t_fails('en dato som ikke finnes avvises',
   format('select public.reminder_upsert(%L, ''item'', %L, ''at'', ''2026-02-30T09:00'')', :'R1', :'AI'));
 select public.t_fails('klokkeslett krever hele døgn',
   format('select public.reminder_upsert(%L, ''item'', %L, ''due'', null, 90, ''09:00'')', :'R1', :'AI'));
+select public.t_fails('klokkeslettet 24:00 avvises (døgnet har timene 00–23)',
+  format('select public.reminder_upsert(%L, ''item'', %L, ''due'', null, null, ''24:00'')', :'R1', :'AI'));
+select public.t_fails('et fast tidspunkt kl. 24:00 avvises',
+  format('select public.reminder_upsert(%L, ''item'', %L, ''at'', ''2026-12-16T24:00'')', :'R1', :'AI'));
 select public.t_fails('negativ forskyvning avvises',
   format('select public.reminder_upsert(%L, ''item'', %L, ''due'', null, -5)', :'R1', :'AI'));
 select public.t_fails('ukjent tidssone avvises',

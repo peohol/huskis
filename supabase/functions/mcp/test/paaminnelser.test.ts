@@ -231,4 +231,41 @@ Deno.test('påminnelser: angringen låser før den sjekker — en samtidig endri
   eq((await tool(c.access, 'get_reminders', { target_id: tannlege })).reminders[0]?.next_local, '2030-03-10T11:15', 'brukerens 45 min står');
 });
 
+Deno.test('påminnelser: angring av en utsettelse som allerede har ringt, gir ikke et nytt varsel', opts, async () => {
+  const { c, tannlege } = await oppsett('pm-ringt');
+  const rid = (await sett(c.access, { target_id: tannlege, relative_to: 'due', minutes_before: 30 })).results[0].id;
+  const until = new Date(Date.now() + 2 * 86400000);
+  const wall = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Oslo', dateStyle: 'short', timeStyle: 'short' }).format(until).replace(' ', 'T');
+  const sn = await tool(c.access, 'manage_reminders', { operations: [{ op: 'snooze', reminder_id: rid, until: wall }] });
+  assert(!sn.isError, json(sn));
+  // Tiden går: den utsatte forekomsten har ringt (stempelet er uendret).
+  await sql`update public.reminders set snooze_ms = ${Date.now() - 60000} where id = ${rid}`;
+  const før = (await tool(c.access, 'get_reminders', { target_id: tannlege })).reminders[0];
+  eq(før.will_fire, false, 'brukt opp');
+  const und = await tool(c.access, 'undo_agent_action', { activity_id: sn.activity_id });
+  eq(und.error?.code, 'undo_conflict', 'angres ikke: ' + json(und));
+  eq(und.error?.details?.conflicts?.[0]?.reason, 'already_fired', 'grunnen');
+  eq((await tool(c.access, 'get_reminders', { target_id: tannlege })).reminders[0].will_fire, false, 'ringer ikke igjen');
+});
+
+Deno.test('påminnelser: en slettet påminnelse gjenskapes ikke når brukeren har laget en ny på det samme', opts, async () => {
+  const { u, c, tannlege } = await oppsett('pm-erstattet');
+  const rid = (await sett(c.access, { target_id: tannlege, relative_to: 'due', minutes_before: 30 })).results[0].id;
+  const del = await tool(c.access, 'manage_reminders', { operations: [{ op: 'delete', reminder_id: rid }] });
+  assert(!del.isError, json(del));
+  const ny = crypto.randomUUID();
+  await asUser(u, (t) => t`select public.reminder_upsert(${ny}::uuid, 'item', ${tannlege}::uuid, 'due', null, 60, null, null, null)`);
+  const und = await tool(c.access, 'undo_agent_action', { activity_id: del.activity_id });
+  eq(und.error?.code, 'undo_conflict', 'stopper: ' + json(und));
+  eq(und.error?.details?.conflicts?.[0]?.reason, 'replaced', 'grunnen');
+  eq((await tool(c.access, 'get_reminders', { target_id: tannlege })).reminders.map((r: any) => r.id), [ny], 'bare brukerens nye');
+});
+
+Deno.test('påminnelser: klokkeslettet 24:00 avvises', opts, async () => {
+  const { c, tannlege } = await oppsett('pm-24');
+  const r = await sett(c.access, { target_id: tannlege, relative_to: 'due', days_before: 1, clock: '24:00' });
+  eq(r.error?.code, 'invalid', json(r));
+  eq((await tool(c.access, 'get_reminders', { target_id: tannlege })).reminders.length, 0, 'ingenting lagret');
+});
+
 Deno.test('rydd', opts, async () => { await closeDb(); await sql.end(); });

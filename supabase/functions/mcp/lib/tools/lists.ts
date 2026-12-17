@@ -5,7 +5,7 @@ import type { ExtType, Obj, Row } from '../model.ts';
 import { S } from '../shared.ts';
 import { fail } from '../util.ts';
 import {
-  checkDue, checkPlacement, cleanName, CONFIRM, confirmRisks, deletionRisk, exposure, ID, MAX_BATCH, mutating, need, normText, normTime, POSITION, posIn,
+  checkDue, checkPlacement, cleanName, CONFIRM, confirmRisks, needOps, deletionRisk, exposure, ID, MAX_BATCH, mutating, need, normText, normTime, POSITION, posIn,
   REQUEST_ID, resolvePref, siblings, TIME, userTz,
 } from './common.ts';
 
@@ -185,6 +185,12 @@ const createList: ToolDef = {
 
 // ---------------------------------------------------------------- manage_list_items
 
+/** Fullmakten hver operasjon i manage_list_items krever. */
+const ITEM_OP_PERM: Record<string, string> = {
+  check: 'edit', uncheck: 'edit', update: 'edit', rename_category: 'edit', move: 'edit', dissolve_category: 'edit',
+  delete: 'delete', add_category: 'create',
+};
+
 const manageItems: ToolDef = {
   name: 'manage_list_items',
   title: 'Legg til, endre, kryss av og flytt listepunkter',
@@ -226,13 +232,15 @@ const manageItems: ToolDef = {
     const m0 = await ctx.model();
     const ops: Row[] = a.operations || [];
     const pick = (kind: string) => ops.filter((op) => op.op === kind).map((op) => m0.get(op.id)).filter(Boolean) as Obj[];
-    const c = await confirmRisks(ctx, { list: list.id, operations: ops },
+    if ((a.add || []).length) ctx.need('create');
+    needOps(ctx, ops, ITEM_OP_PERM);
+    // Merket gjelder HELE kallet: det som legges til, og hvordan dubletter behandles, også.
+    const c = await confirmRisks(ctx, { list: list.id, add: a.add || [], on_duplicate: a.on_duplicate ?? null, operations: ops },
       ops.filter((op) => op.op === 'move' && op.to_list_id && op.to_list_id !== list.id)
         .map((op) => exposure(m0, 'move', need(m0, op.id, ['item', 'item_category']), need(m0, op.to_list_id, ['list']))),
       deletionRisk(m0, pick('delete'), pick('dissolve_category')));
     if (c) return c;
     const report = { added: [] as Row[], already_on_list: [] as Row[], reactivated: [] as Row[], possible_duplicates: [] as Row[], changed: [] as Row[] };
-    if ((a.add || []).length) ctx.need('create');
     for (const it of a.add || []) {
       await addItem(ctx, list, typeof it === 'string' ? { text: it } : it, a.on_duplicate === 'add' ? 'add' : 'skip', report);
     }

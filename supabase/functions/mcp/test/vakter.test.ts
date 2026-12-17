@@ -69,9 +69,20 @@ Deno.test('angring følger tilkoblingens fullmakter og avgrensning slik de er n�
   const und = await tool(a.access, 'undo_agent_action', {});
   assert(und.isError, 'avvist utenfor avgrensningen: ' + json(und));
   assert(!json(und).includes('budsjett') && !json(und).includes('Hemmelig'), 'ingen lekkasje: ' + json(und));
+  // Delvis angring der ingenting kan angres: en feil, ingenting registreres.
   const part = await tool(a.access, 'undo_agent_action', { partial: true });
-  assert(!part.isError && part.undone === 0, 'delvis angring rører ingenting utenfor: ' + json(part));
+  eq(part.error?.code, 'undo_conflict', 'delvis angring rører ingenting utenfor: ' + json(part));
+  eq(part.error?.details?.nothing_undone, true, 'sier at ingenting ble angret');
+  assert(!json(part).includes('budsjett'), 'ingen lekkasje i konflikten: ' + json(part));
   assert(await itemId(c.access, jobb.listId, 'budsjett'), 'punktet står fortsatt');
+  const [act] = await sql`select undone_at, (select count(*)::int from public.mcp_activity u where u.undo_of = a.id) as n
+                            from public.mcp_activity a where a.grant_id = ${a.grantId} and a.undo_of is null`;
+  assert(!act.undone_at && act.n === 0, 'handlingen er ikke registrert som angret: ' + json(act));
+  // Når avgrensningen tas bort igjen, kan den samme handlingen angres.
+  await sql`update public.mcp_grants set scope = '[]'::jsonb where id = ${a.grantId}`;
+  const again = await tool(a.access, 'undo_agent_action', {});
+  assert(!again.isError && again.undone === 1 && again.state === 'undone', 'angres etterpå: ' + json(again));
+  assert(!(await itemId(c.access, jobb.listId, 'budsjett')), 'punktet er angret');
 
   // Bare lesing nå: ingen angring.
   const b = await connect(u);
@@ -190,6 +201,86 @@ Deno.test('slettevern: et privat område med en delt mappe inni slettes ikke av 
   const p = await tool(full.access, 'trash_content', { ids: [area.created.id] });
   eq(p.status, 'confirmation_required', 'med «delt»: bekreftelse');
   assert(p.preview.reasons.some((x: string) => /delt/.test(x)), 'grunnen er delt innhold: ' + json(p.preview));
+});
+
+Deno.test('delvis angring utenfor avgrensningen: resten kan angres når avgrensningen tas bort', opts, async () => {
+  const { u, c, hjem, jobb } = await oppsett('restvakt');
+  const a = await connect(u);
+  const melk = await itemId(c.access, hjem.listId, 'melk');
+  const lo = await itemId(c.access, jobb.listId, 'lønnsoppgjør');
+  const tr = await tool(a.access, 'trash_content', { ids: [melk, lo] });
+  assert(!tr.isError && !tr.status, json(tr));
+  await sql`update public.mcp_grants set scope = ${sql.json([{ type: 'universe', id: hjem.areaId }])} where id = ${a.grantId}`;
+  const del = await tool(a.access, 'undo_agent_action', { activity_id: tr.activity_id, partial: true });
+  assert(!del.isError && del.state === 'partly_undone' && del.undone === 1 && del.remaining === 1, json(del));
+  assert(!json(del).includes(lo) && !json(del).includes('lønnsoppgjør'), 'ingen lekkasje: ' + json(del));
+  await sql`update public.mcp_grants set scope = '[]'::jsonb where id = ${a.grantId}`;
+  const rest = await tool(a.access, 'undo_agent_action', { activity_id: tr.activity_id });
+  assert(!rest.isError && rest.state === 'undone' && rest.undone === 1, 'resten angres: ' + json(rest));
+  assert(await itemId(c.access, jobb.listId, 'lønnsoppgjør'), 'lønnsoppgjør er tilbake');
+  assert(await itemId(c.access, hjem.listId, 'melk'), 'melk er tilbake');
+  const [act] = await sql`select undone_at from public.mcp_activity where id = ${tr.activity_id}`;
+  assert(act.undone_at, 'nå helt angret');
+});
+
+Deno.test('tilgang sjekkes før bekreftelse: ingen forhåndsvisning eller ja-spørsmål uten fullmakten', opts, async () => {
+  const { u, c, hjem, jobb } = await oppsett('forja');
+  const a = await connect(u, ['read', 'create', 'edit', 'shared']);
+  const add = await tool(a.access, 'manage_list_items', { list_id: jobb.listId, add: ['notat'] });
+  assert(!add.isError, json(add));
+  // Søppelkassen tømmes straks: sletting og angring ville krevd ja — uten «slette» er svaret mangel på fullmakt.
+  await retention(u, 0);
+  const melk = await itemId(c.access, hjem.listId, 'melk');
+  const d = await tool(a.access, 'manage_list_items', { list_id: hjem.listId, operations: [{ op: 'delete', id: melk }] });
+  eq(d.error?.code, 'permission_missing', 'sletting: ' + json(d));
+  const und = await tool(a.access, 'undo_agent_action', { activity_id: add.activity_id });
+  eq(und.error?.code, 'permission_missing', 'angring: ' + json(und));
+  // Med «slette» kommer spørsmålet.
+  const p = await tool(c.access, 'manage_list_items', { list_id: hjem.listId, operations: [{ op: 'delete', id: melk }] });
+  eq(p.status, 'confirmation_required', 'med fullmakt: ' + json(p));
+});
+
+Deno.test('bekreftelsen er bundet til hele kallet, også punktene som legges til', opts, async () => {
+  const { c, hjem, jobb } = await oppsett('bundet');
+  const id = await itemId(c.access, jobb.listId, 'lønnsoppgjør');
+  const args = { list_id: jobb.listId, add: ['kaffe'], operations: [{ op: 'move', id, to_list_id: hjem.listId }] };
+  const p = await tool(c.access, 'manage_list_items', args);
+  eq(p.status, 'confirmation_required', json(p));
+  const annet = await tool(c.access, 'manage_list_items', { ...args, add: ['noe helt annet'], confirm_token: p.confirm_token });
+  assert(annet.isError || annet.status === 'confirmation_required', 'ja-et gjelder ikke et annet kall: ' + json(annet));
+  eq(await itemId(c.access, jobb.listId, 'noe helt annet'), undefined, 'ingenting lagt til');
+  eq(await itemId(c.access, jobb.listId, 'lønnsoppgjør'), id, 'ingenting flyttet');
+});
+
+Deno.test('gjentatt svar (request_id) viser bare det tilkoblingen ser nå', opts, async () => {
+  const { u, c, hjem, jobb } = await oppsett('replay');
+  const a = await connect(u);
+  const args = { list_id: jobb.listId, add: ['hemmelig punkt'], request_id: crypto.randomUUID() };
+  const f = await tool(a.access, 'manage_list_items', args);
+  assert(!f.isError, json(f));
+  const nyId = await itemId(c.access, jobb.listId, 'hemmelig punkt');
+  assert(json(f).includes(nyId), 'første svar har id-en');
+  await sql`update public.mcp_grants set scope = ${sql.json([{ type: 'universe', id: hjem.areaId }])} where id = ${a.grantId}`;
+  const g = await tool(a.access, 'manage_list_items', args);
+  eq(g.deduplicated, true, 'gjentatt: ' + json(g));
+  assert(!json(g).includes(nyId) && !json(g).includes(jobb.listId) && !json(g).includes('hemmelig'), 'ingen id-er utenfor: ' + json(g));
+});
+
+Deno.test('oppløsning av et kapittel sletter det for godt og krever ja', opts, async () => {
+  const u = await user('kapittel');
+  const c = await connect(u);
+  const bok = await tool(c.access, 'create_container', { type: 'cookbook', name: 'Middag' });
+  const kap = await tool(c.access, 'create_container', { type: 'chapter', name: 'Supper', parent_id: bok.created.id });
+  assert(!bok.isError && !kap.isError, json([bok, kap]));
+  const r = await tool(c.access, 'create_recipe', { title: 'Løksuppe', ingredients: ['3 løk'], steps: ['Kok'], chapter_id: kap.created.id });
+  assert(!r.isError, json(r));
+  const args = { operations: [{ op: 'dissolve_category', id: kap.created.id }] };
+  const p = await tool(c.access, 'organize_content', args);
+  eq(p.status, 'confirmation_required', 'krever ja: ' + json(p));
+  assert(!(await tool(c.access, 'get_content', { id: kap.created.id })).isError, 'kapittelet står før ja');
+  const ok = await tool(c.access, 'organize_content', { ...args, confirm_token: p.confirm_token });
+  assert(!ok.isError && !ok.status, json(ok));
+  assert(!(await tool(c.access, 'get_content', { id: r.created.id })).isError, 'oppskriften står');
 });
 
 Deno.test('rydd', opts, async () => { await closeDb(); await sql.end(); });

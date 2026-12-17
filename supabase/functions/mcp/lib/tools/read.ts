@@ -6,7 +6,7 @@ import { EXT_TYPES } from '../model.ts';
 import { N, R, S } from '../shared.ts';
 import { headings, loadNote, toMarkdown } from '../notes.ts';
 import { clip, fail, isUuid } from '../util.ts';
-import { actions, getPrefs, ID, PREF_LABEL, PREF_TYPES, userTz, wallNowMs, wallToday } from './common.ts';
+import { actions, ID, prefRefs, userTz, wallNowMs, wallToday } from './common.ts';
 
 const RO = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 const DEC = ',';
@@ -57,22 +57,11 @@ function scopeRefs(ctx: Ctx, m: Model): Row[] | null {
   if (!s.length) return null;
   return s.map((x) => {
     if (x.type === 'ideas') return { type: 'ideas', name: 'Idéer' };
-    const o = m.objs.get(x.id!);
-    return o ? { id: o.id, type: o.type, name: o.name } : { id: x.id, type: x.type, unavailable: true };
+    // Bare det tilkoblingen ser NÅ: en delt rot uten «delt»-fullmakten er like
+    // utilgjengelig som en slettet, og nevnes verken med navn eller id.
+    const o = m.get(x.id!);
+    return o ? { id: o.id, type: o.type, name: o.name, ...(o.shared ? { shared: true } : {}) } : { type: x.type, unavailable: true };
   });
-}
-
-async function prefRefs(ctx: Ctx, m: Model): Promise<Row> {
-  const p = await getPrefs(ctx);
-  const out: Row = {};
-  for (const k of Object.keys(PREF_TYPES)) {
-    if (!p[k]) { out[k] = null; continue; }
-    const o = m.get(p[k]);
-    out[k] = o && !o.dead ? { id: o.id, name: o.name, path: m.path(o).join(' › ') || undefined }
-      : { unavailable: true, note: `${PREF_LABEL[k]} er slettet eller utilgjengelig` };
-  }
-  out.time_zone = p.tz || null;
-  return out;
 }
 
 // ---------------------------------------------------------------- get_overview

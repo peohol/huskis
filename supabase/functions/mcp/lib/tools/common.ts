@@ -11,7 +11,7 @@ import { fail, isUuid } from '../util.ts';
 export const ID = { type: 'string', description: 'Id fra et tidligere svar (uuid).' };
 export const REQUEST_ID = {
   type: 'string',
-  description: 'Valgfri. Samme request_id = samme forespørsel: et nytt forsøk etter et tidsavbrudd gjør ikke jobben to ganger. Like kall innen 60 sekunder regnes uansett som et nytt forsøk; send en ny request_id hvis du MENER å gjenta.',
+  description: 'Valgfri. Samme request_id = samme forespørsel: et nytt forsøk etter et tidsavbrudd gjør ikke jobben to ganger. Like kall innen 60 sekunder regnes uansett som et nytt forsøk (med mindre det forrige er angret); send en ny request_id hvis du MENER å gjenta.',
 };
 export const CONFIRM = {
   type: 'string',
@@ -50,6 +50,15 @@ export function need(m: Model, id: unknown, types?: ExtType[], opts: { allowDead
     fail('in_trash', `«${o!.name}» ligger i søppelkassen. Gjenopprett det med restore_content først.`);
   }
   return o!;
+}
+
+/**
+ * Fullmaktene operasjonene i ett kall trenger, sjekket FØR en eventuell
+ * bekreftelse: en tilkobling som uansett ikke får gjøre det, skal få
+ * `permission_missing` — ikke et spørsmål til brukeren om noe som ikke kan skje.
+ */
+export function needOps(ctx: Ctx, ops: Row[], perms: Record<string, string>) {
+  for (const op of ops) if (perms[op?.op]) ctx.need(perms[op.op]);
 }
 
 /** Fullmakten en operasjon trenger, og delt innhold krever i tillegg `shared` (sjekket av synligheten). */
@@ -210,6 +219,24 @@ export const PREF_LABEL: Record<string, string> = {
   idea_category: 'idékategorien',
 };
 
+/**
+ * Standardplasseringene slik tilkoblingen får se dem: navn og id bare for det
+ * den ser nå. En plassering utenfor avgrensningen (eller delt uten «delt»)
+ * vises som utilgjengelig, uten id — samme svar som for noe som er slettet.
+ */
+export async function prefRefs(ctx: Ctx, m: Model): Promise<Row> {
+  const p = await getPrefs(ctx);
+  const out: Row = {};
+  for (const k of Object.keys(PREF_TYPES)) {
+    if (!p[k]) { out[k] = null; continue; }
+    const o = m.get(p[k]);
+    out[k] = o && !o.dead ? { id: o.id, name: o.name, path: m.path(o).join(' › ') || undefined }
+      : { unavailable: true, note: `${PREF_LABEL[k]} er slettet eller utilgjengelig` };
+  }
+  out.time_zone = p.tz || null;
+  return out;
+}
+
 /** Løser en standardplassering til et LEVENDE, synlig objekt — eller sier tydelig hvorfor ikke. */
 export async function resolvePref(ctx: Ctx, key: string, required = true): Promise<Obj | null> {
   const prefs = await getPrefs(ctx);
@@ -293,14 +320,27 @@ export function deletionRisk(m: Model, trashed: Obj[], dissolved: Obj[] = []): R
       ? 'Brukeren har valgt at søppelkassen tømmes umiddelbart: dette slettes for godt innen ett minutt og kan ikke angres.'
       : 'Søppelkassen tømmes etter under en time.');
   }
-  const sharedOut = (o: Obj) => o.type !== 'item' && audience(m, o) !== 'private';
-  if (objs.some((o) => sharedOut(o) || live(o).some(sharedOut))) reasons.push('Noe av dette er delt med andre og forsvinner også for dem.');
+  if (sharedLoss(m, objs.filter((o) => !keep.has(o.id))) || dissolved.some((o) => sharedOut(m, o))) {
+    reasons.push('Noe av dette er delt med andre og forsvinner også for dem.');
+  }
   if (!reasons.length) return null;
   return {
     reasons,
     objects: objs.slice(0, 50).map((o) => m.ref(o, { contains: inside(o) || undefined })),
     retention_seconds: retention,
   };
+}
+
+/** Er objektet delt med andre? Vanlige listepunkter regnes ikke: å stryke og rydde er selve bruken av en delt liste. */
+const sharedOut = (m: Model, o: Obj) => o.type !== 'item' && audience(m, o) !== 'private';
+
+/**
+ * Forsvinner noe delt for andre om disse legges i søppelkassen — selve
+ * objektene eller noe levende inni dem, på et hvilket som helst nivå? Den
+ * samme regelen for alle veier til søppelkassen, også angring.
+ */
+export function sharedLoss(m: Model, objs: Obj[]): boolean {
+  return objs.some((o) => sharedOut(m, o) || m.allDescendants(o.id).some((d) => !d.dead && sharedOut(m, d)));
 }
 
 /**
