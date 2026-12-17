@@ -7272,11 +7272,9 @@ $$;
 -- ------------------------------------------------------------
 -- 8i. INNLOGGING UTEN PASSORD (docs/innlogging.md)
 --
---    Appen tilbyr ingen faste passord. Man logger inn med en engangskode på
+--    Huskis har ingen faste passord. Man logger inn med en engangskode på
 --    e-post eller en passkey — begge i Supabase Auth — eller ved å skanne en
---    QR-kode med en enhet som allerede er innlogget. Den siste lever her.
---    (Passord fra før virker fortsatt for eldre apper til de fjernes i et
---    eget steg, se docs/innlogging.md.)
+--    QR-kode med en enhet som allerede er innlogget. Den siste lever her:
 --
 --      login_request_start(hash, enhet)    — den NYE enheten (anon) får en kode
 --      login_request_status(kode, hemmel.) — den nye enheten spør om svaret
@@ -7461,6 +7459,31 @@ begin
   return uid;
 end;
 $$;
+
+/* INGEN FASTE PASSORD — håndhevet i databasen, ikke bare ved at appen ikke
+   lenger viser et passordfelt. Supabase Auth har ingen egen bryter for
+   passordinnlogging ved siden av e-postkodene, og API-et tar fortsatt imot
+   `signUp({ password })` og `updateUser({ password })`. Triggeren tømmer
+   derfor ethvert passord i det det skrives, så det aldri finnes et å logge inn
+   med; oppdateringen under fjerner dem som fantes fra før. Tomt, ikke null:
+   Auth leser en tom streng som «ingen passord» i alle versjoner.
+
+   Dette er en sikkerhetsregel, ikke en kosmetisk: med et fast passord kan
+   hvem som helst prøve å gjette seg inn fra hvor som helst. */
+create or replace function public.auth_no_password()
+returns trigger language plpgsql set search_path = public as $$
+begin
+  new.encrypted_password := '';
+  return new;
+end;
+$$;
+drop trigger if exists users_no_password on auth.users;
+create trigger users_no_password
+  before insert or update of encrypted_password on auth.users
+  for each row when (new.encrypted_password is not null and new.encrypted_password <> '')
+  execute function public.auth_no_password();
+update auth.users set encrypted_password = ''
+ where encrypted_password is not null and encrypted_password <> '';
 
 -- ------------------------------------------------------------
 -- 9. MEDLEMSLISTE — deduplisert, kategorisert og med capabilities
