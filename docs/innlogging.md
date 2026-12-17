@@ -1,6 +1,6 @@
 # Innlogging uten passord
 
-Autoritativt for hvordan man kommer inn i Huskis. Huskis har **ingen faste
+Autoritativt for hvordan man kommer inn i Huskis. Appen har **ingen faste
 passord**. Det finnes tre veier inn, og alle gir en vanlig Supabase-økt:
 
 | Vei | Hvor | Hvordan |
@@ -76,11 +76,22 @@ verifyOtp({ token_hash })  → økt for kontoen som godkjente
 - **Hemmeligheten er det som gjør koden brukbar.** Serveren lagrer bare
   hashen; den som ser QR-koden kan godkjenne den, men ikke løse den inn.
   `login_request_status` svarer `unknown` på feil hemmelighet.
-- **Godkjenningen spør alltid** (`approveLogin`), med enheten slik den nye
-  enheten beskriver seg selv og koden. En lenke alene logger aldri inn noen.
-  `?login=` tas ut av adressen med en gang og huskes i fanen
-  (`sessionStorage`), så den overlever en innlogging først — samme mønster som
-  `?mcp_auth`.
+- **Godkjenningen spør alltid** (`approveLogin`): enhetsnavnet, hvor gammel
+  forespørselen er (regnet på serveren) og koden, med fokus på «Avbryt».
+- **En lenke er en adresse hvem som helst kan sende** — også med en kode de
+  selv har laget, for å få deg til å logge DERES enhet inn på din konto.
+  `?login=` tas derfor ut av adressen med en gang og holdes bare i minnet:
+  - var fanen ikke innlogget da lenken ble åpnet (`settleLoginLink`, ved
+    første kjente økttilstand), forkastes koden, og skjermen sier hvor koden
+    kan tastes i stedet. Det kommer ingen godkjenning etter innloggingen;
+  - var den innlogget, åpnes bare Konto › «Logg inn på en annen enhet» med
+    koden utfylt og en advarsel. Dialogen kommer først når brukeren trykker
+    «Fortsett».
+- **Enhetsnavnet er aldri fri tekst.** Startkallet er åpent for anon, så
+  `login_device_norm` godtar bare «nettleser · plattform» fra appens eget
+  vokabular (`CLIENT_BROWSERS`/`CLIENT_PLATFORMS` + «Huskis» for Android-appen;
+  `tests/db-contract.test.js` holder listene like). Alt annet blir «ukjent
+  enhet».
 - Koden gjelder i tre minutter, en godkjent kode i to til, og den kan løses inn
   én gang. Utløpte rader ryddes når en ny forespørsel startes; høyst 1000 åpne
   forespørsler om gangen.
@@ -91,14 +102,16 @@ verifyOtp({ token_hash })  → økt for kontoen som godkjente
 - Mens QR-panelet venter, regnes skjermen som «midt i noe»
   (`authFormDirty` → ingen automatisk reload, `docs/auto-update.md`).
 
-## Ingen passord — håndhevet i databasen
+## Passordene som fantes fra før
 
-Triggeren `users_no_password` på `auth.users` tømmer ethvert passord i det det
-skrives, og migreringen tømte dem som fantes. Supabase Auth har ingen egen
-bryter for passordinnlogging ved siden av e-postkodene, og API-et tar fortsatt
-imot `signUp({ password })`; uten triggeren kunne en eldre klient eller et
-direkte API-kall laget et passord som kunne gjettes. Smoke-testen sjekker at
-triggeren finnes og at ingen konto har et passord.
+Appen har verken passordfelt eller passordkall, men passordene kontoene hadde
+fra før virker fortsatt mot Supabase Auth. Det er med vilje, i en overgang:
+Android-apper som ikke har fått den nye bundelen, og en web-release der de nye
+veiene ikke virker i drift, har bare passord. Å slette passordene er
+irreversibelt, så det skjer i et **eget, senere steg**: en trigger på
+`auth.users` som tømmer ethvert passord i det det skrives, og en oppdatering som
+tømmer dem som finnes. Det steget slås sammen først når kode på e-post, QR og
+passkey er bekreftet i drift og den nye OTA-bundelen er ute.
 
 ## Oppsettet i Supabase er kode
 

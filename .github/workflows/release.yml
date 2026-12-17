@@ -527,9 +527,10 @@ jobs:
   #     passkeys bundet til huskis.no. `supabase/auth/config.mjs apply` sender
   #     bare feltene som avviker, og leser dem tilbake for å bekrefte.
   #
-  # Appen tåler at dette henger etter (en passkey-knapp som ikke virker ennå
-  # sier fra, og en e-post uten kode har fortsatt en lenke i den gamle malen),
-  # så jobben er ikke en port for frontenden — som de to funksjonene over.
+  # Jobben ER en port for frontenden (deploy venter på den): appen ber om en
+  # kode fra e-posten, så den skal ikke ut før malen som sender koden er det.
+  # Derfor feiler jobben — i stedet for å hoppe stille over — når secretene
+  # mangler, og en feil her stopper deployen.
   innlogging:
     name: Innlogging (QR-funksjonen og Auth-oppsettet)
     needs: [plan, smoke]
@@ -555,8 +556,8 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "$SUPABASE_ACCESS_TOKEN" ] || [ -z "$SUPABASE_PROJECT_REF" ]; then
-            echo "::warning::SUPABASE_ACCESS_TOKEN/SUPABASE_PROJECT_REF er ikke satt — innloggingen ble ikke publisert."
-            exit 0
+            echo "::error::SUPABASE_ACCESS_TOKEN/SUPABASE_PROJECT_REF er ikke satt — innloggingen kan ikke publiseres, og appen som ber om en kode skal ikke ut uten den."
+            exit 1
           fi
           npx --yes supabase@2.60.0 functions deploy login-qr \
             --no-verify-jwt \

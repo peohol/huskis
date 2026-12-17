@@ -9400,7 +9400,9 @@
     updateModalOpenClass();
     return new Promise((resolve) => {
       confirmResolve = resolve;
-      confirmOkBtn.focus();
+      // Der et feiltrykk kan gi bort noe (godkjenne en innlogging), står
+      // fokus på Avbryt, så Enter aldri sier ja av seg selv.
+      (opts.focusCancel ? confirmCancelBtn : confirmOkBtn).focus();
     });
   }
   function closeConfirm(result) {
@@ -26916,8 +26918,8 @@
        • «Logg inn med mobilen» — en QR-kode som en innlogget enhet skanner og
          godkjenner (`startQrLogin` her, `approveLogin` på den andre enheten).
 
-     Serveren nekter passord uansett (triggeren `users_no_password`), så det
-     finnes ingen vei tilbake til et passord gjennom en eldre klient. */
+     Passordene kontoene hadde fra før, fjernes på serveren i et eget steg
+     (docs/innlogging.md, «Passordene som fantes fra før»). */
   const authScreen = document.getElementById('auth-screen');
   const authForm = document.getElementById('auth-form');
   const authHeading = document.getElementById('auth-heading');
@@ -26965,11 +26967,11 @@
   function authScreenNotice() {
     if (authNotice) return { text: authNotice, ok: true };
     if (aiAuthError) return { text: tr(aiAuthError), ok: false };
-    if (pendingLoginApproval()) return { text: tr('auth.loginToApprove'), ok: true };
+    if (loginLink.dropped) return { text: tr('auth.loginToApprove'), ok: false };
     return { text: '', ok: false };
   }
   function clearAuthNotices() {
-    authNotice = null; aiAuthError = null;
+    authNotice = null; aiAuthError = null; loginLink.dropped = false;
   }
   function setAuthMode(mode) {
     authModeCur = mode;
@@ -27317,14 +27319,18 @@
 
   /* ---- Godkjenne en innlogging på en annen enhet ----
      To veier inn til det samme: QR-koden er en lenke til `?login=<kode>`, og
-     Konto › «Logg inn på en annen enhet» tar koden som tekst. Parameteren tas
-     ut av adressen med en gang og huskes i fanen (som `?mcp_auth`), så den
-     overlever en innlogging her først. Godkjenningen spør ALLTID: en lenke
-     alene skal aldri kunne logge noen inn på kontoen. */
-  const LOGIN_PENDING_KEY = 'huskis-login-approve';
-  function pendingLoginApproval() {
-    try { return sessionStorage.getItem(LOGIN_PENDING_KEY); } catch (e) { return null; }
-  }
+     Konto › «Logg inn på en annen enhet» tar koden som tekst. Lenken er en
+     ADRESSE, og hvem som helst kan sende en adresse — også en kode de selv har
+     laget for å få offeret til å logge DERES enhet inn på offerets konto. Derfor:
+       • lenken virker bare i en fane som ALLEREDE var innlogget da den ble
+         åpnet; ellers forkastes koden (ingen «logg inn først, så godkjenn»,
+         som ville sett ut som en del av innloggingen);
+       • den åpner aldri godkjenningen selv, bare kontoskjemaet med koden
+         utfylt og en advarsel, og brukeren må selv trykke «Fortsett»;
+       • dialogen viser bare enhetsnavn fra et fast vokabular (serveren
+         forkaster fri tekst) og hvor gammel forespørselen er, og fokus står
+         på Avbryt. docs/innlogging.md */
+  const loginLink = { code: null, settled: false, dropped: false };
   function readLoginParam() {
     let code = null;
     try { code = new URLSearchParams(location.search).get('login'); } catch (e) { return; }
@@ -27335,17 +27341,31 @@
       history.replaceState(null, '', url.pathname + url.search + url.hash);
     } catch (e) { /* ignorer */ }
     code = normLoginCode(code);
-    if (!LOGIN_CODE_RE.test(code)) return;
-    try { sessionStorage.setItem(LOGIN_PENDING_KEY, code); } catch (e) { /* ignorer */ }
+    if (LOGIN_CODE_RE.test(code)) loginLink.code = code;
   }
   readLoginParam();
+  // Kalles én gang, når appen vet om fanen hadde en økt fra før.
+  function settleLoginLink(signedIn) {
+    if (loginLink.settled) return;
+    loginLink.settled = true;
+    if (signedIn || !loginLink.code) return;
+    loginLink.code = null;
+    loginLink.dropped = true;
+    if (!authScreen.hidden && authModeCur !== 'code') {
+      const n = authScreenNotice();
+      authMsg(n.text, n.ok);
+    }
+  }
   let loginApproveBusy = false;
   function flushLoginApproval() {
-    const code = pendingLoginApproval();
-    if (!code || loginApproveBusy || !authUser || !lastMy) return;
-    try { sessionStorage.removeItem(LOGIN_PENDING_KEY); } catch (e) { /* ignorer */ }
+    const code = loginLink.code;
+    if (!code || !authUser || !lastMy) return;
+    loginLink.code = null;
     closeTopLayer(false);
-    approveLogin(code, (text) => showToast(text));
+    openAccount('profile');
+    accountApproveCode.value = formatLoginCode(code);
+    setApproveMsg(tr('account.approveFromLink'), true);
+    try { accountApproveForm.scrollIntoView({ block: 'nearest' }); } catch (e) { /* ignorer */ }
   }
   // `say(tekst, feil)` melder utfallet der brukeren startet (toast eller kontoskjemaet).
   async function approveLogin(code, say) {
@@ -27356,11 +27376,17 @@
       const { data, error } = await client.rpc('login_request_info', { p_code: code });
       if (error) throw error;
       if (!data || data.status !== 'pending') { say(tr('approve.gone'), true); return; }
+      const sek = Math.max(0, Math.round(Number(data.ageSeconds) || 0));
       const ok = await askConfirm({
         title: tr('approve.title'),
-        message: tr('approve.message', { device: data.device || tr('approve.unknownDevice'), code: formatLoginCode(data.code) }),
+        message: tr('approve.message', {
+          device: data.device || tr('approve.unknownDevice'),
+          age: sek < 60 ? tr('approve.ageSec', { n: sek }) : tr('approve.ageMin', { n: Math.round(sek / 60) }),
+          code: formatLoginCode(data.code),
+        }),
         okLabel: tr('approve.ok'),
         danger: false,
+        focusCancel: true,
       });
       if (!ok) return;
       const res = await client.rpc('login_request_approve', { p_code: code });
@@ -29412,11 +29438,15 @@
      speiles i user_metadata (fallback i myOwnerInfo); e-posten endres via
      Supabase Auth (`updateUser({ email })` — bekreftes via lenke på e-post,
      mock-backenden oppdaterer direkte). Ingen passord: docs/innlogging.md. */
-  function setAccountMsg(msg, isError) {
-    accountMsgEl.textContent = msg || '';
-    accountMsgEl.hidden = !msg;
-    accountMsgEl.classList.toggle('error', !!isError);
+  function setMsgEl(el, msg, isError) {
+    el.textContent = msg || '';
+    el.hidden = !msg;
+    el.classList.toggle('error', !!isError);
   }
+  const setAccountMsg = (msg, isError) => setMsgEl(accountMsgEl, msg, isError);
+  // «Logg inn på en annen enhet» melder ved sitt eget skjema: kontoens felles
+  // meldingslinje står nederst i skuffen, utenfor skjermen på en mobil.
+  const setApproveMsg = (msg, isError) => setMsgEl(accountApproveMsg, msg, isError);
   // Fyll feltene fra kontoen. Uten force røres ikke et felt brukeren står i
   // (en synk-runde skal ikke overskrive halvskrevet input).
   function paintAccountForms(force) {
@@ -29432,6 +29462,7 @@
     }
     if (force) {
       accountApproveCode.value = '';
+      setApproveMsg('');
       refreshPasskeys();
     }
   }
@@ -29567,14 +29598,15 @@
   // Konto › «Logg inn på en annen enhet»: samme godkjenning som QR-lenken.
   const accountApproveForm = document.getElementById('account-approve-form');
   const accountApproveCode = document.getElementById('account-approve-code');
+  const accountApproveMsg = document.getElementById('account-approve-msg');
   accountApproveForm.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     if (!authUser) return;
     const code = normLoginCode(accountApproveCode.value);
-    if (!LOGIN_CODE_RE.test(code)) { setAccountMsg(tr('approve.badCode'), true); return; }
-    setAccountMsg('');
+    if (!LOGIN_CODE_RE.test(code)) { setApproveMsg(tr('approve.badCode'), true); return; }
+    setApproveMsg('');
     await approveLogin(code, (text, isError) => {
-      setAccountMsg(text, isError);
+      setApproveMsg(text, isError);
       if (!isError) accountApproveCode.value = '';
     });
   });
@@ -31624,6 +31656,7 @@
     myAvatar = null; avatarPainted = null;
     passkeyList.textContent = '';
     accountApproveCode.value = '';
+    setApproveMsg('');
     // Lukk evt. åpne modaler — de tilhørte den utloggede sesjonen. Demoen
     // avsluttes uten å lagre noe: den hører til kontoen som nettopp logget ut.
     resetTourState();
@@ -32058,6 +32091,7 @@
     applySignupInvite();
     client.auth.onAuthStateChange((event, session) => {
       const user = session && session.user;
+      if (event === 'INITIAL_SESSION') settleLoginLink(!!user);
       if (user) {
         if (authUser && authUser.id === user.id) return; // allerede i gang
         authUser = { id: user.id, email: user.email, meta: user.user_metadata || {} };
@@ -32078,8 +32112,9 @@
     try {
       const { data } = await client.auth.getSession();
       const user = data && data.session && data.session.user;
+      settleLoginLink(!!user);
       if (user && !authUser) { authUser = { id: user.id, email: user.email, meta: user.user_metadata || {} }; cloudStart(); }
-    } catch (e) { /* ingen sesjon */ }
+    } catch (e) { settleLoginLink(false); /* ingen sesjon */ }
   }
 
   /* ---------------- «Er det trygt å laste siden på nytt nå?» ----------------

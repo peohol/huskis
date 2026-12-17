@@ -184,8 +184,18 @@ for (const f of FUNKSJONER) {
     /npx\s+(--yes\s+|-y\s+)?supabase@\d+\.\d+\.\d+\s/.test(kode), (kode.match(/supabase@[^\s]*/) || [''])[0]);
   check('… med JWT-verifisering AV (funksjonen sjekker selv)',
     /--no-verify-jwt/.test(kode), (kode.match(/--no-verify-jwt/) || ['—'])[0]);
-  check('… og hopper stille over når secretene ikke er satt',
-    /SUPABASE_ACCESS_TOKEN/.test(kode) && /exit 0/.test(kode));
+  if (f.port) {
+    // En port skal ikke slippe frontenden ut uten at den selv kom ut.
+    check('… og FEILER når secretene ikke er satt (en port hopper ikke stille over)',
+      /SUPABASE_ACCESS_TOKEN/.test(kode) && /exit 1/.test(kode) && !/exit 0/.test(kode));
+  } else {
+    check('… og hopper stille over når secretene ikke er satt',
+      /SUPABASE_ACCESS_TOKEN/.test(kode) && /exit 0/.test(kode));
+  }
+  check('… og ingen kommando i publiseringen får lov å feile stille (set -e, ingen «|| true»)',
+    /set -euo pipefail/.test(kode) &&
+    !kode.split('\n').some((l) => /(functions deploy|config\.mjs|drift-stempel)/.test(l) && /\|\|\s*(true|:)\b/.test(l)),
+    (kode.split('\n').find((l) => /\|\|\s*(true|:)\b/.test(l)) || '—').trim());
   check(`… stemples som «${f.komponent || f.navn}» bare etter en faktisk publisering, med planens fingeravtrykk`,
     new RegExp(`if:\\s*steps\\.${f.steg}\\.outputs\\.publisert == 'true'`).test(relJobs[f.jobb] || '') &&
     new RegExp(`komponent=${f.komponent || f.navn}\\s`).test(kode) &&
@@ -230,6 +240,19 @@ for (const f of FUNKSJONER) {
     kode.indexOf('config.mjs apply') < kode.indexOf('publisert=true'));
   check('… og sjekker at funksjonen svarer 409 på en ukjent kode og at passkeys er på',
     /functions\/v1\/login-qr/.test(kode) && /409/.test(kode) && /passkeys_enabled/.test(kode));
+  /* Appen ber om KODEN fra e-posten. Malene Auth-oppsettet sender, og
+     emnefeltene, må derfor vise den — en mal med bare lenke ville gitt en app
+     som venter på en kode som aldri kommer. */
+  const authKonfig = fs.readFileSync(path.join(ROOT, 'supabase', 'auth', 'config.mjs'), 'utf8');
+  const maler = [...authKonfig.matchAll(/mal\('([^']+)'\)/g)].map((m) => m[1]);
+  check('Auth-oppsettet sender minst innloggings- og registreringsmalen',
+    maler.includes('magic-link.html') && maler.includes('confirm-signup.html'), maler.join(', '));
+  for (const fil of maler) {
+    check(`… og «${fil}» viser koden ({{ .Token }})`,
+      /\{\{\s*\.Token\s*\}\}/.test(fs.readFileSync(path.join(ROOT, 'supabase', 'email-templates', fil), 'utf8')));
+  }
+  const emner = [...authKonfig.matchAll(/mailer_subjects_\w+:\s*'([^']*)'/g)].map((m) => m[1]);
+  check('… og hvert emnefelt har koden', emner.length >= 2 && emner.every((e) => /\{\{\s*\.Token\s*\}\}/.test(e)), emner.join(' | '));
 }
 const pushKjør = kjørelinjer('pushfunksjon');
 /* Senderen kalles av pg_cron gjennom pg_net, ikke av en innlogget bruker, og
@@ -978,12 +1001,14 @@ const brudd = [];
 const SVAR = ['true', 'false', '', 'TRUE', 'ja'];
 const kjørbare = rekkefølge;
 const utfallsRom = 1 << kjørbare.length;
-for (const migrer of SVAR) for (const smoke of SVAR) for (const deploy of ['true', 'false', '']) for (const push of ['true', 'false', '']) for (const mcp of ['true', '']) {
+// MCP og innloggingen varieres hver for seg (ikke i kryss): innloggingen er en
+// port for deployen og MÅ være med, MCP er det ikke; krysset ville doblet tiden.
+for (const migrer of SVAR) for (const smoke of SVAR) for (const deploy of ['true', 'false', '']) for (const push of ['true', 'false', '']) for (const [mcp, innlogging] of [['true', ''], ['', 'true'], ['', '']]) {
   for (const [hendelse, hoppOverDeploy] of [['push', null], ['workflow_dispatch', false], ['workflow_dispatch', true]]) {
     for (let maske = 0; maske < utfallsRom; maske++) {
       const utfall = Object.fromEntries(kjørbare.map((j, k) => [j, (maske >> k) & 1 ? 'failure' : 'success']));
       for (const avbrutt of [false, true]) for (const modell of MODELLER) {
-        const planUt = { migrer, smoke, deploy, push, mcp };
+        const planUt = { migrer, smoke, deploy, push, mcp, innlogging };
         const r = simuler({ planUt, utfall, hendelse, hoppOverDeploy, avbrutt, modell });
         kombinasjoner++;
         const kjørte = (j) => r[j] !== 'skipped';
@@ -992,6 +1017,12 @@ for (const migrer of SVAR) for (const smoke of SVAR) for (const deploy of ['true
         const hvor = () => JSON.stringify({ modell, planUt, utfall, hendelse, avbrutt, r });
         if (kjørte('deploy') && !portOk) brudd.push('deploy uten grønn port: ' + hvor());
         for (const f of FUNKSJONER) if (kjørte(f.jobb) && !portOk) brudd.push(f.jobb + ' uten grønn port: ' + hvor());
+        // En funksjonsjobb som er port for frontenden: feilet den, kjører ikke deployen.
+        for (const f of FUNKSJONER) {
+          if (f.port && kjørte('deploy') && !(r[f.jobb] === 'success' || r[f.jobb] === 'skipped')) {
+            brudd.push('deploy tross feilet ' + f.jobb + ': ' + hvor());
+          }
+        }
         if (kjørte('migrering') && !(r.plan === 'success' && r.tester === 'success' && migrer.toLowerCase() === 'true')) brudd.push('migrering uten grønne tester: ' + hvor());
         if (kjørte('smoke') && !(r.plan === 'success' && r.tester === 'success' && migreringOk)) brudd.push('smoke uten grønn migrering: ' + hvor());
         if (kjørte('registrer-skjema') && !(r.migrering === 'success' && r.smoke === 'success')) brudd.push('stempel uten verifisert migrering: ' + hvor());

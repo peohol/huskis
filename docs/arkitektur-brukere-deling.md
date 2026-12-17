@@ -33,8 +33,8 @@ beskriver databasesiden.
 
 - **Supabase Auth** uten passord: engangskode på e-post, passkey eller
   «Logg inn med mobilen» (`docs/innlogging.md`). En konto opprettes når den
-  første koden er bekreftet; triggeren `users_no_password` sørger for at
-  ingen konto noen gang har et passord.
+  første koden er bekreftet. Passord fra før fjernes i et eget steg
+  (`docs/innlogging.md`).
 - `public.profiles` speiler `auth.users` via trigger (`handle_new_user`):
   opprettes ved registrering, e-post holdes synkron (lowercase). `display_name`
   = «Fornavn Etternavn» (fanges fra `raw_user_meta_data->>'display_name'`).

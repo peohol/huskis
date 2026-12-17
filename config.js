@@ -7,7 +7,8 @@
    Begge er trygge å ha i frontend — de er laget for det.
    (service_role-nøkkelen skal ALDRI ligge her.)
 
-   Appen krever innlogging med Supabase Auth (e-post + passord).
+   Appen krever innlogging med Supabase Auth (kode på e-post, passkey eller
+   QR — docs/innlogging.md).
    ============================================================ */
 window.SUPABASE_CONFIG = {
   url: 'https://bmkynefxgklxzcofflqu.supabase.co',

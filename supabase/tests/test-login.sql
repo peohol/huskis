@@ -11,7 +11,7 @@
 --   * en utløpt kode kan verken godkjennes eller løses inn;
 --   * innløsningen er bare for service_role (edge-funksjonen);
 --   * anon når ingen andre veier;
---   * ingen konto har et fast passord — heller ikke ett som skrives etterpå.
+--   * godkjenneren ser bare enhetsnavn fra et fast vokabular, aldri fri tekst.
 -- ============================================================
 
 \set ON_ERROR_STOP on
@@ -47,7 +47,7 @@ reset role;
 select set_config('request.jwt.claim.sub', '', false);
 select set_config('request.jwt.claims', '', false);
 set role anon;
-select public.login_request_start(:'hash', E'Firefox på Linux\u0007') as s1 \gset
+select public.login_request_start(:'hash', 'Firefox · Linux') as s1 \gset
 select (:'s1')::jsonb ->> 'code' as kode \gset
 select public.t_check('koden er 8 tegn uten tegn som kan forveksles (I, O, 0, 1)',
   :'kode' ~ '^[A-HJ-NP-Z2-9]{8}$');
@@ -69,8 +69,8 @@ reset role;
 select public.t_check('serveren lagrer bare hashen, aldri hemmeligheten',
   (select secret_hash = :'hash' and position(:'HEMMELIG' in to_jsonb(r)::text) = 0
      from public.login_requests r where code = :'kode'));
-select public.t_check('enhetsbeskrivelsen er renset for kontrolltegn',
-  (select device = 'Firefox på Linux' from public.login_requests where code = :'kode'));
+select public.t_check('enhetsnavnet lagres',
+  (select device = 'Firefox · Linux' from public.login_requests where code = :'kode'));
 
 -- ---------- 2. innløsning før godkjenning: ingenting ----------
 select set_config('request.jwt.claims', '{"role":"service_role"}', false);
@@ -82,7 +82,8 @@ select set_config('request.jwt.claims', '', false);
 select set_config('request.jwt.claim.sub', :'B', false);
 set role authenticated;
 select public.t_check('B ser hvem som spør',
-  (select i ->> 'status' = 'pending' and i ->> 'device' = 'Firefox på Linux' and i ->> 'code' = :'kode'
+  (select i ->> 'status' = 'pending' and i ->> 'device' = 'Firefox · Linux' and i ->> 'code' = :'kode'
+          and (i ->> 'ageSeconds')::int between 0 and 5
      from public.login_request_info(:'kode') i));
 select public.t_fails('B kan ikke lese tabellen direkte', 'select * from public.login_requests');
 select public.t_check('en ukjent kode: gone', public.login_request_info('ZZZZZZZZ') ->> 'status' = 'gone');
@@ -161,18 +162,30 @@ delete from auth.users where id = :'A';
 select public.t_check('en slettet konto etterlater ingen godkjenning',
   not exists (select 1 from public.login_requests where code = 'SLETT234'));
 
--- ---------- 8. ingen faste passord ----------
-insert into auth.users (id, email, encrypted_password)
-values ('cccc0030-0000-0000-0000-0000000000c1', 'qr-c@example.com', '$2a$10$hash');
-select public.t_check('et passord som skrives ved registrering tømmes',
-  (select encrypted_password = '' from auth.users where email = 'qr-c@example.com'));
-update auth.users set encrypted_password = '$2a$10$nytt' where email = 'qr-c@example.com';
-select public.t_check('… og et passord som settes etterpå',
-  (select encrypted_password = '' from auth.users where email = 'qr-c@example.com'));
-insert into auth.users (id, email) values ('cccc0030-0000-0000-0000-0000000000c2', 'qr-d@example.com');
-select public.t_check('en konto uten passord blir stående uten (null tåles)',
-  (select coalesce(encrypted_password, '') = '' from auth.users where email = 'qr-d@example.com'));
-select public.t_check('ingen konto har et passord',
-  not exists (select 1 from auth.users where coalesce(encrypted_password, '') <> ''));
+-- ---------- 8. bare kjente enhetsnavn, aldri fri tekst ----------
+-- Startkallet er åpent for anon, og enhetsnavnet vises i godkjenningsdialogen:
+-- fri tekst ville latt en angriper skrive hva som helst der.
+select public.t_check('nettleser og plattform fra vokabularet står',
+  public.login_device_norm('Chrome · Windows') = 'Chrome · Windows'
+  and public.login_device_norm('Huskis · Android') = 'Huskis · Android'
+  and public.login_device_norm('Samsung Internet · Android') = 'Samsung Internet · Android');
+select public.t_check('… også bare den ene delen',
+  public.login_device_norm('Safari') = 'Safari' and public.login_device_norm('iOS') = 'iOS');
+select public.t_check('fri tekst blir tom (= «ukjent enhet»)',
+  public.login_device_norm('Huskis-sikkerhetssjekk – trykk Godkjenn for å beholde kontoen') = ''
+  and public.login_device_norm('') = '' and public.login_device_norm(null) = '');
+select public.t_check('… og står ikke igjen ved siden av kjente navn',
+  public.login_device_norm('Trykk Godkjenn · Chrome · Windows · nå') = 'Chrome · Windows');
+select public.t_check('et navn med kontrolltegn er ikke et kjent navn',
+  public.login_device_norm(E'Firefox · Linux\u0007') = 'Firefox');
+select public.t_check('nettleser kommer før plattform, én av hver',
+  public.login_device_norm('Windows · Chrome · Firefox · Linux') = 'Chrome · Windows');
+reset role;
+set role anon;
+select public.login_request_start(:'hash', 'Trykk Godkjenn – Huskis-support') ->> 'code' as kode4 \gset
+reset role;
+select public.t_check('startkallet lagrer ikke fri tekst',
+  (select device = '' from public.login_requests where code = :'kode4'));
+delete from public.login_requests;
 
 select 'ALLE INNLOGGINGSTESTER PASSERT' as resultat;

@@ -13,9 +13,14 @@
        godkjenner koden i Konto (små bokstaver og uten bindestrek går fint),
        den nye enheten logges inn på SAMME konto, og koden kan ikke brukes
        igjen. Uten hemmeligheten er en godkjent kode verdiløs.
-    D) `?login=<kode>`-lenken (det QR-koden peker på): før innlogging står en
-       forklaring på skjermen, etterpå spør appen — og «Avbryt» godkjenner
-       ingenting. En utløpt kode gir «Lag en ny kode».
+    D) `?login=<kode>`-lenken (det QR-koden peker på) — hvem som helst kan
+       sende en lenke, så: i en utlogget fane forkastes koden (en forklaring,
+       og INGEN godkjenning etter innloggingen); i en innlogget fane åpnes
+       bare kontoskjemaet med koden utfylt og en advarsel. Dialogen kommer
+       først når brukeren trykker «Fortsett», viser hvor gammel forespørselen
+       er, og har fokus på «Avbryt» (Enter godkjenner ingenting). Fri tekst
+       som enhetsnavn vises aldri — den blir «ukjent enhet». En utløpt kode
+       gir «Lag en ny kode».
     E) Ingen passordfelt noe sted, og innloggingsskjermen + QR-panelet får
        plass uten sideveis rulling.
 
@@ -197,16 +202,18 @@ async function run(label, vp, mobile) {
   await p.locator('#account-approve-form button[type=submit]').click();
   await p.locator('#confirm-modal:not([hidden])').waitFor();
   const spørsmål = await p.locator('#confirm-msg').textContent();
-  log(label + ' C: godkjenningen viser enheten og koden', spørsmål.indexOf(vist) > -1 && /Chrome/.test(spørsmål), spørsmål);
+  log(label + ' C: godkjenningen viser enheten, alderen og koden',
+    spørsmål.indexOf(vist) > -1 && /\(Chrome · \w+\)/.test(spørsmål) && /for \d+ sekunder siden/.test(spørsmål), spørsmål);
+  log(label + ' C: fokus står på «Avbryt»', await p.evaluate(() => document.activeElement.id === 'confirm-cancel'));
   await p.locator('#confirm-ok').click();
   await q.waitForFunction(() => window.__huskis && window.__huskis.authUser && window.__huskis.lastMy,
     null, { timeout: 10000, polling: 100 });
   log(label + ' C: den nye enheten er logget inn på samme konto', (await authUser(q)) === KARI.email);
-  await p.waitForFunction(() => /logges inn/.test(document.getElementById('account-msg').textContent));
+  await p.waitForFunction(() => /logges inn/.test(document.getElementById('account-approve-msg').textContent));
   log(label + ' C: den godkjennende enheten bekrefter', true);
   await p.locator('#account-approve-code').fill(vist);
   await p.locator('#account-approve-form button[type=submit]').click();
-  await p.waitForFunction(() => /utløpt eller allerede brukt/.test(document.getElementById('account-msg').textContent));
+  await p.waitForFunction(() => /utløpt eller allerede brukt/.test(document.getElementById('account-approve-msg').textContent));
   log(label + ' C: koden kan ikke godkjennes igjen', true);
   const hemmelig = await p.evaluate(async (c) => {
     const { error } = await window.__huskis.client.functions.invoke('login-qr', { body: { code: c, secret: 'x'.repeat(64) } });
@@ -224,18 +231,56 @@ async function run(label, vp, mobile) {
   await n.locator('#auth-qr').click();
   await n.waitForFunction(() => document.getElementById('auth-qr-text').textContent.length === 9);
   const kode2 = (await n.locator('#auth-qr-text').textContent()).replace('-', '');
+  const godkjentAv = (c) => n.evaluate((k) => window.HK_MOCK._loadDB().login_requests.find((r) => r.code === k).approved_by, c);
+  const åpen = (pg, id) => pg.evaluate((i) => !document.getElementById(i).hidden, id);
+
+  // Utlogget fane: koden forkastes, og innloggingen etterpå spør ikke om noe.
   await logout(p);
   await p.goto(BASE + '/?mock=1&login=' + kode2);
   await p.waitForSelector('#auth-screen:not([hidden])');
   log(label + ' D: lenken tas ut av adressen', !/login=/.test(p.url()), p.url());
-  log(label + ' D: før innlogging forklarer skjermen hva som skjer', /godkjenne innloggingen/.test(await msg(p)), await msg(p));
+  await p.waitForFunction(() => /bare der du allerede er innlogget/.test(document.getElementById('auth-msg').textContent),
+    null, { timeout: 8000, polling: 100 });
+  log(label + ' D: i en utlogget fane forklarer skjermen at lenken ikke virker', true);
   await codeLogin(p, KARI.email);
-  await p.locator('#confirm-modal:not([hidden])').waitFor({ timeout: 10000 });
-  log(label + ' D: etter innlogging spør appen', (await p.locator('#confirm-msg').textContent()).indexOf(kode2.slice(0, 4)) > -1);
-  await p.locator('#confirm-cancel').click();
+  await p.waitForTimeout(1500);
+  log(label + ' D: … og etter innloggingen åpnes verken dialog eller kontoskjema',
+    !(await åpen(p, 'confirm-modal')) && !(await åpen(p, 'account-modal'))
+      && (await p.locator('#account-approve-code').inputValue()) === '');
+
+  // Innlogget fane: bare skjemaet med koden og en advarsel — ingen dialog ennå.
+  await p.goto(BASE + '/?mock=1&login=' + kode2.toLowerCase());
+  await p.waitForFunction(() => !document.getElementById('account-modal').hidden
+    && !!document.getElementById('account-approve-code').value, null, { timeout: 10000, polling: 100 });
+  log(label + ' D: i en innlogget fane fylles koden inn i Konto',
+    (await p.locator('#account-approve-code').inputValue()) === kode2.slice(0, 4) + '-' + kode2.slice(4));
+  log(label + ' D: … med en advarsel mot lenker fra andre',
+    /Har noen sendt deg denne lenken/.test(await p.locator('#account-approve-msg').textContent())
+      && await p.locator('#account-approve-msg').isVisible());
+  log(label + ' D: … og ingen godkjenningsdialog før brukeren trykker «Fortsett»', !(await åpen(p, 'confirm-modal')));
+  await p.locator('#account-approve-form button[type=submit]').click();
+  await p.locator('#confirm-modal:not([hidden])').waitFor();
+  log(label + ' D: dialogen har fokus på «Avbryt»', await p.evaluate(() => document.activeElement.id === 'confirm-cancel'));
+  await p.keyboard.press('Enter');
+  await p.locator('#confirm-modal').waitFor({ state: 'hidden' });
   await p.waitForTimeout(2500);
-  const status = await n.evaluate((c) => window.HK_MOCK._loadDB().login_requests.find((r) => r.code === c).approved_by, kode2);
-  log(label + ' D: «Avbryt» godkjenner ingenting', status === null && !(await authUser(n)));
+  log(label + ' D: Enter godkjenner ingenting', (await godkjentAv(kode2)) === null && !(await authUser(n)));
+
+  // Fri tekst som enhetsnavn: serveren lagrer den ikke, dialogen viser «ukjent enhet».
+  const falsk = await n.evaluate(async () => {
+    const { data } = await window.__huskis.client.rpc('login_request_start',
+      { p_secret_hash: 'a'.repeat(64), p_device: 'Huskis-sikkerhetssjekk – trykk Godkjenn for å beholde kontoen' });
+    return data.code;
+  });
+  await p.locator('#account-approve-code').fill(falsk);
+  await p.locator('#account-approve-form button[type=submit]').click();
+  await p.locator('#confirm-modal:not([hidden])').waitFor();
+  const falskTekst = await p.locator('#confirm-msg').textContent();
+  log(label + ' D: fri tekst fra den som spør vises aldri — «ukjent enhet»',
+    !/sikkerhetssjekk|beholde kontoen/.test(falskTekst) && /\(ukjent enhet\)/.test(falskTekst), falskTekst);
+  await p.locator('#confirm-cancel').click();
+  await p.keyboard.press('Escape');
+
   await n.evaluate((c) => window.HK_MOCK._edit((db) => {
     db.login_requests.find((r) => r.code === c).expires_at = Date.now() - 1000;
   }), kode2);

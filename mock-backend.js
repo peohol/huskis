@@ -3303,7 +3303,7 @@
         var r = loginRequest(db, p.p_code);
         if (!r || r.claimed_at || r.expires_at <= Date.now() || (r.approved_by && r.approved_by !== uid)) return { status: 'gone' };
         return { status: r.approved_by ? 'approved' : 'pending', code: r.code, device: r.device,
-          createdAt: new Date(r.created_at).toISOString() };
+          ageSeconds: Math.max(0, Math.floor((Date.now() - r.created_at) / 1000)) };
       },
       login_request_approve: function (p) {
         var r = loginRequest(db, p.p_code);
@@ -4064,6 +4064,14 @@
     var c = loginCodeNorm(code);
     return loginDb(db).login_requests.find(function (r) { return r.code === c; }) || null;
   }
+  // Speiler login_device_norm(): bare kjente navn, aldri fri tekst.
+  var LOGIN_BROWSERS = ['Edge', 'Opera', 'Samsung Internet', 'Firefox', 'Chrome', 'Safari', 'Huskis'];
+  var LOGIN_PLATFORMS = ['Android', 'iPadOS', 'iOS', 'Windows', 'ChromeOS', 'macOS', 'Linux'];
+  function loginDeviceNorm(d) {
+    var deler = String(d || '').split(' · ');
+    var finn = function (liste) { return deler.find(function (x) { return liste.indexOf(x) >= 0; }); };
+    return [finn(LOGIN_BROWSERS), finn(LOGIN_PLATFORMS)].filter(Boolean).join(' · ');
+  }
   function loginRequestStart(db, p) {
     if (!/^[0-9a-f]{64}$/.test(String(p.p_secret_hash || ''))) throw new Error('ugyldig forespørsel');
     var now = Date.now();
@@ -4073,7 +4081,7 @@
       code = '';
       for (var i = 0; i < 8; i++) code += LOGIN_ABC[Math.floor(Math.random() * 32)];
     } while (loginRequest(db, code));
-    var device = String(p.p_device || '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 80);
+    var device = loginDeviceNorm(p.p_device);
     db.login_requests.push({ code: code, secret_hash: p.p_secret_hash, device: device, created_at: now,
       expires_at: now + LOGIN_TTL_MS, approved_by: null, approved_at: null, claimed_at: null });
     return { code: code, expiresAt: new Date(now + LOGIN_TTL_MS).toISOString() };

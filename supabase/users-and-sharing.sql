@@ -7272,9 +7272,11 @@ $$;
 -- ------------------------------------------------------------
 -- 8i. INNLOGGING UTEN PASSORD (docs/innlogging.md)
 --
---    Huskis har ingen faste passord. Man logger inn med en engangskode på
+--    Appen tilbyr ingen faste passord. Man logger inn med en engangskode på
 --    e-post eller en passkey — begge i Supabase Auth — eller ved å skanne en
---    QR-kode med en enhet som allerede er innlogget. Den siste lever her:
+--    QR-kode med en enhet som allerede er innlogget. Den siste lever her.
+--    (Passord fra før virker fortsatt for eldre apper til de fjernes i et
+--    eget steg, se docs/innlogging.md.)
 --
 --      login_request_start(hash, enhet)    — den NYE enheten (anon) får en kode
 --      login_request_status(kode, hemmel.) — den nye enheten spør om svaret
@@ -7327,6 +7329,30 @@ returns text language sql immutable as $$
   select encode(sha256(convert_to(coalesce(p_secret, ''), 'UTF8')), 'hex')
 $$;
 
+/* Hva den nye enheten kan kalle seg. Startkallet er åpent for anon, og alt
+   det sender, vises for den som skal godkjenne — fri tekst ville latt hvem som
+   helst skrive «Huskis-sikkerhetssjekk – trykk Godkjenn» i dialogen. Serveren
+   godtar derfor bare navnene appen selv bruker (`CLIENT_BROWSERS` og
+   `CLIENT_PLATFORMS` i app.js, pluss «Huskis» for Android-appen); en test
+   holder listene like. Resten blir «ukjent enhet». */
+create or replace function public.login_device_browsers()
+returns text[] language sql immutable as $$
+  select array['Edge', 'Opera', 'Samsung Internet', 'Firefox', 'Chrome', 'Safari', 'Huskis']
+$$;
+create or replace function public.login_device_platforms()
+returns text[] language sql immutable as $$
+  select array['Android', 'iPadOS', 'iOS', 'Windows', 'ChromeOS', 'macOS', 'Linux']
+$$;
+-- «Nettleser · plattform», der hver del må stå i sin liste; ellers tom.
+create or replace function public.login_device_norm(p_device text)
+returns text language sql immutable as $$
+  select concat_ws(' · ',
+    (select d from unnest(string_to_array(coalesce(p_device, ''), ' · ')) d
+      where d = any(public.login_device_browsers()) limit 1),
+    (select d from unnest(string_to_array(coalesce(p_device, ''), ' · ')) d
+      where d = any(public.login_device_platforms()) limit 1))
+$$;
+
 create or replace function public.login_request_start(p_secret_hash text, p_device text)
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare
@@ -7335,7 +7361,7 @@ declare
   b    bytea;
   kode text;
   utl  timestamptz := now() + public.login_request_ttl();
-  enh  text := left(btrim(regexp_replace(coalesce(p_device, ''), '[[:cntrl:]]', '', 'g')), 80);
+  enh  text := public.login_device_norm(p_device);
 begin
   if p_secret_hash is null or p_secret_hash !~ '^[0-9a-f]{64}$' then
     raise exception 'ugyldig forespørsel' using errcode = '22023';
@@ -7380,8 +7406,9 @@ returns text language sql stable security definer set search_path = public as $$
   ), 'unknown')
 $$;
 
-/* Den innloggede enheten leser hvem som spør, før brukeren godkjenner.
-   `device` er det den nye enheten SIER om seg selv — appen viser det som det. */
+/* Den innloggede enheten leser hvem som spør, før brukeren godkjenner:
+   enhetsnavnet (fra vokabularet over) og hvor gammel forespørselen er, regnet
+   på serveren så klokken på telefonen ikke spiller inn. */
 create or replace function public.login_request_info(p_code text)
 returns jsonb language plpgsql stable security definer set search_path = public as $$
 declare
@@ -7396,7 +7423,8 @@ begin
   end if;
   return jsonb_build_object(
     'status', case when r.approved_by is null then 'pending' else 'approved' end,
-    'code', r.code, 'device', r.device, 'createdAt', r.created_at);
+    'code', r.code, 'device', r.device,
+    'ageSeconds', greatest(0, floor(extract(epoch from now() - r.created_at)))::int);
 end;
 $$;
 
@@ -7433,31 +7461,6 @@ begin
   return uid;
 end;
 $$;
-
-/* INGEN FASTE PASSORD — håndhevet i databasen, ikke bare ved at appen ikke
-   lenger viser et passordfelt. Supabase Auth har ingen egen bryter for
-   passordinnlogging ved siden av e-postkodene, og API-et tar fortsatt imot
-   `signUp({ password })` og `updateUser({ password })`. Triggeren tømmer
-   derfor ethvert passord i det det skrives, så det aldri finnes et å logge inn
-   med; oppdateringen under fjerner dem som fantes fra før. Tomt, ikke null:
-   Auth leser en tom streng som «ingen passord» i alle versjoner.
-
-   Dette er en sikkerhetsregel, ikke en kosmetisk: med et fast passord kan
-   hvem som helst prøve å gjette seg inn fra hvor som helst. */
-create or replace function public.auth_no_password()
-returns trigger language plpgsql set search_path = public as $$
-begin
-  new.encrypted_password := '';
-  return new;
-end;
-$$;
-drop trigger if exists users_no_password on auth.users;
-create trigger users_no_password
-  before insert or update of encrypted_password on auth.users
-  for each row when (new.encrypted_password is not null and new.encrypted_password <> '')
-  execute function public.auth_no_password();
-update auth.users set encrypted_password = ''
- where encrypted_password is not null and encrypted_password <> '';
 
 -- ------------------------------------------------------------
 -- 9. MEDLEMSLISTE — deduplisert, kategorisert og med capabilities
