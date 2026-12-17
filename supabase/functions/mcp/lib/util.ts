@@ -86,10 +86,42 @@ export function clip(s: string, n: number): string {
   return s.length > n ? s.slice(0, Math.max(0, n - 1)) + '…' : s;
 }
 
-/** Klient-IP slik Vercel og Supabase videresender den — bare til takt (hashes). */
-export function clientIp(req: Request): string {
+/**
+ * Adressene vi kan telle på, bare til takt (de hashes).
+ * - `peer`: forbindelsen slik Supabases kant ser den (`cf-connecting-ip`,
+ *   speilet i `x-real-ip`). Den kan ikke forfalskes, men for vanlig trafikk via
+ *   huskis.no er den Vercels utgående adresse, som deles av mange.
+ * - `claimed`: brukerens adresse slik Vercel videresender den. Den er riktig
+ *   via huskis.no, men kan settes fritt av den som kaller funksjonen direkte.
+ * Grensene settes derfor på BEGGE: en stram på `claimed` og en romsligere på
+ * `peer`, så forfalskede hoder ikke gir fri takt.
+ */
+export function ipKeys(req: Request): { claimed: string; peer: string } {
   const h = req.headers;
   const first = (v: string | null) => (v || '').split(',')[0].trim();
-  return first(h.get('x-vercel-forwarded-for')) || first(h.get('x-real-ip'))
-    || first(h.get('x-forwarded-for')) || 'ukjent';
+  // Bare noe som ser ut som en adresse telles; alt annet («*», tekst) er peer.
+  const ip = (v: string) => /^[0-9.]{7,15}$/.test(v) || /^(?=.*:)[0-9a-f:]{2,39}$/i.test(v) ? v : '';
+  const peer = ip(first(h.get('cf-connecting-ip'))) || ip(first(h.get('x-real-ip'))) || 'ukjent';
+  const claimed = ip(first(h.get('x-vercel-forwarded-for'))) || ip(first(h.get('x-forwarded-for'))) || peer;
+  return { claimed, peer };
+}
+
+/**
+ * Logger en uventet feil uten innhold: databasefeil kan bære brukerens tekst
+ * i melding og detaljer (for eksempel en verdi som brøt en regel), så bare
+ * koden og hvor den oppsto, logges.
+ */
+export function logError(where: string, e: unknown): void {
+  const x = (e ?? {}) as Record<string, unknown>;
+  if (typeof x.code === 'string' && /^[0-9A-Z]{5}$/.test(x.code)) {
+    const pick = ['code', 'severity', 'routine', 'schema_name', 'table_name', 'column_name', 'constraint_name']
+      .filter((k) => x[k] != null).map((k) => `${k}=${x[k]}`);
+    console.error(where, 'databasefeil', pick.join(' '));
+    return;
+  }
+  const name = e instanceof Error ? e.name : typeof e;
+  // Bare rammelinjene: en flerlinjet melding (med mulig brukertekst) står før dem.
+  const stack = e instanceof Error && e.stack
+    ? e.stack.split('\n').filter((l) => l.startsWith('    at ')).slice(0, 5).join(' | ') : '';
+  console.error(where, name, stack);
 }

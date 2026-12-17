@@ -54,10 +54,15 @@ Serveren er sin egen autorisasjonsserver. Utsteder (`iss`) er
   `/.well-known/oauth-authorization-server` (RFC 8414). 401-svar har
   `WWW-Authenticate: Bearer resource_metadata=…`.
 - **Klienter:** CIMD (klient-id er en https-adresse til et metadatadokument;
-  hentes med tidsavbrudd og størrelsesgrense, caches 24 t, brukes inntil 7 døgn
-  gammel) og DCR (`/oauth/register`, takstbegrenset per IP og totalt).
+  caches 24 t, brukes inntil 7 døgn gammel) og DCR (`/oauth/register`,
+  takstbegrenset per adresse og totalt). CIMD hentes av `lib/net.ts`
+  (`pinnedGet`): navnet slås opp med Denos resolver, ALLE svarene må være
+  offentlige adresser, og forbindelsen går til nøyaktig den adressen som ble
+  sjekket (TLS mot vertsnavnet), så DNS-rebinding ikke når interne tjenester.
+  Ingen omdirigeringer, 5 s, høyst 20 kB uansett hva hodene sier. Hentingen
+  skjer utenfor databasetransaksjonen (oppslag → henting → lagring).
   Redirect-adresser må være https, http til egen maskin eller en app-adresse
-  (eget skjema); `javascript:`, `data:` o.l. avvises. CIMD-adresser må være
+  (eget skjema); `javascript:`, `data:`, `intent:`, `content:` o.l. avvises. CIMD-adresser må være
   https med et vanlig vertsnavn (ingen IP-er, porter eller interne navn).
   Alle klienter er offentlige (`none` + PKCE): et CIMD-dokument godtas når
   metoden er `none` eller `token_endpoint_auth_methods_supported` har `none`
@@ -75,7 +80,11 @@ Serveren er sin egen autorisasjonsserver. Utsteder (`iss`) er
   ikke servere HTML (den vises som ren tekst).
 - **Tokener:** ugjennomsiktige (`hka_…` tilgang, 1 time; `hkr_…` fornyelse,
   90 døgn, roteres ved bruk med gjenbruksdeteksjon og 60 s nåde for et tapt
-  svar). Bare SHA-256 lagres. Tokenet slås opp ved HVERT kall, så frakobling
+  svar: innenfor nåden gis et nytt par bare så lenge ingenting fra det
+  forrige nye paret er brukt — ellers `invalid_grant` uten at familien
+  trekkes; etter nåden trekkes familien. Første bruk av et tilgangstoken
+  merkes `used_at`). Et oppgitt `client_id`
+  må være klientens. Bare SHA-256 lagres. Tokenet slås opp ved HVERT kall, så frakobling
   og endrede fullmakter virker på neste kall. Tokenet er bundet til ressursen
   (`…/mcp`), og et fornyelsestoken er aldri et tilgangstoken eller omvendt.
   Det er ikke et Supabase-JWT og gir aldri tilgang til PostgREST eller andre
@@ -172,19 +181,27 @@ veiledningen.
   den siste grunnen: å stryke og rydde er selve bruken av en delt liste. Reglene
   bor ett sted (`deletionRisk`, `exposure` og `confirmRisks` i
   `lib/tools/common.ts`) og vurderes FØR noe skrives; ett kall gir én samlet
-  forhåndsvisning. Svaret er `status: confirmation_required` med et
-  `confirm_token` (15 min, bundet til tilkoblingen, verktøyet og argumentene).
+  forhåndsvisning. Fullmaktene sjekkes før spørsmålet (`needOps`): en
+  tilkobling uten fullmakten får `permission_missing`, aldri en
+  forhåndsvisning. Å oppløse et kapittel sletter kapittelet for godt og
+  krever alltid ja. Svaret er `status: confirmation_required` med et
+  `confirm_token` (15 min, bundet til tilkoblingen, verktøyet og hele kallet,
+  også punktene som legges til).
   Et manglende ja ruller hele kallet tilbake, også det som ble gjort før
   spørsmålet. Et oppdiktet eller gjenbrukt token avvises.
 - **Fristregelen** (`checkDue`/`checkPlacement`) gjelder både når en frist
   settes og når et punkt eller en kategori med punkter flyttes — inn i en
   kategori, til en annen liste, i alle verktøy.
 - **Idempotens:** `request_id` gir svaret på nytt i 24 timer uten å gjøre
-  jobben igjen. Uten `request_id` slås et kall sammen bare når det er
-  nøyaktig det SISTE endrende kallet fra tilkoblingen, innen 60 s (kryss av –
-  ta av – kryss av er tre handlinger); `undo_agent_action` slås aldri sammen.
-  Loggen (`mcp_request_log`) holder bare aktivitetens id: et gjentatt svar
-  (`deduplicated: true`) bygges fra aktiviteten og har ingen tekst.
+  jobben igjen — også når handlingen er angret siden; svaret sier da
+  `undo_state: undone` (eller `partly_undone`), så assistenten ikke tror
+  endringen står. Uten `request_id` slås et kall sammen bare når det er
+  nøyaktig det SISTE endrende kallet fra tilkoblingen, innen 60 s, og det
+  ikke er angret i mellomtiden (kryss av – angre – kryss av er en ny
+  handling); `undo_agent_action` slås aldri sammen. Loggen
+  (`mcp_request_log`) holder bare aktivitetens id: et gjentatt svar
+  (`deduplicated: true`) bygges fra aktiviteten, har ingen tekst og viser
+  bare objekter tilkoblingen ser NÅ.
 - **Aktivitet og angring:** hvert skrivende kall logges i `mcp_activity` med
   sammendrag (verb, antall, liste-id), objekter og angredata (30 dager), én
   oppføring per register og rad selv om kallet skrev det flere ganger.
@@ -197,9 +214,31 @@ veiledningen.
   Det samme gjelder alt en angring ville lagt i søppelkassen (også en angret
   gjenoppretting): står det noe inni, på et hvilket som helst nivå, som er
   nytt, endret etter handlingen eller i konflikt i den samme angringen, blir
-  det en konflikt i stedet. Ved konflikt tilbys en delvis angring. Ville
-  angringen slettet for godt (brukerens søppelkasse tømmes innen en time),
-  kreves et ja: `confirmation_required` fra assistenten, en bekreftelse i appen. «Angre den siste» gjelder den faktisk
+  det en konflikt i stedet. «Nytt» måles både med registrenes stempler og med
+  serverens egne tidspunkter (`created_at`/`updated_at`), så en enhet med feil
+  klokke eller sen synk ikke smetter forbi. Et notat agenten laget, angres
+  ikke når appen har skrevet i CRDT-loggen, selv før projeksjonen er
+  oppdatert; er loggen komprimert og innholdet uendret, angres det som
+  vanlig. Ved konflikt angres INGENTING; `partial: true` angrer det som går.
+  Tre utfall: `state: undone` (alt), `state: partly_undone` (resten står igjen
+  i handlingen, `remaining`, og kan angres senere — det som er angret, kjøres
+  aldri igjen) og en feil der ingenting er endret eller registrert
+  (`undo_conflict` med `nothing_undone`, eller `already_reverted` når alt
+  allerede er tilbakestilt). Appen viser «delvis angret» (`undo_state` i
+  `mcp_activity_list`). To samtidige angringer av samme handling (app og
+  assistent) går etter hverandre (en rådgivende lås per handling); den andre
+  arbeider på det som da står igjen — ingenting angres to ganger. Ble
+  handlingen endret mens angringen arbeidet (noe slettet for godt), rulles
+  angringen tilbake (`busy`, prøv igjen). Låsen tas før innholdet, og selve
+  aktivitetsraden låses først til slutt, så tømming av søppelkassen
+  (`mcp_forget_object`) ikke venter på en angring som venter på den. Rester av
+  risiko (én tømming som treffer flere objekter i samme handling) gir i verste
+  fall at Postgres avbryter den ene siden, uten datatap. Fullmakter og
+  avgrensning sjekkes før konflikter og før spørsmålet om sletting for godt.
+  Ville angringen slettet for godt (brukerens søppelkasse tømmes innen en
+  time), kreves et ja: `confirmation_required` fra assistenten, en bekreftelse
+  i appen. Fra en assistent kreves ja også når angringen legger noe som er delt
+  med andre i søppelkassen; i appen ser brukeren selv hva som er delt. «Angre den siste» gjelder den faktisk
   siste handlingen; kan den ikke angres (slettet for godt, kopiert til nye
   id-er), angres ingenting. Fra en assistent gjelder i tillegg tilkoblingens
   fullmakter og avgrensning slik de er NÅ: bare egne handlinger, bare objekter
@@ -217,7 +256,11 @@ veiledningen.
   sier den «innen ca. et kvarter». En påminnelse som ikke vil ringe, sies som
   den er, med grunnen. Serverens feil `22023`/`P0002` blir `invalid`/`not_found`.
   Angring følger den samme stempelregelen. En slettet påminnelse er en
-  gravstein og lages på nytt med de samme innstillingene og en ny id. Angring
+  gravstein og lages på nytt med de samme innstillingene og en ny id — men
+  ikke når brukeren har laget en ny på det samme objektet siden (`replaced`).
+  En påminnelse som allerede har ringt (en utsettelse som er brukt opp),
+  vekkes ikke av en angring (`already_fired`). Klokkeslett går fra 00:00 til
+  23:59; 24:00 avvises. Angring
   av påminnelser krever «påminnelser», ikke «redigere».
 - **Ingen skjulte kopier:** når noe slettes for godt (`mcp_forget_object`),
   forsvinner navnet og angredataene som nevner det. Det eneste innholdet
@@ -233,10 +276,25 @@ veiledningen.
   bokføringen (tokenoppslag, takt, logg); selve verktøyet kjører i et
   savepoint som `authenticated` med brukerens id.
 - **Takt:** 120 kall per minutt per tilkobling, 5000 endringer per døgn;
-  OAuth-endepunktene har egne grenser per IP (`mcp_rate`).
+  OAuth-endepunktene har egne grenser (`LIMITS` i `lib/oauth.ts`, telt i
+  `mcp_rate`) på to adresser (`ipKeys`): den Vercel videresender (riktig via
+  huskis.no, men kan forfalskes av den som kaller funksjonen direkte) og
+  forbindelsen slik Supabases kant ser den (`cf-connecting-ip`, kan ikke
+  forfalskes, men deles av Vercels utgående trafikk) — en stram og en
+  romsligere grense, og for autorisasjon og registrering også en samlet.
+  Bøttene har hvert sitt navnerom (`-ip`, `-peer`, `-all`), og bare
+  adresseformede verdier telles som påstått adresse, så ingen avsender kan
+  fylle den samlede grensen alene.
+  Over grensen: 429 med `Retry-After`.
+- **Kroppen** leses med en fast byte-grense (`readCapped`) uansett
+  Content-Length: 1 MB for `/mcp`, 20 kB for OAuth, 10 kB for appens angring.
+- **Logger** har aldri innhold: uventede databasefeil logges med kode, rutine
+  og tabell (`logError`), ikke meldingen, som kan bære brukerens tekst.
 - **Ingen lekkasje:** feil for objekter utenfor fullmaktene er identiske med
   «finnes ikke», og en feilmelding nevner aldri navn eller id på noe
-  tilkoblingen ikke ser (for eksempel en slettet forelder ved gjenoppretting);
+  tilkoblingen ikke ser (for eksempel en slettet forelder ved gjenoppretting,
+  en standardplassering eller avgrensning utenfor det den ser — da står bare
+  `unavailable`, uten id);
   logger og svar inneholder aldri tokener.
 - MCP-tabellene er låst for `anon`/`authenticated` (RLS uten policyer +
   ingen GRANT); appen bruker bare RPC-ene (`mcp_grants_*`, `mcp_prefs_*`,
@@ -266,6 +324,14 @@ innlogging; å lukke den er å avslå. Mock-backenden speiler RPC-ene og angring
   `supabase/tests/test-mcp.sql` (RPC-ene og låsene), `tests/ai-assistants.test.js`
   (UI og samtykke, desktop + mobil). Testene bruker egne testkontoer — aldri
   ekte brukerdata.
+- **CIMD i produksjon:** nettet nås ikke fra testene, så den ekte hentingen
+  (navneoppslag og tilkobling i edge-runtime) prøves av releasen rett etter
+  `functions deploy mcp` («Sjekk at klientmetadata kan hentes»):
+  testklienten `test/cimd-sjekk.json` merkes som utdatert i bufferen (slik at
+  den må hentes og ingen reserve brukes), og `/oauth/authorize` må sende videre
+  til `?mcp_auth=`; ellers er releasen rød. Steget rører bare den klienten,
+  sletter aldri klienter eller tilkoblinger, og rydder sine ventende
+  forespørsler også ved feil (`tests/release-pipeline.test.js`).
 
 ## Når du lager en ny innholdsfunksjon
 

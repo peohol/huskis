@@ -1,0 +1,8 @@
+{
+  "client_id": "https://raw.githubusercontent.com/peohol/huskis/main/supabase/functions/mcp/test/cimd-sjekk.json",
+  "client_name": "Huskis CIMD-sjekk",
+  "redirect_uris": ["https://huskis.no/"],
+  "token_endpoint_auth_method": "none",
+  "grant_types": ["authorization_code"],
+  "response_types": ["code"]
+}

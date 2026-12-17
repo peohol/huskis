@@ -9,6 +9,7 @@ ext {
     androidxFragmentVersion = '1.8.9'
     coreSplashScreenVersion = '1.2.0'
     androidxWebkitVersion = '1.14.0'
+    androidxCredentialsVersion = '1.6.0'
     junitVersion = '4.13.2'
     // Kun for JVM-enhetstestene: android.jar på testkompileringsstien er en
     // STUBB der hver org.json-metode kaster «not mocked». HuskisWallClock

@@ -139,11 +139,19 @@ function semver() {
   } catch (e) { return null; } // ingen package.json: SemVer er valgfritt
 }
 
+/* Skjulte navn publiseres ikke (`.gitignore`, lokale konfigurasjonsfiler …) —
+   med ÉTT unntak: katalogen `.well-known/` på toppnivå, der
+   `assetlinks.json` forteller Android hvilke app-nøkler som får bruke
+   passkeys for huskis.no (docs/innlogging.md). Unntaket gjelder katalogen,
+   ikke innholdet: en skjult fil INNI den følger den vanlige regelen
+   (tests/capacitor-android.test.js, del 13). */
+const PUBLISERT_SKJULT = new Set(['.well-known']);
+
 function copyDir(from, to, top, out, skip) {
   fs.mkdirSync(to, { recursive: true });
   for (const name of fs.readdirSync(from)) {
     if (top && (skip.has(name) || SKIP_EXT.has(path.extname(name)))) continue;
-    if (name.startsWith('.')) continue;
+    if (name.startsWith('.') && !(top && PUBLISERT_SKJULT.has(name))) continue;
     const src = path.join(from, name), dst = path.join(to, name);
     if (src === out) continue; // aldri kopier utdata-mappen inn i seg selv
     if (fs.statSync(src).isDirectory()) copyDir(src, dst, false, out, skip);
