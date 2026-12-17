@@ -6,7 +6,7 @@ passord**. Det finnes tre veier inn, og alle gir en vanlig Supabase-økt:
 | Vei | Hvor | Hvordan |
 |---|---|---|
 | Engangskode på e-post | alle (web, Android-appen, forhåndsvisninger) | `signInWithOtp` → kode på e-post → `verifyOtp({ type: 'email' })` |
-| Passkey | bare på `huskis.no` i en nettleser | `signInWithPasskey` / `registerPasskey` (supabase-js, eksperimentelt) |
+| Passkey | `huskis.no` i en nettleser, og Android-appen når den er signert med en godkjent nøkkel | nettleseren: `signInWithPasskey` / `registerPasskey` (supabase-js, eksperimentelt); appen: de samme serverkallene i to steg, med Androids Credential Manager i midten |
 | Logg inn med mobilen (QR) | alle | ny enhet viser kode/QR, en innlogget enhet godkjenner, `login-qr` bytter den mot en engangs innlogging |
 
 Klientkoden står i `app.js`, seksjonen «Auth-UI: innlogging uten passord» og
@@ -40,13 +40,14 @@ e-postskannere «klikker» lenker på forhånd). Malene ligger i
 
 ## Passkeys
 
-`passkeysAvailable()` feiler lukket: bare når nettleseren har WebAuthn, appen
-ikke kjører i Android-skallet, og verten er den samme som `canonicalAppUrl()`
-(`huskis.no`). Supabase binder passkeyen til `webauthn_rp_id = huskis.no` og
-`webauthn_rp_origins = https://huskis.no` (begge avledet av `config.js` i
-`supabase/auth/config.mjs`). Android-appen kjører fra `https://localhost`, og en
-forhåndsvisning fra sin egen vert; en passkey laget der ville aldri virket, så
-knappen og kontodelen vises ikke der. `?mock=1` slipper sjekken (mocken bruker
+`passkeysAvailable()` feiler lukket. I en nettleser: bare med WebAuthn og når
+verten er den samme som `canonicalAppUrl()` (`huskis.no`) — en forhåndsvisning
+har sin egen vert, og en passkey laget der ville aldri virket. I Android-appen:
+bare når broen finnes og appens eget origin er godkjent (under). Ellers vises
+verken knappen eller kontodelen. Supabase binder passkeyen til
+`webauthn_rp_id = huskis.no`; `webauthn_rp_origins` er `https://huskis.no` pluss
+de godkjente app-originene (alt avledet av `config.js` i
+`supabase/auth/config.mjs`). `?mock=1` slipper vertssjekken (mocken bruker
 `localhost` som RP).
 
 - **Legge til** (Konto › Rediger kontoopplysninger › Passkeys): krever en økt.
@@ -63,6 +64,58 @@ supabase-js 2.111 krever `auth: { experimental: { passkey: true } }` i
 eller `-create`: da avviser nettleseren WebAuthn uten dialog, og knappen ser
 død ut (`tests/security-headers.test.js` holder dem ute). Den lokale serveren
 sender ikke headerne, så nettlesertestene fanger ikke dette.
+
+### Passkeys i Android-appen
+
+WebView-en kjører fra `https://localhost` og kan aldri lage eller bruke en
+passkey for `huskis.no` selv. Appen går derfor gjennom **Androids Credential
+Manager** (broen `HuskisPasskey`, `HuskisPasskeyPlugin.java`), som signerer med
+APPENS identitet: `clientDataJSON.origin` blir
+`android:apk-key-hash:<base64url av SHA-256 over signeringssertifikatet>`
+(`HuskisPasskeyOrigin.java`). `passkeyCeremony()` i `app.js` gjør det samme som
+supabase-js i nettleseren, men med broen i midten:
+
+```
+appen                       Supabase Auth                  Credential Manager
+passkey.startAuthentication  → options (rpId huskis.no)
+                                                            get(options) → signert svar
+passkey.verifyAuthentication → sjekker origin mot webauthn_rp_origins → økt
+```
+
+(Legge til: `startRegistration` → `create` → `verifyRegistration`.) Det virker
+bare når FIRE steder er enige om nøkkelen, og **`androidPasskeyOrigins` i
+`config.js` er den ene kilden**:
+
+| Sted | Hva | Hvorfor |
+|---|---|---|
+| `config.js` | `androidPasskeyOrigins` | lista over godkjente app-nøkler |
+| Auth-oppsettet | `webauthn_rp_origins` | Supabase godtar signaturen |
+| `.well-known/assetlinks.json` på huskis.no | `get_login_creds` for `no.huskis.app` med sertifikatets SHA-256 | Android utleverer passkeyen for `huskis.no` til appen |
+| appen | `info().origin` står i lista | ellers ingen knapp |
+
+`tests/android-passkey.test.js` holder de fire like, og regner originet mot en
+fasit regnet uavhengig av koden (det samme gjør `HuskisPasskeyOriginTest.java`).
+`build.js` publiserer `.well-known/` som det ene skjulte navnet.
+
+- **Bare en stabil signeringsnøkkel kan godkjennes.** Debug-APK-ene signeres
+  med en tilfeldig nøkkel per bygg, og står aldri i lista. Appen som skal ha
+  passkeys, er release-APK-en fra «Android release-AAB» (artifactet
+  `huskis-release-apk`), signert med upload-nøkkelen; oppsummeringen der
+  skriver ut originet som skal i `config.js`. Kommer appen i Google Play, er det
+  Plays app-signeringsnøkkel som signerer — den legges til ved siden av.
+- **Nøkkelen er en hemmelighet.** Den som har den, kan signere en app som får
+  brukerens passkeys for Huskis. Den ligger bare i GitHub-secrets
+  (`ANDROID_UPLOAD_*`, `docs/mobilapp-plan.md`, fase 6). Lekker den: ta originet
+  ut av `config.js` og avtrykket ut av `assetlinks.json` — passkeyene selv er
+  bundet til `huskis.no` og virker videre i nettleseren og i en app med ny nøkkel.
+- **Lista er tom = av.** Ingen knapp i appen, og Auth-oppsettet er det samme
+  som før.
+- Feilkoder fra broen: `cancelled` (brukeren lukket dialogen — ingen melding),
+  `no_credential` (ingen passkey for Huskis på enheten — «Fant ingen
+  passkey …»), `unsupported` (eldre enn Android 9) og `failed`.
+- Testet i nettleser med et falskt skall der den virtuelle autentikatoren
+  spiller Credential Manager (`tests/passwordless-login.test.js`, F). At
+  Android faktisk utleverer passkeyen, avgjøres bare på en telefon.
 
 ## Logg inn med mobilen (QR)
 

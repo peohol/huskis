@@ -27102,6 +27102,8 @@
     if (/signups? not allowed|user not found/i.test(msg) || code === 'otp_disabled' || code === 'user_not_found') return tr('error.noAccount');
     if (/token has expired|otp.*(expired|invalid)|invalid.*(otp|token)/i.test(msg) || code === 'otp_expired') return tr('error.badCode');
     if (/already registered|already exists|user already/i.test(msg)) return tr('error.emailTaken');
+    // Androids Credential Manager fant ingen passkey for Huskis på enheten.
+    if (code === 'no_credential') return tr('error.passkeyNone');
     if (/passkey|webauthn|credential/i.test(code + ' ' + msg)) {
       return /not.?found|unknown/i.test(code + ' ' + msg) ? tr('error.passkeyUnknown') : tr('error.passkeyFailed');
     }
@@ -27180,20 +27182,52 @@
   });
 
   /* ---- Passkey ----
-     Bare der nettleseren kan lage en passkey for Huskis' eget domene: Supabase
-     binder passkeyen til huskis.no (supabase/auth/config.mjs), så en
-     forhåndsvisning eller Android-appen (som kjører fra https://localhost)
-     ville fått en passkey som aldri virker. Feiler LUKKET — ukjent vert, ingen
-     knapp. Mock-backenden har sin egen, lokale variant. */
+     Supabase binder passkeyen til huskis.no (supabase/auth/config.mjs). To
+     steder kan bruke den:
+
+       • nettleseren på huskis.no selv — en forhåndsvisning har sin egen vert
+         og ville fått en passkey som aldri virker;
+       • Android-appen, gjennom Androids Credential Manager (broen
+         `HuskisPasskey`). WebView-en kjører fra https://localhost og kan ikke
+         selv; Credential Manager signerer med APPENS identitet, og den virker
+         bare når nøkkelen appen er signert med står i `androidPasskeyOrigins`
+         i config.js (docs/innlogging.md, «Passkeys i Android-appen»).
+
+     Feiler LUKKET — ukjent vert, ukjent app-nøkkel eller et eldre skall uten
+     broen: ingen knapp. Mock-backenden har sin egen, lokale variant. */
+  const nativePasskey = nativePlugins.HuskisPasskey || null;
+  let nativePasskeyAllowed = false;
   function passkeysAvailable() {
-    if (!window.PublicKeyCredential || nativeShell) return false;
+    if (nativeShell) return nativePasskeyAllowed;
+    if (!window.PublicKeyCredential) return false;
     if (useMock()) return true;
     try { return location.hostname === new URL(canonicalAppUrl()).hostname; } catch (e) { return false; }
   }
-  // Brukeren lukket nettleserens passkey-dialog: ingen feil å melde.
+  if (nativePasskey) {
+    nativePasskey.info().then((info) => {
+      const godkjent = (window.HUSKIS_CONFIG && window.HUSKIS_CONFIG.androidPasskeyOrigins) || [];
+      nativePasskeyAllowed = !!(info && info.supported && info.origin) && godkjent.indexOf(info.origin) > -1;
+      if (authPasskeyBtn) authPasskeyBtn.hidden = !passkeysAvailable();
+    }).catch(() => { /* ingen knapp */ });
+  }
+  /* Selve seremonien. Supabase lager forespørselen og verifiserer svaret begge
+     steder; det eneste som skiller er hvem som signerer — nettleserens WebAuthn
+     eller Credential Manager i appen. */
+  async function passkeyCeremony(client, kind) {
+    const create = kind === 'create';
+    if (!nativeShell) return create ? client.auth.registerPasskey() : client.auth.signInWithPasskey();
+    const api = client.auth.passkey;
+    const start = create ? await api.startRegistration() : await api.startAuthentication();
+    if (start.error || !start.data) return { data: null, error: start.error || new Error('passkey') };
+    const svar = await nativePasskey[create ? 'create' : 'get']({ request: JSON.stringify(start.data.options) });
+    const args = { challengeId: start.data.challenge_id, credential: JSON.parse(svar.response) };
+    return create ? api.verifyRegistration(args) : api.verifyAuthentication(args);
+  }
+  // Brukeren lukket passkey-dialogen (nettleserens eller Androids): ingen feil å melde.
   function passkeyCancelled(e) {
     const name = (e && e.cause && e.cause.name) || (e && e.name) || '';
-    return name === 'NotAllowedError' || name === 'AbortError' || (e && e.code === 'ERROR_CEREMONY_ABORTED');
+    return name === 'NotAllowedError' || name === 'AbortError'
+      || (e && (e.code === 'ERROR_CEREMONY_ABORTED' || e.code === 'cancelled'));
   }
   authPasskeyBtn && authPasskeyBtn.addEventListener('click', async () => {
     const client = acli();
@@ -27202,7 +27236,7 @@
     authMsg('');
     authPasskeyBtn.disabled = true;
     try {
-      const { error } = await client.auth.signInWithPasskey();
+      const { error } = await passkeyCeremony(client, 'get');
       if (error) throw error;
       // onAuthStateChange starter appen.
     } catch (e) {
@@ -29592,7 +29626,7 @@
     setAccountMsg('');
     passkeyAddBtn.disabled = true;
     try {
-      const { data, error } = await acli().auth.registerPasskey();
+      const { data, error } = await passkeyCeremony(acli(), 'create');
       if (error) throw error;
       // Uten navn fra nettleseren får passkeyen navnet på denne enheten, så den
       // kan kjennes igjen i listen («Chrome · macOS»).

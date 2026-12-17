@@ -40,5 +40,24 @@ window.HUSKIS_CONFIG = {
      og legges inn manuelt — stegene står i TODO.md. Android-varsler er upåvirket:
      de er lokale på enheten og trenger ingen nøkkel.
      Autoritativt: docs/varsler.md. */
+  /* Passkeys i Android-appen (docs/innlogging.md, «Passkeys i Android-appen»).
+     Appen kan ikke bruke nettleserens passkeys — den kjører fra
+     https://localhost — og går derfor gjennom Androids Credential Manager, som
+     signerer med APPENS identitet: `android:apk-key-hash:` + base64url av
+     SHA-256 over sertifikatet appen er signert med.
+
+     Lista er DEN ene kilden for hvilke app-nøkler som er godkjent:
+       • Auth-oppsettet (supabase/auth/config.mjs) legger dem til i
+         `webauthn_rp_origins`, så Supabase godtar passkeyen;
+       • `.well-known/assetlinks.json` på huskis.no navngir de samme
+         sertifikatene, så Android utleverer passkeyen for huskis.no til appen
+         (tests/android-passkey.test.js holder de to like);
+       • appen viser passkey-knappen bare når sitt eget origin står her.
+
+     Et origin er offentlig — det er et fingeravtrykk, ikke en nøkkel. TOM =
+     passkeys er av i appen (ingen knapp, ingenting endret i Auth). Debug-APK-er
+     signeres med en tilfeldig nøkkel og står aldri her. */
+  androidPasskeyOrigins: [],
+
   pushPublicKey: 'BKPiCPrvTYHZFSlDf-RiaEvFpocXkk4BvsAMPRqgJpHzy96UZs-1b0KVFGndqnoVFc1-oonhHQqupdhw4bEbdvg',
 };
