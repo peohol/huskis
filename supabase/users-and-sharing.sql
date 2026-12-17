@@ -6929,7 +6929,9 @@ begin
     raise exception 'påminnelse: ugyldig anker (at, due eller start)' using errcode = '22023';
   end if;
   if p_anchor = 'at' then
-    if p_at is null or p_at !~ '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$'
+    -- Timen 00–23: PostgreSQL godtar '24:00' som tid og ville gjort det til
+    -- midnatt dagen etter — et annet tidspunkt enn det som står.
+    if p_at is null or p_at !~ '^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d$'
        or public.time_wall(p_at, 'start') is null then
       raise exception 'påminnelse: tidspunktet må være YYYY-MM-DDTHH:MM' using errcode = '22023';
     end if;
@@ -6942,7 +6944,7 @@ begin
       raise exception 'påminnelse: forskyvningen må være mellom 0 og 525600 minutter' using errcode = '22023';
     end if;
     if p_clock is not null then
-      if p_clock !~ '^\d{2}:\d{2}$' or public.time_wall('2000-01-01T' || p_clock, 'start') is null then
+      if p_clock !~ '^([01]\d|2[0-3]):[0-5]\d$' or public.time_wall('2000-01-01T' || p_clock, 'start') is null then
         raise exception 'påminnelse: klokkeslettet må være HH:MM' using errcode = '22023';
       end if;
       if offs % 1440 <> 0 then
@@ -9757,6 +9759,8 @@ create table if not exists public.mcp_activity (
 );
 create index if not exists mcp_activity_user_idx on public.mcp_activity (user_id, created_at desc);
 create index if not exists mcp_activity_obj_idx on public.mcp_activity using gin (obj_ids);
+-- Angrerader per handling: «er den (delvis) angret?» (mcp_activity_list, MCP-serverens idempotens).
+create index if not exists mcp_activity_undo_of_idx on public.mcp_activity (undo_of) where undo_of is not null;
 
 -- Serverbundne bekreftelser: en handling med store konsekvenser returnerer en
 -- forhåndsvisning og et engangsmerke knyttet til NØYAKTIG den operasjonen
@@ -10059,7 +10063,9 @@ end;
 $$;
 
 -- Aktiviteten, nyeste først. Angredataene selv forlater aldri databasen her —
--- bare om raden KAN angres.
+-- bare om raden KAN angres, og hvor langt den er angret: `undone` (helt),
+-- `partly_undone` (noe er angret, resten står og kan fortsatt angres) eller
+-- null. En angring som ikke endret noe, registreres ikke i det hele tatt.
 create or replace function public.mcp_activity_list(p_limit integer default 50,
                                                     p_before timestamptz default null)
 returns jsonb language sql stable security definer set search_path = public as $$
@@ -10067,7 +10073,10 @@ returns jsonb language sql stable security definer set search_path = public as $
       'id', a.id, 'grant_id', a.grant_id, 'client_label', a.client_label, 'tool', a.tool,
       'summary', a.summary, 'objects', a.objects,
       'undoable', a.undo is not null and a.undone_at is null and a.undo_of is null,
-      'undone_at', a.undone_at, 'undo_of', a.undo_of, 'created_at', a.created_at)
+      'undone_at', a.undone_at, 'undo_of', a.undo_of, 'created_at', a.created_at,
+      'undo_state', case when a.undone_at is not null then 'undone'
+                         when exists (select 1 from public.mcp_activity u where u.undo_of = a.id)
+                         then 'partly_undone' end)
       order by a.created_at desc), '[]'::jsonb)
   from (select * from public.mcp_activity
          where user_id = auth.uid()

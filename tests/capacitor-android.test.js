@@ -273,6 +273,11 @@ const NATIV_KILDE = [
   'android/app/src/main/java/no/huskis/app/HuskisBackground.java',
   'android/app/src/main/java/no/huskis/app/HuskisBackgroundPlugin.java',
   'android/app/src/test/java/no/huskis/app/HuskisReminderSyncTest.java',
+  // Passkeys i appen (docs/innlogging.md). Uten disse har appen ingen
+  // passkey-knapp, uansett hva config.js sier.
+  'android/app/src/main/java/no/huskis/app/HuskisPasskeyPlugin.java',
+  'android/app/src/main/java/no/huskis/app/HuskisPasskeyOrigin.java',
+  'android/app/src/test/java/no/huskis/app/HuskisPasskeyOriginTest.java',
   'android/app/src/main/res/values/strings.xml',
   'android/app/src/main/res/xml/data_extraction_rules.xml',
 ];
@@ -428,6 +433,12 @@ const AVHENGIGHETER = [
   'androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"',
   'androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"',
   "implementation project(':capacitor-cordova-android-plugins')",
+  // Passkeys i appen (HuskisPasskeyPlugin, docs/innlogging.md): Credential
+  // Manager og Google Play-tjenestenes leverandør for Android 13 og eldre.
+  // Hva de merger inn i manifestet, står i det sammenslåtte manifestet
+  // debug-APK-workflowen laster opp (del 8).
+  'implementation "androidx.credentials:credentials:$androidxCredentialsVersion"',
+  'implementation "androidx.credentials:credentials-play-services-auth:$androidxCredentialsVersion"',
 ];
 const depBlokk = (kode(appGradle).match(/dependencies\s*\{([\s\S]*?)\n\}/) || [, ''])[1];
 const depLinjer = depBlokk.split('\n').map((l) => l.trim()).filter(Boolean);
@@ -726,6 +737,11 @@ const NATIV_HENTEKODE = [
 const nativHenting = NATIV_HENTEKODE.filter((f) => finnes(f));
 check('android: versionCode er økt etter at bakgrunnshentingen kom inn',
   nativHenting.length === 0 || versionCode > 5, String(versionCode));
+/* … og over 6 for passkeys: broen til Credential Manager og bibliotekene bak
+   den er native, bakt inn i binæren. */
+check('android: versionCode er økt etter at passkey-broen kom inn',
+  !finnes('android/app/src/main/java/no/huskis/app/HuskisPasskeyPlugin.java') || versionCode > 6,
+  String(versionCode));
 
 /* `publicKey` er den OFFENTLIGE halvdelen, og er FRA OG MED signeringsrunden et
    krav, ikke et valgfritt felt — den runden la den inn sammen med
@@ -884,8 +900,10 @@ check('pluginbroen kalles kun med de seks kjente metodene',
    plugin er en ny native avhengighet, og den skal ikke kunne snike seg inn
    bak en telling. Tre er kjent: OTA-pluginen (fase 5), varselpluginen
    (PR 3B, docs/varsler.md) og appens EGEN bro til bakgrunnshentingen av
-   påminnelser (`HuskisBackgroundPlugin`, ingen npm-pakke, docs/varsler.md). */
-const KJENTE_BROER = { LiveUpdate: 4, LocalNotifications: 5, HuskisBackground: 1 };
+   påminnelser (`HuskisBackgroundPlugin`, ingen npm-pakke, docs/varsler.md),
+   og appens egen bro til Androids Credential Manager for passkeys
+   (`HuskisPasskeyPlugin`, ingen npm-pakke, docs/innlogging.md). */
+const KJENTE_BROER = { LiveUpdate: 4, LocalNotifications: 5, HuskisBackground: 1, HuskisPasskey: 1 };
 const broOppslag = (appKode.match(/nativePlugins\.(\w+)/g) || []).map((m) => m.slice(14));
 const ukjenteBroer = [...new Set(broOppslag)].filter((n) => !(n in KJENTE_BROER));
 check('pluginbroen leses kun for de kjente pluginene',
@@ -1218,6 +1236,9 @@ check('MainActivity spør web-laget via __huskisSystemBack',
 const regPlugin = kode(mainAct).indexOf('registerPlugin(HuskisBackgroundPlugin.class)');
 check('MainActivity registrerer HuskisBackgroundPlugin før super.onCreate',
   regPlugin > -1 && regPlugin < kode(mainAct).indexOf('super.onCreate('));
+const regPasskey = kode(mainAct).indexOf('registerPlugin(HuskisPasskeyPlugin.class)');
+check('MainActivity registrerer HuskisPasskeyPlugin før super.onCreate',
+  regPasskey > -1 && regPasskey < kode(mainAct).indexOf('super.onCreate('));
 /* Uten videresendingen ville et «nei» fra web-laget blitt et dødt tilbaketrykk:
    appen ville aldri kunne forlates med tilbakeknappen. */
 check('et ubesvart trykk sendes videre til OS, ikke svelges',
@@ -2592,14 +2613,28 @@ const nettFiltre = intentFiltre.filter(({ blokk }) =>
   xmlAttr('<data\\b[^>]*android:scheme', 'https?').test(blokk));
 const harFilter = nettFiltre.length > 0;
 const filterSteder = [...new Set(nettFiltre.map((f) => f.fil))].join(', ');
+/* Fila kan finnes uten App Links: passkeys i appen trenger en
+   `get_login_creds`-oppføring i den samme fila (docs/innlogging.md, voktet i
+   tests/android-passkey.test.js). Det som må komme SAMMEN med intent-filteret,
+   er App Link-relasjonen `handle_all_urls` for appens egen applicationId —
+   det er den Android verifiserer filteret mot. */
 const harStatement = finnes(STATEMENT);
-check('App Links: manifestet og assetlinks.json innføres SAMMEN — eller ingen av dem',
-  harFilter === harStatement,
-  harFilter === harStatement
-    ? (harFilter ? nettFiltre.length + ' http(s)-intent-filter + ' + STATEMENT
+const HANDLE_ALL = 'delegate_permission/common.handle_all_urls';
+const statementOppf = (function () {
+  if (!harStatement) return [];
+  try { const st = json(STATEMENT); return Array.isArray(st) ? st : []; } catch (e) { return []; }
+}());
+const erVår = (o) => !!(o && o.target && o.target.namespace === 'android_app'
+  && o.target.package_name === cfg.appId);
+const harAppLinkStatement = statementOppf.some((o) => erVår(o)
+  && Array.isArray(o.relation) && o.relation.indexOf(HANDLE_ALL) > -1);
+check('App Links: manifestet og App Link-oppføringen i assetlinks.json innføres SAMMEN — eller ingen av dem',
+  harFilter === harAppLinkStatement,
+  harFilter === harAppLinkStatement
+    ? (harFilter ? nettFiltre.length + ' http(s)-intent-filter + ' + HANDLE_ALL + ' i ' + STATEMENT
       : 'ingen av halvdelene — App Links er ikke innført (docs/mobilapp-plan.md, fase 3)')
-    : (harFilter ? nettFiltre.length + ' http(s)-intent-filter, men ingen ' + STATEMENT
-      : STATEMENT + ' finnes, men manifestet har ikke noe http(s)-intent-filter'));
+    : (harFilter ? nettFiltre.length + ' http(s)-intent-filter, men ingen ' + HANDLE_ALL + ' i ' + STATEMENT
+      : STATEMENT + ' har ' + HANDLE_ALL + ', men manifestet har ikke noe http(s)-intent-filter'));
 /* Verten i statementet og verten i filteret er den samme ene: det kanoniske
    originet. Verdien utledes av config.js, som alt annet her. */
 const kanoniskVert = (function () {
@@ -2801,19 +2836,15 @@ if (harStatement) {
     oppf.length > 0 && oppf.every((o) => o && typeof o === 'object' && o.target
       && typeof o.target === 'object'),
     oppf.length + ' oppføringer');
-  /* HUSKIS' APP LINK-oppføring må finnes — ikke at ALLE oppføringene er den.
-     Digital Asset Links er en LISTE nettopp fordi ett origin kan autorisere
+  /* Digital Asset Links er en LISTE nettopp fordi ett origin kan autorisere
      flere apper OG flere relasjoner: en fremmed app, eller en
      `common.get_login_creds` ved siden av, er gyldig og ikke vår sak å avvise.
-     Vi plukker derfor ut vår egen `android_app` + `handle_all_urls` og leser
-     resten av kravene fra den. */
-  const HANDLE_ALL = 'delegate_permission/common.handle_all_urls';
-  const våre = oppf.filter((o) => {
-    const t = o.target || {};
-    return t.namespace === 'android_app' && t.package_name === cfg.appId
-      && Array.isArray(o.relation) && o.relation.indexOf(HANDLE_ALL) > -1;
-  });
-  check(STATEMENT + ' har en App Link-oppføring for appens egen applicationId',
+     Vi plukker derfor ut appens egne oppføringer — App Links
+     (`handle_all_urls`) og passkeys (`get_login_creds`) — og krever
+     fingeravtrykk på riktig form i hver av dem. Hvilke avtrykk passkey-
+     oppføringen skal ha, holdes av tests/android-passkey.test.js. */
+  const våre = oppf.filter(erVår);
+  check(STATEMENT + ' har minst én oppføring for appens egen applicationId',
     våre.length > 0,
     våre.length ? våre.length + ' oppføring(er) for ' + cfg.appId
       : 'fant kun: ' + (mål.map((t) => t.package_name).filter(Boolean).join(', ') || 'ingen'));

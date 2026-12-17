@@ -105,6 +105,13 @@ check('Permissions-Policy er satt', pp.length > 0);
 });
 check('Permissions-Policy gir ingen funksjon en ikke-tom allowlist',
   !/=\(\s*[^)\s]/.test(pp), pp);
+/* Innlogging med passkey (docs/innlogging.md) trenger WebAuthn: «get» for å
+   logge inn, «create» for å legge til. Står en av dem i policyen, avviser
+   nettleseren kallet med en gang — uten dialog, og uten at noe synes. Ingen av
+   dem nevnes, så nettleserens standard (`self`) gjelder. */
+['publickey-credentials-get', 'publickey-credentials-create'].forEach((f) => {
+  check('Permissions-Policy blokkerer ikke passkeys (' + f + ')', !new RegExp('(^|[,\\s])' + f + '=').test(pp), pp);
+});
 
 /* ================= 2–3) Policyen er restriktiv ================= */
 const headerCspRaw = hdr['Content-Security-Policy'] || '';

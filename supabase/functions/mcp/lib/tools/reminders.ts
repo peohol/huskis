@@ -248,7 +248,10 @@ const manageReminders: ToolDef = {
       } else if (op.op === 'delete') {
         const { r, o } = await existing(op.reminder_id);
         await deleteReminder(ctx.w, r.id);
-        record(o, { id: r.id, before: settingsOf(r), ts: null }, 'reminder_deleted', null);
+        // De andre påminnelsene på objektet nå: lager brukeren en ny etterpå,
+        // vekker ikke en angring den slettede i tillegg (activity.ts).
+        const others = [...mine.values()].filter((x) => String(x.objId) === o.id && String(x.id) !== String(r.id)).map((x) => String(x.id));
+        record(o, { id: r.id, before: settingsOf(r), ts: null, others }, 'reminder_deleted', null);
         mine.delete(String(r.id));
         results.push({ op: 'delete', id: r.id, target: m.ref(o), deleted: true });
       } else {

@@ -159,7 +159,7 @@ Alle settes på `source: "/(.*)"`, altså på hver eneste respons.
 |---|---|---|
 | `X-Content-Type-Options` | `nosniff` | nettleseren skal aldri gjette innholdstype — en opplastet fil kan ikke bli til et skript |
 | `Referrer-Policy` | `no-referrer` | adressene i appen kan inneholde invitasjons- og auth-parametere; ingenting av det skal følge med en lenke ut |
-| `Permissions-Policy` | tom allowlist `()` for kamera, mikrofon, posisjon, betaling, USB, MIDI, sensorer m.m. | appen ber aldri om noen av dem; alt som ikke er nevnt beholder nettleserens standard |
+| `Permissions-Policy` | tom allowlist `()` for kamera, mikrofon, posisjon, betaling, USB, MIDI, sensorer m.m. | appen ber aldri om noen av dem; alt som ikke er nevnt beholder nettleserens standard. `publickey-credentials-get`/`-create` står IKKE der: passkey-innloggingen trenger dem (standard `self`), og testen holder dem ute |
 | `X-Frame-Options` | `DENY` | samme vern som `frame-ancestors 'none'`, for nettlesere som ikke kan CSP-en |
 
 Framing er altså umulig: `frame-ancestors 'none'` i CSP-en, med `X-Frame-Options:

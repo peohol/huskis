@@ -6,7 +6,7 @@ import type { ExtType, Obj, Row, Table } from '../model.ts';
 import { fail } from '../util.ts';
 import { loadNote } from '../notes.ts';
 import {
-  checkPlacement, cleanName, CONFIRM, confirmRisks, deletionRisk, exposure, ID, MAX_BATCH, mutating, need, POSITION, posIn,
+  checkPlacement, cleanName, CONFIRM, confirmRisks, deletionRisk, needOps, exposure, ID, MAX_BATCH, mutating, need, POSITION, posIn,
   REQUEST_ID, resolvePref, siblings, TYPE_LABEL,
 } from './common.ts';
 import { dissolveCategory } from './lists.ts';
@@ -317,6 +317,15 @@ const organize: ToolDef = {
     }
     const dissolved = a.operations.filter((op: Row) => op.op === 'dissolve_category')
       .map((op: Row) => m0.get(op.id)).filter(Boolean) as Obj[];
+    // Et kapittel oppløses i databasen (recipe_chapter_dissolve): kapittelet
+    // slettes for godt, og det kan ikke angres herfra. Derfor alltid et ja.
+    for (const o of dissolved) {
+      if (o.type === 'chapter') {
+        risky.push({ op: 'dissolve_category', object: m0.ref(o), reason: 'Kapittelet slettes for godt (oppskriftene blir liggende i kokeboken uten kapittel). Dette kan ikke angres.' });
+      }
+    }
+    // Fullmaktene først: et ja skal aldri bes om for noe tilkoblingen ikke får gjøre.
+    needOps(ctx, a.operations, { rename: 'edit', move: 'edit', sort: 'edit', archive: 'edit', unarchive: 'edit', dissolve_category: 'edit', copy: 'create' });
     const c = await confirmRisks(ctx, a.operations, risky, deletionRisk(m0, [], dissolved));
     if (c) return c;
     const results: Row[] = [];

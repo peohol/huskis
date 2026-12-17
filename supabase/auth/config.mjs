@@ -7,7 +7,9 @@
 
      • e-postmalene må inneholde KODEN ({{ .Token }}), ikke bare en lenke;
      • koden er seks sifre og gjelder i ti minutter;
-     • passkeys er slått på, bundet til huskis.no.
+     • passkeys er slått på, bundet til huskis.no — fra nettsiden og fra
+       Android-appene som er signert med en godkjent nøkkel
+       (`androidPasskeyOrigins` i config.js).
 
    Denne fila er fasiten. Releasen (`.github/workflows/release.yml`, jobben
    «Innlogging») sender den til Supabase sitt Management API med
@@ -25,6 +27,7 @@
    ============================================================ */
 import fs from 'node:fs';
 import path from 'node:path';
+import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
 const HER = path.dirname(fileURLToPath(import.meta.url));
@@ -36,6 +39,22 @@ export function kanoniskAdresse(kilde = fs.readFileSync(path.join(ROT, 'config.j
   const m = /canonicalAppUrl:\s*'([^']+)'/.exec(kilde);
   if (!m) throw new Error('fant ikke canonicalAppUrl i config.js');
   return new URL(m[1]);
+}
+
+/* Android-appens passkey-origin-er (docs/innlogging.md, «Passkeys i
+   Android-appen»): `androidPasskeyOrigins` i config.js, lest ved å kjøre fila
+   slik nettleseren gjør, ikke med et mønster. Formen kreves her, før noe sendes
+   — et origin med en skrivefeil ville gått stille ut i produksjon og aldri
+   matchet noen app. */
+export const APP_ORIGIN = /^android:apk-key-hash:[A-Za-z0-9_-]{43}$/;
+export function appOriginer(kilde = fs.readFileSync(path.join(ROT, 'config.js'), 'utf8')) {
+  const window = {};
+  vm.runInNewContext(kilde, { window });
+  const liste = (window.HUSKIS_CONFIG && window.HUSKIS_CONFIG.androidPasskeyOrigins) || [];
+  if (!Array.isArray(liste)) throw new Error('androidPasskeyOrigins i config.js er ikke en liste');
+  const feil = liste.filter((o) => typeof o !== 'string' || !APP_ORIGIN.test(o));
+  if (feil.length) throw new Error('ugyldig androidPasskeyOrigins i config.js: ' + feil.map(String).join(', '));
+  return [...new Set(liste)];
 }
 
 function mal(fil) {
@@ -59,7 +78,9 @@ export function ønsket() {
     passkey_enabled: true,
     webauthn_rp_display_name: 'Huskis',
     webauthn_rp_id: app.hostname,
-    webauthn_rp_origins: app.origin,
+    // Nettsiden først, så de godkjente app-nøklene. Supabase tar en
+    // kommaseparert liste.
+    webauthn_rp_origins: [app.origin, ...appOriginer()].join(','),
   };
 }
 
@@ -68,7 +89,18 @@ export function ønsket() {
    fjerne ett. */
 export function avvik(ønsket, faktisk) {
   const norm = (v) => (typeof v === 'string' ? v.replace(/\s+$/, '') : v);
-  return Object.keys(ønsket).filter((k) => norm(ønsket[k]) !== norm(faktisk && faktisk[k]));
+  return Object.keys(ønsket).filter((k) => (LISTEFELT.has(k)
+    ? !sammeListe(ønsket[k], faktisk && faktisk[k])
+    : norm(ønsket[k]) !== norm(faktisk && faktisk[k])));
+}
+
+/* Kommaseparerte lister sammenlignes som MENGDER: API-et kan svare med en
+   annen rekkefølge eller mellomrom etter kommaene uten at noe er forskjellig. */
+const LISTEFELT = new Set(['webauthn_rp_origins']);
+function sammeListe(a, b) {
+  const sett = (v) => new Set(String(v == null ? '' : v).split(',').map((x) => x.trim()).filter(Boolean));
+  const x = sett(a), y = sett(b);
+  return x.size === y.size && [...x].every((v) => y.has(v));
 }
 
 async function api(metode, body) {
