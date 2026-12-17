@@ -283,4 +283,44 @@ Deno.test('oppløsning av et kapittel sletter det for godt og krever ja', opts, 
   assert(!(await tool(c.access, 'get_content', { id: r.created.id })).isError, 'oppskriften står');
 });
 
+Deno.test('angring som får noe delt til å forsvinne for andre, krever ja', opts, async () => {
+  const { u, hjem } = await oppsett('deltangre');
+  const a = await connect(u);
+  const folder = (await sql`select id from public.groups where universe_id = ${hjem.areaId} limit 1`)[0].id;
+  const l = await tool(a.access, 'create_list', { name: 'Ny felles', folder_id: folder, items: ['egg'] });
+  assert(!l.isError, json(l));
+  const und = await tool(a.access, 'undo_agent_action', { activity_id: l.activity_id });
+  eq(und.status, 'confirmation_required', 'angringen spør først: ' + json(und));
+  assert(und.preview.reasons.some((x: string) => /delt med andre/.test(x)), 'grunnen er delt innhold: ' + json(und.preview));
+  assert(!(await tool(a.access, 'get_content', { id: l.created.id })).in_trash, 'lista står til brukeren sier ja');
+  const [act] = await sql`select undone_at from public.mcp_activity where id = ${l.activity_id}`;
+  eq(act.undone_at, null, 'ikke registrert som angret');
+});
+
+Deno.test('avgrensningen og standardplasseringene nevner ikke det tilkoblingen ikke ser', opts, async () => {
+  const { u, c, hjem, jobb } = await oppsett('refs');
+  // Avgrenset til det delte området, men uten «delt»: roten er like utilgjengelig som en slettet.
+  const a = await connect(u, ['read', 'create', 'edit', 'delete'], [{ type: 'universe', id: hjem.areaId }]);
+  const o = await tool(a.access, 'get_overview', {});
+  assert(!o.isError, json(o));
+  eq(o.connection.restricted_to, [{ type: 'universe', unavailable: true }], 'bare «utilgjengelig»: ' + json(o.connection));
+  assert(!json(o).includes(hjem.areaId) && !json(o).includes('Hjem'), 'verken navn eller id: ' + json(o));
+  // Med «delt» vises roten.
+  const b = await connect(u, ['read', 'shared'], [{ type: 'universe', id: hjem.areaId }]);
+  const ob = await tool(b.access, 'get_overview', {});
+  eq(ob.connection.restricted_to, [{ id: hjem.areaId, type: 'area', name: 'Hjem', shared: true }], 'synlig rot: ' + json(ob.connection));
+  // Standard handleliste utenfor avgrensningen: «utilgjengelig», uten navn eller id — før og etter.
+  const s = await tool(c.access, 'update_preferences', { shopping_list: jobb.listId });
+  assert(!s.isError, json(s));
+  const d = await connect(u, ['read', 'create', 'edit', 'delete', 'shared'], [{ type: 'universe', id: hjem.areaId }]);
+  const p = await tool(d.access, 'update_preferences', { todo_list: hjem.listId });
+  assert(!p.isError, json(p));
+  eq(p.before.shopping_list?.unavailable, true, 'før: ' + json(p.before));
+  eq(p.after.shopping_list?.unavailable, true, 'etter: ' + json(p.after));
+  eq(p.after.todo_list?.id, hjem.listId, 'det tilkoblingen ser, vises');
+  assert(!json(p).includes(jobb.listId) && !json(p).includes('Hemmelig'), 'ingen lekkasje: ' + json(p));
+  const ov = await tool(d.access, 'get_overview', {});
+  assert(!json(ov).includes(jobb.listId) && !json(ov).includes('Hemmelig'), 'heller ikke i oversikten: ' + json(ov));
+});
+
 Deno.test('rydd', opts, async () => { await closeDb(); await sql.end(); });

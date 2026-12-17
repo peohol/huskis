@@ -218,13 +218,18 @@ veiledningen.
   allerede er tilbakestilt). Appen viser «delvis angret» (`undo_state` i
   `mcp_activity_list`). To samtidige angringer av samme handling (app og
   assistent) går etter hverandre (en rådgivende lås per handling); den andre
-  ser at handlingen er endret og avvises. Låsen tas før innholdet, og selve
+  arbeider på det som da står igjen — ingenting angres to ganger. Ble
+  handlingen endret mens angringen arbeidet (noe slettet for godt), rulles
+  angringen tilbake (`busy`, prøv igjen). Låsen tas før innholdet, og selve
   aktivitetsraden låses først til slutt, så tømming av søppelkassen
-  (`mcp_forget_object`) ikke kan gå i vranglås med en angring. Fullmakter og
+  (`mcp_forget_object`) ikke venter på en angring som venter på den. Rester av
+  risiko (én tømming som treffer flere objekter i samme handling) gir i verste
+  fall at Postgres avbryter den ene siden, uten datatap. Fullmakter og
   avgrensning sjekkes før konflikter og før spørsmålet om sletting for godt.
   Ville angringen slettet for godt (brukerens søppelkasse tømmes innen en
-  time) eller tatt noe delt fra andre, kreves et ja: `confirmation_required`
-  fra assistenten, en bekreftelse i appen. «Angre den siste» gjelder den faktisk
+  time), kreves et ja: `confirmation_required` fra assistenten, en bekreftelse
+  i appen. Fra en assistent kreves ja også når angringen legger noe som er delt
+  med andre i søppelkassen; i appen ser brukeren selv hva som er delt. «Angre den siste» gjelder den faktisk
   siste handlingen; kan den ikke angres (slettet for godt, kopiert til nye
   id-er), angres ingenting. Fra en assistent gjelder i tillegg tilkoblingens
   fullmakter og avgrensning slik de er NÅ: bare egne handlinger, bare objekter

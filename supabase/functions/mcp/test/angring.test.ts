@@ -282,6 +282,36 @@ Deno.test('angring og tømming av søppelkassen samtidig: ingen vranglås', opts
   eq((await sql`select count(*)::int as n from public.items where id = ${x}`)[0].n, 0, 'slettet for godt');
 });
 
+Deno.test('delvis angring: noe slettet for godt mens angringen venter, gir «prøv igjen» — angredata om det slettede kommer ikke tilbake', opts, async () => {
+  const { c, folderId } = await oppsett('travel');
+  const l = await tool(c.access, 'create_list', { name: 'T', folder_id: folderId, items: ['x', 'y'] });
+  const items = (await tool(c.access, 'get_content', { id: l.created.id })).items;
+  const [x, y] = ['x', 'y'].map((t) => items.find((i: any) => i.text === t).id);
+  const e = await tool(c.access, 'manage_list_items', { list_id: l.created.id,
+    operations: [{ op: 'update', id: x, text: 'x2' }, { op: 'update', id: y, text: 'y2' }] });
+  assert(!e.isError, json(e));
+  // En annen transaksjon (som tømmingen av søppelkassen) holder y mens den delvise angringen starter …
+  let und: any;
+  await sql.begin(async (t: any) => {
+    await t`select 1 from public.items where id = ${y} for update`;
+    und = tool(c.access, 'undo_agent_action', { activity_id: e.activity_id, partial: true });
+    for (let i = 0; i < 100; i++) {
+      const v = await sql`select count(*)::int as n from pg_locks where not granted`;
+      if (v[0].n > 0) break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    // … og sletter y for godt; gravsteinen rydder angredataene om y.
+    await t`delete from public.items where id = ${y}`;
+  });
+  const r = await und;
+  eq(r.error?.code, 'busy', 'angringen gjelder ikke lenger: ' + json(r));
+  const [act] = await sql`select undo, undone_at from public.mcp_activity where id = ${e.activity_id}`;
+  eq(act.undone_at, null, 'ikke registrert som angret');
+  assert(!json(act.undo).includes(y), 'angredata om det slettede punktet er borte: ' + json(act.undo));
+  eq((await sql`select count(*)::int as n from public.mcp_activity where undo_of = ${e.activity_id}`)[0].n, 0, 'ingen angring registrert');
+  eq((await tool(c.access, 'get_content', { id: l.created.id })).items.map((i: any) => i.text), ['x2'], 'x er urørt');
+});
+
 Deno.test('notat laget av agenten: angring stopper når appen har skrevet i det — også før projeksjonen er oppdatert', opts, async () => {
   const { u, c, shelfId } = await oppsett('nyttnotat');
   const n = await tool(c.access, 'create_note', { title: 'Ny', content: 'Agentens tekst.', shelf_id: shelfId });
