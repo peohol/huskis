@@ -1,6 +1,6 @@
 # Brukerkontoer og deling — klienten
 
-Les denne når oppgaven berører innlogging med e-post/passord, innloggede økter
+Les denne når oppgaven berører innlogging (fasiten: `docs/innlogging.md`), innloggede økter
 og fjern-utlogging, synk mot de relasjonelle tabellene, rolle-/capability-
 rendring, delings-UI, e-postvarsel eller innboks. Databasesiden: `docs/arkitektur-brukere-deling.md`. All koden
 ligger i `app.js`, seksjonen «BRUKERKONTOER OG DELING».
@@ -11,41 +11,24 @@ se under). Supabase-klienten lages av `acli()`.
 
 ## Auth-UI
 
-Ett skjema (`#auth-screen`) med tre modi (`login`/`register`/`forgot`):
+Ingen faste passord: engangskode på e-post, passkey eller «Logg inn med
+mobilen» (QR). Hvordan de virker, står i `docs/innlogging.md`.
 
-- **Registrering**: `supabase.auth.signUp`. Krever **fornavn + etternavn**
-  (egne felt, kun i register-modus) → `display_name = «Fornavn Etternavn»`
-  sendes som `options.data.display_name` og fanges av `handle_new_user`-
-  triggeren (`docs/arkitektur-brukere-deling.md`). Med «Confirm email» på
-  returneres ingen sesjon → «sjekk innboksen»-visning (`#auth-sent`).
-- **Innlogging**: `signInWithPassword`.
-- **Glemt passord**: `resetPasswordForEmail` → «sjekk innboksen». Retur via
-  e-postlenken gir en `PASSWORD_RECOVERY`-hendelse → prompt om nytt passord.
+- **Registrering** krever **fornavn + etternavn** (egne felt, kun i
+  register-modus) → `display_name = «Fornavn Etternavn»` sendes som
+  `options.data.display_name` og fanges av `handle_new_user`-triggeren
+  (`docs/arkitektur-brukere-deling.md`).
 - **Logg ut**: `signOut({ scope: 'local' })` (i konto-modalen) — se
   «Enheter og økter» under for hvorfor scopet står der.
 
-Alle tre Supabase Auth-kall som tar en returadresse (`signUp`,
-`resetPasswordForEmail`, og `updateUser({ email })` i konto-modalen) sender
-`authRedirectUrl()` — ALDRI `location.origin` direkte. Se
+Alle Supabase Auth-kall som tar en returadresse (`signInWithOtp`, og
+`updateUser({ email })` i konto-modalen) sender `authRedirectUrl()` — ALDRI
+`location.origin` direkte. QR-koden peker også dit. Se
 `docs/domains-and-urls.md` (autoritativ for domener/URL-generering) for
 hvorfor og hvordan.
 
-**«Vis passordet»**: hvert passordfelt har en øye-knapp inni seg
-(`.pass-wrap` + `.pass-toggle`, `data-pass-toggle="<felt-id>"`) som bytter
-`input.type` mellom `password` og `text` — øyet i hvile, øyet med strek
-(`ICONS.eyeOff`) når passordet vises. Én delt handler i app.js kobler alle
-knappene ved oppstart, så et nytt passordfelt trenger bare markupen.
-`clearPassFields()` tømmer OG skjuler igjen (konto-modalen åpnes, endring
-lagret, utlogging).
-
-**Bytte passord** (konto-modalen, `#account-pass-form`): to felt — nåværende og
-nytt. Det nåværende bekreftes med en ny `signInWithPassword` FØR
-`auth.updateUser({ password })`; samme bruker-id, så `onAuthStateChange` lar
-appen stå (`authUser.id === user.id` → returnerer tidlig) og ingenting lastes
-på nytt. Uten den sjekken kunne hvem som helst med tilgang til en åpen fane
-overtatt kontoen. Feltet har ikke `minlength` — lengdekravet meldes i skjemaets
-egen melding (`#account-msg`), ikke i en native valideringsboble som ville
-blokkert submit-hendelsen.
+**Passkeys og «Logg inn på en annen enhet»** står i konto-modalens
+«Rediger kontoopplysninger», under e-posten (`docs/innlogging.md`).
 
 **Slette kontoen** (konto-modalen, `#delete-account-btn` → `#delete-account-modal`):
 den røde knappen står i høyre ende av samme linje som «Logg ut», som er GUL — to
@@ -113,7 +96,7 @@ listefanens område og mappe, `np`/`nf` notatfanens bokhylle og notatbok (deboun
 `saveNavPref`), og gjenopprettes ved første pull (`restoreNavPref`). Se
 `docs/data-model.md` for semantikken. Mock-backenden speiler dette:
 `user_metadata` ligger på profilen i den delte «databasen», settes av
-`updateUser`, og leses inn i sesjonsbrukeren ved `signInWithPassword` — så to
+`updateUser`, og leses inn i sesjonsbrukeren ved innloggingen — så to
 faner (= to enheter) deler den huskede posisjonen.
 
 ### Hva som ligger i enhetens lagring
@@ -930,8 +913,9 @@ klienten appen bruker (auth, `from().insert/update/delete`, `rpc`, `channel`),
 med en «database» delt mellom faner via `localStorage` og realtime simulert med
 `storage`-hendelser. Sesjonen er per fane (`sessionStorage`) → to faner = to
 brukere. Nok fidelitet til å kjøre hele delingsflyten, server-LWW, lås og
-forlat/utkast, uten ekte backend eller e-postbekreftelse. Ikke en full RLS-
-implementasjon; produksjon bruker ekte Supabase.
+forlat/utkast, uten ekte backend eller e-post: koden som «sendes» leses med
+`HK_MOCK.otp(e-post)`. Ikke en full RLS-implementasjon; produksjon bruker ekte
+Supabase.
 
 Fire skranker håndhever mocken bevisst, fordi en slapp mock ville sluppet
 regresjonene gjennom: **id-er må være UUID-er** (`UUID_RE` i `applyInsert` —

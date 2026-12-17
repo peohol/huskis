@@ -371,8 +371,6 @@ liggende igjen på 26.
 
 Unntak, med vilje:
 
-- `.pass-toggle` ligger INNI tekstfeltet. En utvidet flate der ville stjålet
-  klikk fra selve feltet, som er et større og viktigere mål.
 - `.meta-chip` (26 px) og `.item-text` er stablet med 3 px mellom seg inne i
   raden og kan ikke vokse uten å overlappe hverandre. Begge er over AA-gulvet på
   24 px, og begge er tekstmål, ikke ikonknapper.

@@ -87,11 +87,10 @@ regel som ikke finnes ennå.
 
 Huskis sender e-post fra to helt uavhengige systemer — ikke bland dem sammen:
 
-1. **Supabase Auth** sender registreringsbekreftelse, tilbakestilling av
-   passord og bekreftelse av endret e-postadresse. Avsender/utseende styres
-   av Supabase (innebygd mailer eller egen SMTP) + malene i **Supabase
-   Dashboard → Authentication → Email Templates** — malene ligger IKKE i
-   dette repoet (se «Auth-e-postmalene» under).
+1. **Supabase Auth** sender innloggingskoden (ny og eksisterende konto) og
+   bekreftelse av endret e-postadresse. Avsender styres av Supabase (egen
+   SMTP); malene ligger i `supabase/email-templates/`, og de to
+   innloggingsmalene skrives av releasen (se «Auth-e-postmalene» under).
 2. **Resend** sender Huskis' egne formaterte e-poster (delingsinvitasjoner,
    varsler) fra `noreply@huskis.no`, trigget av `send_invite_email()` i
    `supabase/users-and-sharing.sql` (pg_net → `api.resend.com`). Se
@@ -127,26 +126,27 @@ som ennå ikke har møtt redirecten).
 **Mobilappen er ikke lokal utvikling.** Android-appen serverer de samme filene
 fra WebView-ens egen innebygde server på `https://localhost` — https, uten
 port ([`mobilapp-plan.md`](mobilapp-plan.md)). Formen over treffer den derfor
-ikke, og en registrering eller passordgjenoppretting gjort *i appen* får den
+ikke, og en registrering gjort *i appen* får den
 kanoniske adressen i lenken, ikke en `localhost`-adresse som bare finnes inne
 i appen. Lenken åpner Huskis i telefonens nettleser, ikke i appen — hvorfor, og
 hva som skulle til for å endre det, står under «Auth-lenkene i e-post».
 
-Brukes av de tre Supabase Auth-kallene som tar en returadresse:
+Brukes av Supabase Auth-kallene som tar en returadresse, og av QR-koden for
+«Logg inn med mobilen» (`docs/innlogging.md`):
 
 | Kall | Sted | Opsjon |
 |---|---|---|
-| `auth.signUp` | registrering | `options.emailRedirectTo` |
-| `auth.resetPasswordForEmail` | glemt passord | `options` (2. argument) → `redirectTo` |
+| `auth.signInWithOtp` | innlogging og registrering med kode | `options.emailRedirectTo` |
 | `auth.updateUser({ email })` | endre e-post (konto-modalen) | `options` (2. argument) → `emailRedirectTo` |
+| QR-koden (`loginApproveUrl`) | logg inn med mobilen | `authRedirectUrl() + '?login=<kode>'` |
 
-Innlogging (`auth.signInWithPassword`) tar ingen returadresse, og appen
-bruker ikke magic links (`auth.signInWithOtp`) eller
-`auth.admin.inviteUserByEmail` i det hele tatt — de tre kallene over er
-uttømmende. `window.__huskis.authRedirectUrl`/`canonicalAppUrl` er eksponert
-for nettlesertesting (`tests/auth-redirect.test.js`), som også verifiserer at
-alle tre kallene faktisk sender riktig verdi — ikke bare at hjelpefunksjonen
-regner riktig i isolasjon.
+Innloggingskoden i e-posten er en KODE, ikke en lenke; returadressen brukes
+bare av registreringsmalens lenke for eldre klienter. Appen bruker ikke
+`auth.admin.inviteUserByEmail`, og har ingen passord å gjenopprette.
+`window.__huskis.authRedirectUrl`/`canonicalAppUrl`/`loginApproveUrl` er
+eksponert for nettlesertesting (`tests/auth-redirect.test.js`), som også
+verifiserer at kallene faktisk sender riktig verdi — ikke bare at
+hjelpefunksjonen regner riktig i isolasjon.
 
 ## Hvor Resend-mailenes base-URL konfigureres
 
@@ -488,11 +488,11 @@ på** — og den er ikke `huskis.no` i tre av de fire e-postene Huskis sender:
 
 | E-post | Verten i lenken | Hva som skjer på telefonen |
 |---|---|---|
-| Bekreft registrering (`signUp`) | `<prosjekt>.supabase.co/auth/v1/verify?…&redirect_to=https://huskis.no/` | browseren åpner, tokenet verifiseres, og svaret er 303 til `huskis.no/#access_token=…&type=signup`. Kontoen ER bekreftet; sesjonen havner i browseren, og appen står igjen ulogget. Brukeren går tilbake og logger inn med passordet sitt. |
-| Tilbakestill passord (`resetPasswordForEmail`) | samme verify-adresse, `type=recovery` | browseren åpner, `PASSWORD_RECOVERY` fyrer DER, og det nye passordet settes i browseren. Appen merker ingenting; neste innlogging i appen bruker det nye passordet. |
+| Innloggingskode (*Magic link*) | ingen lenke — bare koden | koden skrives inn i appen eller nettleseren brukeren står i; ingenting åpnes. |
+| Kode til ny konto (*Confirm signup*) | koden, og for eldre klienter `<prosjekt>.supabase.co/auth/v1/verify?…&redirect_to=https://huskis.no/` | koden skrives inn der brukeren står. Trykkes lenken, åpner browseren, kontoen bekreftes og sesjonen havner i browseren; appen står igjen ulogget og ber om en ny kode. |
 | Bekreft ny e-postadresse (`updateUser({ email })`) | samme verify-adresse, `type=email_change` | adressen byttes serverside, i browseren. Appens sesjon fortsetter uendret. |
 | Delingsinvitasjon (Resend, `send_invite_email()`) | `https://huskis.no/` til en REGISTRERT mottaker, `https://huskis.no/?signup=<e-post>` til en uregistrert | peker rett på det kanoniske originet, men bærer ingen sesjon. Til en registrert mottaker er dette det ene tilfellet der App Links ville gitt mer enn en spart innlogging: er brukeren logget inn i APPEN og ikke i browseren, åpner lenken i dag en utlogget browser, mens appen har sesjonen som faktisk kan vise og godta invitasjonen. |
-| Varsel om endret adresse (*Email address changed*) | ingen handlingslenke — men fotnoten i begge språkseksjonene ankrer `https://huskis.no/` | et varsel, ikke en handling: den skal bare ta en bruker som ikke kjenner seg igjen til innloggingssiden, der «Glemt passord?» står. |
+| Varsel om endret adresse (*Email address changed*) | ingen handlingslenke — men fotnoten i begge språkseksjonene ankrer `https://huskis.no/` | et varsel, ikke en handling: den skal bare ta en bruker som ikke kjenner seg igjen til innloggingssiden, der en kode på e-post sender dem inn igjen. |
 
 De to nederste er altså de eneste som peker rett på `huskis.no`, og ingen av
 dem bærer en sesjon. «Ingen lenke» om varselet i «Auth-e-postmalene» under
@@ -500,7 +500,7 @@ betyr ingen HANDLINGSlenke (`{{ .ConfirmationURL }}`) — fotnotens anker er noe
 annet.
 
 **Ingen av de tre første er ødelagt av å havne i browseren.** Hele handlingen
-fullføres der. For registrering og passordgjenoppretting er det appen mangler
+fullføres der. For registreringslenken er det appen mangler
 sesjonen, og prisen er én ekstra innlogging. Adressebyttet koster ikke engang
 det: det starter fra en app som allerede er innlogget, og den sesjonen
 fortsetter uendret. At det ikke er verre henger på flyttypen: klienten lar
@@ -726,7 +726,7 @@ aktiv på samme måte som for de to andre — kontrollert mot produksjon
   for kjente og ukjente origins (inkl. det gamle domenet som negativt
   testtilfelle), trailing-slash-normalisering, at `window.HUSKIS_CONFIG` kun
   navngir det kanoniske domenet, og at
-  `signUp`/`resetPasswordForEmail`/`updateUser({ email })` faktisk sender den
+  `signInWithOtp`/`updateUser({ email })` og QR-koden faktisk bruker den
   beregnede verdien.
 - `supabase/tests/test-email-sharing.sql` — genererte Resend-e-poster
   bruker kanonisk `huskis.no` (ikke `www`) og inneholder aldri det gamle

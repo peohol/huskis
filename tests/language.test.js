@@ -51,7 +51,6 @@ function buildDB(meta) {
     db: {
       _rolesBackfilled: true,
       profiles: [{ id: uid, email: 'a@x.no', display_name: 'Alice Eier', user_metadata: meta || {} }],
-      passwords: { 'a@x.no': 'x' },
       universes: [base({ id: UA, owner_id: uid, name: 'Hjemme' })],
       groups: [base({ id: GA, owner_id: uid, universe_id: UA, name: 'Ukesplan' })],
       cards: [base({ id: LA, owner_id: uid, group_id: GA, title: 'Handleliste', k: true, p: true, lab_ts: 0, lab_org: '' })],

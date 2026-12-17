@@ -290,6 +290,13 @@ const VENDORED = {
           + "--global-name=Yjs --minify --target=es2019 --legal-comments=none",
     sha384: 'sha384-cR1+YMOIlUf6N/BgLCwffJbHx/RbVpVRJ8c0tylClvQPFBBxFbhiRnregDdZ28S8',
   },
+  'qrcode-generator': {
+    what: 'QR-kodegeneratoren (innlogging med mobilen)',
+    version: '2.0.4',
+    // Byte for byte det npm publiserte for denne versjonen.
+    origin: 'npm: qrcode-generator@2.0.4 → dist/qrcode.js',
+    sha384: 'sha384-e9EFD6BGC90bkW9aDV5xbbBfzwN7G8YImHao2lfLVKV/hPB0E0go+H3I64h7oHtA',
+  },
 };
 
 // Alle vendor-skriptene index.html faktisk laster, i rekkefølge.

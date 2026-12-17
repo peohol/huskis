@@ -1,25 +1,33 @@
-# Auth-e-postmalene (Supabase Dashboard)
-
-Malene her er **utkast for manuell copy-paste** inn i Supabase Dashboard →
-**Authentication → Email Templates**. De ligger i repoet kun for at utseendet
-skal være versjonert og likt; ingen tilgjengelig integrasjon kan skrive dem til
-Dashboard, så en endring her får ingen effekt før noen limer den inn.
+# Auth-e-postmalene
 
 Sendes av **Supabase Auth sin egen mailer** (via SMTP-avsenderen), ikke via
 Resend. Resend-e-postene (delingsinvitasjoner) bygges i `send_invite_email()` i
 `../users-and-sharing.sql` og har samme utseende.
 
+**To av malene synkes av releasen** — innloggingskoden: `magic-link.html` og
+`confirm-signup.html` skrives til prosjektet av `../auth/config.mjs` sammen med
+resten av innloggingsoppsettet (kodelengde, levetid, passkeys), og det skjer
+når en av dem endres (`docs/innlogging.md`). De andre er fortsatt **utkast for
+manuell copy-paste** inn i Supabase Dashboard → **Authentication → Email
+Templates**; en endring i dem får ingen effekt før noen limer den inn.
+
 ## Hvilken fil hører til hvilket felt
 
-| Fil | Dashboard-felt | Type |
-|---|---|---|
-| `confirm-signup.html` | **Confirm signup** | handling — må ha lenke |
-| `reset-password.html` | **Reset password** | handling — må ha lenke |
-| `change-email-address.html` | **Change email address** | handling — må ha lenke |
-| `email-changed-notification.html` | **Email address changed** | varsel — ingen lenke |
+| Fil | Dashboard-felt | Type | Hvordan den kommer i drift |
+|---|---|---|---|
+| `magic-link.html` | **Magic link** | innloggingskoden til en konto som finnes — bare `{{ .Token }}` | releasen |
+| `confirm-signup.html` | **Confirm signup** | koden til en ny konto, `{{ .Token }}` + lenke for eldre klienter | releasen |
+| `change-email-address.html` | **Change email address** | handling — må ha lenke | manuelt |
+| `email-changed-notification.html` | **Email address changed** | varsel — ingen lenke | manuelt |
+| `reset-password.html` | **Reset password** | handling — må ha lenke | manuelt; appen ber aldri om den (ingen passord) |
 
-De tre første er *authentication emails*: de sendes fordi noen skal gjøre noe,
-og **må** inneholde `{{ .ConfirmationURL }}`. Den siste er et
+Innloggingsmalene har med vilje KODEN og ikke en lenke: en lenke åpnes ofte i
+en annen nettleser enn den brukeren logger inn i (og noen e-postskannere
+«klikker» lenker på forhånd), mens en kode skrives inn der brukeren står.
+
+*Change email address* og *Reset password* er *authentication emails* med
+lenke: de sendes fordi noen skal gjøre noe, og **må** inneholde
+`{{ .ConfirmationURL }}`. Den siste er et
 *security notification email*: den sendes etter at endringen er gjennomført,
 sendes kun hvis sikkerhetsvarsler er slått på for prosjektet, og har med vilje
 verken knapp eller lenke.
@@ -42,7 +50,8 @@ Hver mal har sitt eget sett. En variabel som ikke finnes i malen rendres som
 | `{{ .Email }}` | alle — men betyr **nåværende** adresse i `Change email address`, og **den nye** i `Email address changed` |
 | `{{ .NewEmail }}` | KUN `Change email address` |
 | `{{ .OldEmail }}` | KUN `Email address changed` |
-| `{{ .Token }}`, `{{ .TokenHash }}`, `{{ .SiteURL }}` | alle *authentication*-malene (ikke i bruk her) |
+| `{{ .Token }}` | alle *authentication*-malene — innloggingskoden i `magic-link` og `confirm-signup` |
+| `{{ .TokenHash }}`, `{{ .SiteURL }}` | alle *authentication*-malene (ikke i bruk her) |
 
 ## Lenken skal alltid være `{{ .ConfirmationURL }}`
 
@@ -73,7 +82,7 @@ seksjon som bare finnes på norsk gir en engelsk leser et hull i meldingen.
 
 ## Utseendet
 
-Alle fire deler samme oppbygning, og en ny mal skal kopiere den:
+Alle deler samme oppbygning, og en ny mal skal kopiere den:
 
 - ytre flate `#667788`, hvitt kort med `border-radius: 18px`
 - toppbånd med logo (`https://huskis.no/assets/email/huskis-logo-v1.png`) + ordmerket, se
@@ -108,8 +117,8 @@ Fjern filen i en egen, senere commit når Dashboard er bekreftet oppdatert.
 
 ## Endrer du en mal
 
-Lim den inn i Dashboard i samme runde — ellers står repoet og produksjonen i
-utakt, og neste person tror utseendet er live når det ikke er det. Send en
-testmelding fra flyten malen hører til (registrering, «glemt passord»,
-e-postendring) og kontroller at lenken lander på `https://huskis.no` med gyldig
-sesjon.
+`magic-link.html` og `confirm-signup.html`: ingenting å lime inn — releasen
+skriver dem og leser dem tilbake. De andre: lim den inn i Dashboard i samme
+runde — ellers står repoet og produksjonen i utakt, og neste person tror
+utseendet er live når det ikke er det. Send en testmelding fra flyten malen
+hører til og kontroller at den lander på `https://huskis.no` med gyldig sesjon.

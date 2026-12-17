@@ -56,8 +56,10 @@ name: Release
 #
 # Valgfrie secrets (uten dem hoppes jobben over, og releasen er fortsatt grønn):
 #   SUPABASE_ACCESS_TOKEN — Supabase → Account → Access Tokens. Brukes kun til
-#                      å deploye Edge-funksjonene `push-send` (web push-senderen)
-#                      og `mcp` (serveren for KI-assistenter).
+#                      å deploye Edge-funksjonene `push-send` (web push-senderen),
+#                      `mcp` (serveren for KI-assistenter) og `login-qr`
+#                      (innlogging med QR-kode), og til å holde Auth-oppsettet
+#                      likt `supabase/auth/config.mjs` (docs/innlogging.md).
 #   SUPABASE_PROJECT_REF — prosjekt-ref-en fra Supabase-URL-en.
 #                      Se docs/varsler.md og TODO.md.
 # ============================================================
@@ -139,6 +141,7 @@ jobs:
       migrer: ${{ steps.plan.outputs.migrer }}
       push: ${{ steps.plan.outputs.push }}
       mcp: ${{ steps.plan.outputs.mcp }}
+      innlogging: ${{ steps.plan.outputs.innlogging }}
       deploy: ${{ steps.plan.outputs.deploy }}
       smoke: ${{ steps.plan.outputs.smoke }}
       test_hopp_over: ${{ steps.plan.outputs.test_hopp_over }}
@@ -148,6 +151,7 @@ jobs:
       fp_database: ${{ steps.plan.outputs.fp_database }}
       fp_push: ${{ steps.plan.outputs.fp_push }}
       fp_mcp: ${{ steps.plan.outputs.fp_mcp }}
+      fp_innlogging: ${{ steps.plan.outputs.fp_innlogging }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -510,6 +514,97 @@ jobs:
             -v komponent=mcp -v fingeravtrykk="$FINGERAVTRYKK" -v commit="$COMMIT" \
             -v kjoring="$KJORING" -f supabase/drift-stempel.sql
 
+  # ---- 3d. Innloggingen: QR-funksjonen og Auth-oppsettet --------------
+  #
+  # Huskis logger inn uten passord (docs/innlogging.md). To ting ligger
+  # utenfor databasen og må ut herfra:
+  #
+  #   · edge-funksjonen `login-qr`, som løser inn en godkjent QR-innlogging.
+  #     Den bruker RPC-ene migreringen lager, og deployes derfor etter
+  #     smoke-testen. `--no-verify-jwt`: kalleren har ingen økt ennå;
+  #     porten er hemmeligheten databasen sjekker.
+  #   · Auth-oppsettet: e-postmalene med koden, kodelengde og -levetid, og
+  #     passkeys bundet til huskis.no. `supabase/auth/config.mjs apply` sender
+  #     bare feltene som avviker, og leser dem tilbake for å bekrefte.
+  #
+  # Appen tåler at dette henger etter (en passkey-knapp som ikke virker ennå
+  # sier fra, og en e-post uten kode har fortsatt en lenke i den gamle malen),
+  # så jobben er ikke en port for frontenden — som de to funksjonene over.
+  innlogging:
+    name: Innlogging (QR-funksjonen og Auth-oppsettet)
+    needs: [plan, smoke]
+    if: >-
+      !cancelled()
+      && needs.plan.result == 'success'
+      && needs.smoke.result == 'success'
+      && needs.plan.outputs.innlogging == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Deploy login-qr og oppdater Auth-oppsettet
+        id: innlogging
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SUPABASE_ACCESS_TOKEN" ] || [ -z "$SUPABASE_PROJECT_REF" ]; then
+            echo "::warning::SUPABASE_ACCESS_TOKEN/SUPABASE_PROJECT_REF er ikke satt — innloggingen ble ikke publisert."
+            exit 0
+          fi
+          npx --yes supabase@2.60.0 functions deploy login-qr \
+            --no-verify-jwt \
+            --project-ref "$SUPABASE_PROJECT_REF"
+          node supabase/auth/config.mjs apply
+          echo "publisert=true" >> "$GITHUB_OUTPUT"
+
+      # Svarer funksjonen — og når den databasen med sin egen nøkkel? En
+      # ukjent kode skal gi 409 (ikke godkjent), ikke 500. Og sier Auth selv
+      # at passkeys er på?
+      - name: Sjekk at innloggingen svarer
+        if: steps.innlogging.outputs.publisert == 'true'
+        env:
+          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          set -euo pipefail
+          base="https://${SUPABASE_PROJECT_REF}.supabase.co"
+          status=000
+          for forsok in 1 2 3 4 5 6; do
+            status=$(curl -s -o /tmp/svar.json -w '%{http_code}' --max-time 15 -X POST \
+              -H 'Content-Type: application/json' \
+              -d '{"code":"AAAAAAAA","secret":"0000000000000000000000000000000000000000000"}' \
+              "$base/functions/v1/login-qr" || true)
+            [ "$status" = "409" ] && break
+            sleep 10
+          done
+          if [ "$status" != "409" ]; then
+            echo "::error::login-qr svarte $status på en ukjent kode (ventet 409): $(head -c 300 /tmp/svar.json)"
+            exit 1
+          fi
+          echo "login-qr svarer 409 på en ukjent kode: OK"
+          # Den offentlige anon-nøkkelen fra config.js (den appen selv bruker).
+          anon=$(grep -o "eyJ[^']*" config.js | head -1)
+          curl -fsS --max-time 15 -H "apikey: $anon" "$base/auth/v1/settings" \
+            | node -e 'const s=JSON.parse(require("fs").readFileSync(0,"utf8")); if (s.passkeys_enabled!==true) { console.error("passkeys er ikke slått på i Auth"); process.exit(1); } console.log("passkeys på: OK");'
+
+      - name: Registrer den publiserte innloggingen
+        if: steps.innlogging.outputs.publisert == 'true'
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          FINGERAVTRYKK: ${{ needs.plan.outputs.fp_innlogging }}
+          COMMIT: ${{ github.sha }}
+          KJORING: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          psql "$SUPABASE_DB_URL" -X -v ON_ERROR_STOP=1 -v handling=installert \
+            -v komponent=innlogging -v fingeravtrykk="$FINGERAVTRYKK" -v commit="$COMMIT" \
+            -v kjoring="$KJORING" -f supabase/drift-stempel.sql
+
   # ---- 4. Produksjonsdeploy -------------------------------------------
   # Bare når den kjørende appen faktisk er endret siden commit-en som kjører
   # i produksjon nå (eller den ikke kan leses). Betingelsen krever en GRØNN
@@ -518,11 +613,15 @@ jobs:
   # smoke-jobben og ville stoppet hver release uten skjemaendring.
   deploy:
     name: Produksjonsdeploy (Vercel)
-    needs: [plan, smoke]
+    # Etter innloggingsoppsettet: en klient som ber om en KODE skal ikke gå ut
+    # før e-postmalen som sender koden er på plass (docs/innlogging.md).
+    # Hoppes innloggingsjobben over (ingenting endret), venter ikke deployen.
+    needs: [plan, smoke, innlogging]
     if: >-
       !cancelled()
       && needs.plan.result == 'success'
       && needs.smoke.result == 'success'
+      && (needs.innlogging.result == 'success' || needs.innlogging.result == 'skipped')
       && needs.plan.outputs.deploy == 'true'
       && (github.event_name == 'push' || inputs.hopp_over_deploy != true)
     runs-on: ubuntu-latest

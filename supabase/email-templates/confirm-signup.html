@@ -1,21 +1,16 @@
 <!--
-  Supabase Auth-mal: «Confirm signup» (Authentication → Email Templates i
-  Supabase Dashboard). IKKE sendt via Resend — sendes av Supabase Auths egen
-  mailer, akkurat som før. Denne fila er KUN et utkast for manuell copy-paste
-  inn i Dashboard-feltet; ingen tilgjengelig verktøy kunne skrive den dit
-  direkte i denne runden. Se sjekklisten i docs/domains-and-urls.md.
+  Supabase Auth-mal: «Confirm signup» (confirmation). Sendes når en NY
+  e-postadresse ber om en engangskode (auth.signInWithOtp i app.js oppretter
+  kontoen) — og fortsatt når en eldre klient registrerer seg med lenke.
+  Synkes til produksjonen av releasen (supabase/auth/config.mjs); den skal
+  ikke limes inn for hånd. Se README.md her og docs/innlogging.md.
 
-  Formålet er utseendet ALENE: samme skifer/grønn-palett, kort-layout,
-  logo og knapp som send_invite_email() (Resend) i
-  supabase/users-and-sharing.sql, slik at alle Huskis-e-poster ser like ut.
-  Lenken er fortsatt Supabase sin egen {{ .ConfirmationURL }} — den bærer
-  allerede riktig redirectTo (authRedirectUrl() i app.js, satt av
-  emailRedirectTo i auth.signUp) — bygg den ALDRI om fra {{ .SiteURL }}, som
-  ville overstyrt det tiltenkte målet.
+  KODEN står først og størst: det er den appen ber om. Knappen står under
+  for eldre klienter som venter på en lenke. Den bærer Supabase sin egen
+  {{ .ConfirmationURL }} — bygg den ALDRI om fra {{ .SiteURL }}.
 
-  Supabase-variabler som finnes i malen (kun {{ .ConfirmationURL }} brukes
-  her): {{ .ConfirmationURL }} {{ .Token }} {{ .TokenHash }} {{ .SiteURL }}
-  {{ .Email }}
+  Variabler i malen: {{ .Token }} {{ .ConfirmationURL }} {{ .TokenHash }}
+  {{ .SiteURL }} {{ .Email }}
 -->
 <!DOCTYPE html>
 <html lang="no" xmlns="http://www.w3.org/1999/xhtml">
@@ -29,7 +24,7 @@
 <body style="margin:0;padding:0;background-color:#667788;">
   <!-- Preheader / forhåndsvisningstekst (skjult, men fanges opp av innboksen). -->
   <div style="display:none;max-height:0;overflow:hidden;mso-hide:all;font-size:1px;line-height:1px;color:#667788;opacity:0;">
-    Bekreft e-postadressen din for å fullføre registreringen hos Huskis.
+    Koden din er {{ .Token }}. Skriv den inn i Huskis for å fullføre registreringen.
     &nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;
   </div>
   <table width="100%" cellpadding="0" cellspacing="0" border="0" role="presentation" bgcolor="#667788" style="width:100%;background-color:#667788;">
@@ -51,7 +46,11 @@
             <tr><td style="padding:34px 34px 8px 34px;font-family:Arial,Helvetica,sans-serif;">
               <p style="margin:0 0 10px 0;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:16px;font-weight:700;letter-spacing:1.2px;color:#4d664d;">VELKOMMEN TIL HUSKIS</p>
               <h1 style="margin:0 0 18px 0;font-family:Arial,Helvetica,sans-serif;font-size:26px;line-height:33px;font-weight:700;color:#37343f;">Bekreft e-postadressen din</h1>
-              <p style="margin:0 0 26px 0;font-family:Arial,Helvetica,sans-serif;font-size:17px;line-height:26px;color:#37343f;">Takk for at du registrerte deg! Bekreft e-postadressen din for å fullføre registreringen, så kan du logge inn.</p>
+              <p style="margin:0 0 18px 0;font-family:Arial,Helvetica,sans-serif;font-size:17px;line-height:26px;color:#37343f;">Takk for at du registrerte deg! Skriv inn denne koden i Huskis for å fullføre registreringen:</p>
+              <table cellpadding="0" cellspacing="0" border="0" role="presentation"><tr>
+                <td bgcolor="#eef3ee" style="background-color:#eef3ee;border-radius:12px;padding:14px 26px;font-family:'Courier New',Courier,monospace;font-size:34px;line-height:40px;font-weight:700;letter-spacing:8px;color:#37343f;">{{ .Token }}</td>
+              </tr></table>
+              <p style="margin:18px 0 22px 0;font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:22px;color:#37343f;">Koden gjelder i ti minutter. Bruker du en eldre versjon av appen, kan du trykke på knappen i stedet.</p>
               <!-- Handlingsknapp: stylet <a> på grønn flate (Outlook: bgcolor). -->
               <table cellpadding="0" cellspacing="0" border="0" role="presentation"><tr>
                 <td bgcolor="#4d664d" style="background-color:#4d664d;border-radius:12px;">
@@ -63,7 +62,11 @@
               <hr style="border:0;border-top:1px solid #e3e7e3;margin:30px 0 26px 0;" />
               <p style="margin:0 0 10px 0;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:16px;font-weight:700;letter-spacing:1.2px;color:#4d664d;">WELCOME TO HUSKIS</p>
               <h2 style="margin:0 0 18px 0;font-family:Arial,Helvetica,sans-serif;font-size:26px;line-height:33px;font-weight:700;color:#37343f;">Confirm your email address</h2>
-              <p style="margin:0 0 26px 0;font-family:Arial,Helvetica,sans-serif;font-size:17px;line-height:26px;color:#37343f;">Thanks for signing up! Confirm your email address to finish creating your account, then you can sign in.</p>
+              <p style="margin:0 0 18px 0;font-family:Arial,Helvetica,sans-serif;font-size:17px;line-height:26px;color:#37343f;">Thanks for signing up! Enter this code in Huskis to finish creating your account:</p>
+              <table cellpadding="0" cellspacing="0" border="0" role="presentation"><tr>
+                <td bgcolor="#eef3ee" style="background-color:#eef3ee;border-radius:12px;padding:14px 26px;font-family:'Courier New',Courier,monospace;font-size:34px;line-height:40px;font-weight:700;letter-spacing:8px;color:#37343f;">{{ .Token }}</td>
+              </tr></table>
+              <p style="margin:18px 0 22px 0;font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:22px;color:#37343f;">The code is valid for ten minutes. On an older version of the app, you can press the button instead.</p>
               <table cellpadding="0" cellspacing="0" border="0" role="presentation"><tr>
                 <td bgcolor="#4d664d" style="background-color:#4d664d;border-radius:12px;">
                   <a href="{{ .ConfirmationURL }}" style="display:inline-block;padding:14px 28px;font-family:Arial,Helvetica,sans-serif;font-size:17px;line-height:20px;font-weight:700;color:#ffffff;text-decoration:none;border-radius:12px;">Confirm email</a>

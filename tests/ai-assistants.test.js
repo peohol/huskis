@@ -52,7 +52,6 @@ function seed() {
       _rolesBackfilled: true,
       profiles: [{ id: uid, email: 'k@x.no', display_name: 'Kari', user_metadata: {} },
         { id: OLA, email: 'o@x.no', display_name: 'Ola', user_metadata: {} }],
-      passwords: { 'k@x.no': 'x' },
       universes: [base({ id: UA, owner_id: uid, name: 'Hjem' }), base({ id: UB, owner_id: uid, name: 'Jobb', pos: 1 }),
         base({ id: UO, owner_id: OLA, name: 'Olas område' })],
       groups: [base({ id: GA, owner_id: uid, universe_id: UA, name: 'Husholdning' }),

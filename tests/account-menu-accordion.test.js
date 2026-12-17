@@ -11,7 +11,7 @@
        nytt trykk på den åpne lukker den.
     3. Åpningen er animert: høyden vokser gradvis, den spretter ikke rett opp.
     4. En lukket skuff er `inert` — Tab går ikke gjennom felter ingen ser.
-    5. Innholdet ligger i riktig skuff: bilde/navn/e-post + varsel/passord i
+    5. Innholdet ligger i riktig skuff: bilde/navn/e-post + varsel/innlogging i
        kontoopplysningene (med skillelinjer mellom seksjonene), demo +
        tastatursnarveier i Tips, logg ut + slett konto i den siste.
     6. Språkraden står UTENFOR trekkspillet, nederst, med etiketten på begge
@@ -43,7 +43,6 @@ function seed() {
     uid,
     db: {
       profiles: [{ id: uid, email: 'k@x.no', display_name: 'Kari Nordmann', user_metadata: {} }],
-      passwords: { 'k@x.no': 'x' },
       universes: [{ id: uni, owner_id: uid, name: 'Mitt område', trashed: false, locked: false,
         unlocked: false, invite_policy: 'inherit', ts: 1, org: 'a', pos: 0, pos_ts: 0, pos_org: '' }],
       groups: [], cards: [], items: [], memberships: [], share_invites: [], tombstones: [],
@@ -192,7 +191,7 @@ async function run(label, vp, mobile) {
     return {
       photo: where('menu-account'), name: where('account-name-form'),
       email: where('account-email-form'), emailPref: where('menu-email-pref'),
-      pass: where('account-pass-form'),
+      approve: where('account-approve-form'), passkeys: where('account-passkeys'),
       tour: where('menu-tour'), keys: where('acc-tips') === 'tips'
         ? (document.querySelector('#acc-tips .menu-keys') ? 'tips' : 'MANGLER') : 'MANGLER',
       logout: where('logout-btn'), del: where('delete-account-btn'),
@@ -208,15 +207,15 @@ async function run(label, vp, mobile) {
       })(),
     };
   });
-  log(label + ' 5: bilde, navn, e-post (+ varselvalget) og passord i kontoopplysningene',
+  log(label + ' 5: bilde, navn, e-post (+ varselvalget), innlogging på en annen enhet og passkeys i kontoopplysningene',
     place.photo === 'profile' && place.name === 'profile' && place.email === 'profile' &&
-    place.emailPref === 'profile' && place.pass === 'profile', JSON.stringify(place));
+    place.emailPref === 'profile' && place.approve === 'profile' && place.passkeys === 'profile', JSON.stringify(place));
   log(label + ' 5: demonstrasjonen og tastatursnarveiene i Tips',
     place.tour === 'tips' && place.keys === 'tips', JSON.stringify(place));
   log(label + ' 5: logg ut og slett konto i den siste skuffen',
     place.logout === 'session' && place.del === 'session', JSON.stringify(place));
-  log(label + ' 5: tre skillelinjer i kontoopplysningene, kant-til-kant',
-    place.lines === 3 && place.lineFlush, JSON.stringify({ lines: place.lines, flush: place.lineFlush }));
+  log(label + ' 5: fire skillelinjer i kontoopplysningene (bilde | navn | e-post | annen enhet | passkeys), kant-til-kant',
+    place.lines === 4 && place.lineFlush, JSON.stringify({ lines: place.lines, flush: place.lineFlush }));
 
   /* ---------- 6) Språkraden står utenfor trekkspillet ---------- */
   const lang = await p.evaluate(() => {

@@ -119,15 +119,6 @@ window.ICONS = {
     '<circle cx="12" cy="12" r="3"></circle>' +
     '</svg>',
 
-  // Øye med skråstrek (Skjul): samme øye som over + en strek tvers over.
-  // Brukes av passord-knappen når passordet vises («trykk for å skjule»).
-  eyeOff: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-    '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" fill="#ffffff"></path>' +
-    '<circle cx="12" cy="12" r="3" fill="#111" stroke="none"></circle>' +
-    '<circle cx="12" cy="12" r="3"></circle>' +
-    '<path d="M4.4 19.6 19.6 4.4"></path>' +
-    '</svg>',
-
   // Fotoapparat (profilbilde): huset hvitt, linsa farge 4 (som person-ikonet).
   camera: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
     '<path d="M8.8 7.4 9.9 5.3h4.2l1.1 2.1h4.3a2.2 2.2 0 0 1 2.2 2.2v7.2a2.2 2.2 0 0 1-2.2 2.2H4.5a2.2 2.2 0 0 1-2.2-2.2V9.6a2.2 2.2 0 0 1 2.2-2.2Z" fill="#ffffff"></path>' +
@@ -139,6 +130,32 @@ window.ICONS = {
     '<path d="M15 3h3a2.5 2.5 0 0 1 2.5 2.5v13A2.5 2.5 0 0 1 18 21h-3" fill="#ffffff"></path>' +
     '<path d="M3 12h11"></path>' +
     '<path d="M10.5 8.5 14 12l-3.5 3.5"></path>' +
+    '</svg>',
+
+  // Brev (innloggingskoden på e-post): konvolutten hvit, som e-postvarselet.
+  mail: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<rect x="3" y="5" width="18" height="14" rx="2.5" fill="#ffffff"></rect>' +
+    '<path d="m3.5 7 7.2 5.6a2 2 0 0 0 2.6 0L20.5 7"></path>' +
+    '</svg>',
+
+  // Nøkkel (passkey): hodet og skaftet messing-gull, som bjella; hullet hvitt.
+  key: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<circle cx="7.5" cy="12" r="4.3" fill="#c99a3f"></circle>' +
+    '<circle cx="6.4" cy="12" r="1.2" fill="#ffffff"></circle>' +
+    '<path d="M11.8 12h9.2v2.8"></path>' +
+    '<path d="M17.6 12v2.2"></path>' +
+    '</svg>',
+
+  // Mobil med QR-kode (logg inn med mobilen): telefonen varm grå-tan som i
+  // «Enheter», skjermen hvit med kodens tre hjørnefelt.
+  phoneQr: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<rect x="6.5" y="2.5" width="11" height="19" rx="2.4" fill="#a8967a"></rect>' +
+    '<rect x="8.5" y="5" width="7" height="11.5" rx="0.8" fill="#ffffff"></rect>' +
+    '<rect x="9.4" y="6.4" width="2" height="2" fill="#111" stroke="none"></rect>' +
+    '<rect x="12.6" y="6.4" width="2" height="2" fill="#111" stroke="none"></rect>' +
+    '<rect x="9.4" y="9.6" width="2" height="2" fill="#111" stroke="none"></rect>' +
+    '<path d="M13.6 10.6h1M12.6 12.6h2M10.4 13.6v1"></path>' +
+    '<path d="M10.8 19h2.4"></path>' +
     '</svg>',
 
   // Personsiluett (Mine lister): hode + kropp fylt med farge 4 (blågrønn).

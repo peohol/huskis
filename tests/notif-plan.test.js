@@ -76,7 +76,6 @@ function buildDB(D) {
   return {
     _rolesBackfilled: true,
     profiles: [{ id: uid, email: 'p@x.no', display_name: 'Plan', user_metadata: {} }],
-    passwords: { 'p@x.no': 'x' },
     universes: [base({ id: id.UA, owner_id: uid, name: 'Planområde' })],
     groups: [base({ id: id.GA, owner_id: uid, universe_id: id.UA, name: 'Mappe' })],
     cards: [

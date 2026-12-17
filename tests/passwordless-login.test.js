@@ -1,0 +1,263 @@
+/*
+  Nettlesertest for INNLOGGING UTEN PASSORD (mock-backend, docs/innlogging.md):
+
+    A) Engangskode på e-post: «Logg inn» med en ukjent e-post går over til
+       registrering (og sender ingen kode), registrering med kode, feil kode
+       avvises, «Send en ny kode» gjør den gamle ugyldig, og innlogging med
+       kode på en konto som finnes.
+    B) Passkey: legges til i Konto (navngitt etter enheten), logger inn etter
+       utlogging, og virker ikke lenger når den er fjernet. Nettleserens ekte
+       WebAuthn mot en virtuell autentikator (CDP).
+    C) Logg inn med mobilen: den nye enheten viser QR + kode og regnes som
+       «midt i noe» (ingen automatisk reload); den innloggede enheten
+       godkjenner koden i Konto (små bokstaver og uten bindestrek går fint),
+       den nye enheten logges inn på SAMME konto, og koden kan ikke brukes
+       igjen. Uten hemmeligheten er en godkjent kode verdiløs.
+    D) `?login=<kode>`-lenken (det QR-koden peker på): før innlogging står en
+       forklaring på skjermen, etterpå spør appen — og «Avbryt» godkjenner
+       ingenting. En utløpt kode gir «Lag en ny kode».
+    E) Ingen passordfelt noe sted, og innloggingsskjermen + QR-panelet får
+       plass uten sideveis rulling.
+
+  Kjøres på BÅDE desktop- og mobil-viewport.
+
+  Kjør:
+    python3 -m http.server 8000                                   # fra repo-roten
+    NODE_PATH=$(npm root -g) node tests/passwordless-login.test.js
+*/
+const { chromium } = require('playwright');
+
+const BASE = process.env.HUSKIS_URL || 'http://localhost:8000';
+
+const results = [];
+const log = (n, ok, x = '') => { results.push(ok); console.log((ok ? 'PASS' : 'FAIL') + ' — ' + n + (x ? '  [' + x + ']' : '')); };
+
+// En konto som allerede har sett introduksjonen, så den ikke legger seg over
+// dialogene testen trykker i.
+const SEEN = { onboarding: { v: 3, status: 'done' }, tips: { drag: true, trash: true, moveList: true, dragTrash: true } };
+const KARI = { id: 'u-kari', email: 'kari@x.no', display_name: 'Kari Nordmann', user_metadata: SEEN };
+const seedDb = () => ({
+  _rolesBackfilled: true, profiles: [KARI], universes: [], groups: [], cards: [], items: [],
+  memberships: [], share_invites: [], tombstones: [],
+});
+
+const otp = (p, email) => p.evaluate((e) => window.HK_MOCK.otp(e), email);
+const loggedIn = (p) => p.waitForFunction(() => {
+  const H = window.__huskis;
+  return H && H.authUser && H.lastMy;
+}, null, { timeout: 10000, polling: 100 });
+const authUser = (p) => p.evaluate(() => (window.__huskis.authUser || null) && window.__huskis.authUser.email);
+const msg = (p) => p.locator('#auth-msg').textContent();
+
+async function fresh(p, query) {
+  await p.goto(BASE + '/?mock=1');
+  await p.evaluate((db) => {
+    localStorage.clear(); sessionStorage.clear();
+    localStorage.setItem('hk-mock-db', JSON.stringify(db));
+  }, seedDb());
+  await p.goto(BASE + '/?mock=1' + (query || ''));
+  await p.waitForSelector('#auth-screen:not([hidden])');
+}
+async function codeLogin(p, email) {
+  await p.locator('#auth-email').fill(email);
+  await p.locator('#auth-submit').click();
+  await p.locator('#auth-code').waitFor({ state: 'visible' });
+  await p.locator('#auth-code').fill(await otp(p, email));
+  await p.locator('#auth-submit').click();
+  await loggedIn(p);
+}
+const openDrawer = async (p, key) => {
+  await p.locator('#acc-' + key + '-head').click();
+  await p.waitForFunction((k) => {
+    const s = document.getElementById('acc-' + k);
+    return !!s && !s.classList.contains('is-closed') && s.style.height === '';
+  }, key, { timeout: 5000, polling: 50 });
+};
+const openAccount = async (p) => {
+  await p.locator('#account-btn').click(); await p.waitForTimeout(300);
+  await openDrawer(p, 'profile');
+};
+async function logout(p) {
+  await p.evaluate(() => window.__huskis.logout());
+  await p.waitForFunction(() => !window.__huskis.authUser
+    && !document.getElementById('auth-screen').hidden, null, { timeout: 8000, polling: 100 });
+}
+const noSideScroll = (p) => p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
+
+async function run(label, vp, mobile) {
+  const b = await chromium.launch();
+  const ctx = await b.newContext({ viewport: vp, isMobile: mobile, hasTouch: mobile });
+  const p = await ctx.newPage();
+  const errs = [];
+  p.on('pageerror', (e) => errs.push(e.message));
+  console.log('\n== ' + label + ' ==');
+
+  /* ================= A) Engangskode ================= */
+  await fresh(p);
+  log(label + ' E: ingen passordfelt på innloggingsskjermen',
+    (await p.locator('#auth-screen input[type=password]').count()) === 0);
+  log(label + ' E: innloggingsskjermen uten sideveis rulling', await noSideScroll(p));
+  const ny = 'ny' + Math.floor(Math.random() * 1e9) + '@x.no';
+  await p.locator('#auth-email').fill(ny);
+  await p.locator('#auth-submit').click();
+  await p.locator('#auth-name-fields').waitFor({ state: 'visible' });
+  log(label + ' A: ukjent e-post → registrering med e-posten utfylt, ingen kode sendt',
+    (await p.locator('#auth-email').inputValue()) === ny && (await otp(p, ny)) === null
+      && /ingen konto/i.test(await msg(p)), await msg(p));
+  await p.locator('#auth-first-name').fill('Nina');
+  await p.locator('#auth-last-name').fill('Ny');
+  await p.locator('#auth-submit').click();
+  await p.locator('#auth-code').waitFor({ state: 'visible' });
+  log(label + ' A: kodetrinnet sier hvor koden gikk, knappen oppretter kontoen',
+    (await p.locator('#auth-lead').textContent()).indexOf(ny) > -1
+      && (await p.locator('#auth-submit').textContent()) === 'Opprett konto');
+  await p.locator('#auth-code').fill('000000');
+  await p.locator('#auth-submit').click();
+  await p.waitForFunction(() => !!document.getElementById('auth-msg').textContent);
+  log(label + ' A: feil kode avvises', /stemmer ikke/.test(await msg(p)) && !(await authUser(p)), await msg(p));
+  const gammel = await otp(p, ny);
+  await p.getByText('Send en ny kode').click();
+  await p.waitForFunction(() => /ny kode/i.test(document.getElementById('auth-msg').textContent));
+  const nyKode = await otp(p, ny);
+  if (nyKode !== gammel) {
+    await p.locator('#auth-code').fill(gammel);
+    await p.locator('#auth-submit').click();
+    await p.waitForFunction(() => /stemmer ikke/.test(document.getElementById('auth-msg').textContent));
+    log(label + ' A: den gamle koden virker ikke etter «Send en ny kode»', !(await authUser(p)));
+  }
+  await p.locator('#auth-code').fill(nyKode.slice(0, 3) + ' ' + nyKode.slice(3));   // mellomrom tåles
+  await p.locator('#auth-submit').click();
+  await loggedIn(p);
+  await p.evaluate(() => window.__huskis.tour.skipAll());
+  const navn = await p.evaluate((e) => (window.HK_MOCK._loadDB().profiles.find((x) => x.email === e) || {}).display_name, ny);
+  log(label + ' A: registrert og innlogget med navnet fra skjemaet',
+    (await authUser(p)) === ny && navn === 'Nina Ny', navn);
+  await logout(p);
+  await codeLogin(p, KARI.email);
+  log(label + ' A: eksisterende konto logger inn med kode', (await authUser(p)) === KARI.email);
+
+  /* ================= B) Passkey ================= */
+  const cdp = await ctx.newCDPSession(p);
+  await cdp.send('WebAuthn.enable');
+  await cdp.send('WebAuthn.addVirtualAuthenticator', { options: {
+    protocol: 'ctap2', transport: 'internal', hasResidentKey: true,
+    hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true,
+  } });
+  await openAccount(p);
+  log(label + ' B: passkey-delen vises der passkeys kan brukes',
+    await p.locator('#passkey-add').isVisible());
+  await p.locator('#passkey-add').click();
+  await p.waitForFunction(() => document.querySelectorAll('#passkey-list .device-row').length === 1,
+    null, { timeout: 8000, polling: 100 });
+  const rad = await p.locator('#passkey-list .device-name').textContent();
+  log(label + ' B: passkeyen er lagt til og navngitt etter enheten', /Chrome/.test(rad), rad);
+  log(label + ' B: Konto melder at den er lagt til', /lagt til/.test(await p.locator('#account-msg').textContent()));
+  await p.keyboard.press('Escape');
+  await logout(p);
+  log(label + ' B: passkey-knappen står på innloggingsskjermen', await p.locator('#auth-passkey').isVisible());
+  await p.locator('#auth-passkey').click();
+  await loggedIn(p);
+  log(label + ' B: innlogget med passkey', (await authUser(p)) === KARI.email);
+  await openAccount(p);
+  await p.locator('#passkey-list .device-action').click();
+  await p.locator('#confirm-ok').click();
+  await p.waitForFunction(() => !document.querySelector('#passkey-list .device-row')
+    && !!document.querySelector('#passkey-list .device-empty'), null, { timeout: 8000, polling: 100 });
+  log(label + ' B: passkeyen kan fjernes', true);
+  await p.keyboard.press('Escape');
+  await logout(p);
+  await p.locator('#auth-passkey').click();
+  await p.waitForFunction(() => !!document.getElementById('auth-msg').textContent, null, { timeout: 8000 });
+  log(label + ' B: en fjernet passkey logger ikke inn', !(await authUser(p)) && /hører ikke til/.test(await msg(p)), await msg(p));
+  await cdp.detach();
+
+  /* ================= C) Logg inn med mobilen ================= */
+  await codeLogin(p, KARI.email);
+  const q = await ctx.newPage();
+  q.on('pageerror', (e) => errs.push('ny enhet: ' + e.message));
+  await q.goto(BASE + '/?mock=1');
+  await q.waitForSelector('#auth-screen:not([hidden])');
+  await q.locator('#auth-qr').click();
+  await q.waitForFunction(() => document.getElementById('auth-qr-text').textContent.length === 9);
+  const vist = await q.locator('#auth-qr-text').textContent();
+  log(label + ' C: QR-koden og koden som tekst vises',
+    /^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/.test(vist) && (await q.locator('#auth-qr-code svg path').count()) === 1, vist);
+  log(label + ' E: QR-panelet uten sideveis rulling', await noSideScroll(q));
+  log(label + ' C: et ventende QR-panel er «midt i noe» (ingen automatisk reload)',
+    await q.evaluate(() => window.__huskis.updateSafety().reason === 'auth-form'));
+  const kode = vist.replace('-', '');
+  const ukjent = await q.evaluate(async (c) => {
+    const { error } = await window.__huskis.client.functions.invoke('login-qr', { body: { code: c, secret: 'x'.repeat(64) } });
+    return !!error;
+  }, kode);
+  log(label + ' C: koden kan ikke innløses før den er godkjent', ukjent);
+
+  await openAccount(p);
+  await p.locator('#account-approve-code').fill(kode.toLowerCase());
+  await p.locator('#account-approve-form button[type=submit]').click();
+  await p.locator('#confirm-modal:not([hidden])').waitFor();
+  const spørsmål = await p.locator('#confirm-msg').textContent();
+  log(label + ' C: godkjenningen viser enheten og koden', spørsmål.indexOf(vist) > -1 && /Chrome/.test(spørsmål), spørsmål);
+  await p.locator('#confirm-ok').click();
+  await q.waitForFunction(() => window.__huskis && window.__huskis.authUser && window.__huskis.lastMy,
+    null, { timeout: 10000, polling: 100 });
+  log(label + ' C: den nye enheten er logget inn på samme konto', (await authUser(q)) === KARI.email);
+  await p.waitForFunction(() => /logges inn/.test(document.getElementById('account-msg').textContent));
+  log(label + ' C: den godkjennende enheten bekrefter', true);
+  await p.locator('#account-approve-code').fill(vist);
+  await p.locator('#account-approve-form button[type=submit]').click();
+  await p.waitForFunction(() => /utløpt eller allerede brukt/.test(document.getElementById('account-msg').textContent));
+  log(label + ' C: koden kan ikke godkjennes igjen', true);
+  const hemmelig = await p.evaluate(async (c) => {
+    const { error } = await window.__huskis.client.functions.invoke('login-qr', { body: { code: c, secret: 'x'.repeat(64) } });
+    return !!error;
+  }, kode);
+  log(label + ' C: uten hemmeligheten er koden verdiløs', hemmelig);
+  await p.keyboard.press('Escape');
+  await q.close();
+
+  /* ================= D) ?login=-lenken ================= */
+  const n = await ctx.newPage();
+  n.on('pageerror', (e) => errs.push('ny enhet 2: ' + e.message));
+  await n.goto(BASE + '/?mock=1');
+  await n.waitForSelector('#auth-screen:not([hidden])');
+  await n.locator('#auth-qr').click();
+  await n.waitForFunction(() => document.getElementById('auth-qr-text').textContent.length === 9);
+  const kode2 = (await n.locator('#auth-qr-text').textContent()).replace('-', '');
+  await logout(p);
+  await p.goto(BASE + '/?mock=1&login=' + kode2);
+  await p.waitForSelector('#auth-screen:not([hidden])');
+  log(label + ' D: lenken tas ut av adressen', !/login=/.test(p.url()), p.url());
+  log(label + ' D: før innlogging forklarer skjermen hva som skjer', /godkjenne innloggingen/.test(await msg(p)), await msg(p));
+  await codeLogin(p, KARI.email);
+  await p.locator('#confirm-modal:not([hidden])').waitFor({ timeout: 10000 });
+  log(label + ' D: etter innlogging spør appen', (await p.locator('#confirm-msg').textContent()).indexOf(kode2.slice(0, 4)) > -1);
+  await p.locator('#confirm-cancel').click();
+  await p.waitForTimeout(2500);
+  const status = await n.evaluate((c) => window.HK_MOCK._loadDB().login_requests.find((r) => r.code === c).approved_by, kode2);
+  log(label + ' D: «Avbryt» godkjenner ingenting', status === null && !(await authUser(n)));
+  await n.evaluate((c) => window.HK_MOCK._edit((db) => {
+    db.login_requests.find((r) => r.code === c).expires_at = Date.now() - 1000;
+  }), kode2);
+  await n.locator('#auth-qr-renew').waitFor({ state: 'visible', timeout: 6000 });
+  log(label + ' D: utløpt kode → «Lag en ny kode»', /utløpt/.test(await n.locator('#auth-qr-msg').textContent()));
+  await n.locator('#auth-qr-renew').click();
+  await n.waitForFunction((g) => {
+    const t = document.getElementById('auth-qr-text').textContent.replace('-', '');
+    return t.length === 8 && t !== g;
+  }, kode2);
+  log(label + ' D: en ny kode lages', true);
+  await n.locator('#auth-qr-back').click();
+  log(label + ' D: tilbake til innloggingen', await n.locator('#auth-email').isVisible());
+
+  log(label + ': ingen JS-feil', errs.length === 0, errs.join(' | '));
+  await b.close();
+}
+
+(async () => {
+  await run('desktop', { width: 1200, height: 900 }, false);
+  await run('mobil', { width: 390, height: 780 }, true);
+  const failed = results.filter((r) => !r).length;
+  console.log('\n==== ' + (results.length - failed) + '/' + results.length + ' PASS ====');
+  process.exit(failed ? 1 : 0);
+})();

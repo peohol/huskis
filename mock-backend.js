@@ -110,7 +110,7 @@
     } catch (e) {}
     if (!db) {
       db = {
-        profiles: [], passwords: {},
+        profiles: [],
         universes: [], groups: [], cards: [], items: [],
         // Idéene (docs/ideer.md): kontoens egne rader, uten forelder i
         // hierarkiet — eierskapet er hele autorisasjonen.
@@ -3297,6 +3297,20 @@
   function rpcHandlers(db, uid) {
     return {
       recipe_link_get: function (p) { return recipeLinkGet(db, p.p_type, p.p_id, uid); },
+      login_request_start: function (p) { return loginRequestStart(db, p); },
+      login_request_status: function (p) { return loginRequestStatus(db, p); },
+      login_request_info: function (p) {
+        var r = loginRequest(db, p.p_code);
+        if (!r || r.claimed_at || r.expires_at <= Date.now() || (r.approved_by && r.approved_by !== uid)) return { status: 'gone' };
+        return { status: r.approved_by ? 'approved' : 'pending', code: r.code, device: r.device,
+          createdAt: new Date(r.created_at).toISOString() };
+      },
+      login_request_approve: function (p) {
+        var r = loginRequest(db, p.p_code);
+        if (!r || r.approved_by || r.claimed_at || r.expires_at <= Date.now()) return false;
+        r.approved_by = uid; r.approved_at = Date.now(); r.expires_at = Date.now() + LOGIN_CLAIM_TTL_MS;
+        return true;
+      },
       recipe_link_create: function (p) { return recipeLinkCreate(db, p.p_type, p.p_id, uid); },
       recipe_link_revoke: function (p) { return recipeLinkRevoke(db, p.p_type, p.p_id, uid); },
       recipe_public_get: function (p) { return recipePublicGet(db, p.p_token); },
@@ -3841,9 +3855,10 @@
         db.auth_sessions = db.auth_sessions.filter(function (x) { return x.user_id !== uid; });
         db.device_sessions = db.device_sessions.filter(function (x) { return x.user_id !== uid; });
         // 5. profilen og selve kontoen (mocken har ingen auth.users-tabell —
-        //    profilen + passordet ER kontoen her)
+        //    profilen ER kontoen her), og passkeyene som hørte til den
         db.profiles = db.profiles.filter(function (x) { return x.id !== uid; });
-        delete db.passwords[em];
+        loginDb(db).passkeys = db.passkeys.filter(function (x) { return x.user_id !== uid; });
+        delete db.otp[em];
         return null;
       },
       // Den ENESTE veien en mappe bytter område. Samme domene → reparenting;
@@ -3994,11 +4009,126 @@
     return false;
   }
 
+  /* ---------------- Innlogging uten passord (users-and-sharing.sql 8i) ----------------
+     Engangskoden, passkeyene og «Logg inn med mobilen» slik appen ser dem.
+     Koden som «sendes» kan en test lese med `HK_MOCK.otp(e-post)`; passkeyene
+     bruker nettleserens ekte WebAuthn (en virtuell autentikator i testene),
+     men mocken sjekker ikke signaturen — det er Supabase sin jobb. QR-kodens
+     RPC-er og edge-funksjonen `login-qr` speiler SQL-en. */
+  var OTP_TTL_MS = 10 * 60 * 1000;
+  var LOGIN_TTL_MS = 3 * 60 * 1000;
+  var LOGIN_CLAIM_TTL_MS = 2 * 60 * 1000;
+  var LOGIN_ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  function loginDb(db) {
+    if (!db.otp) db.otp = {};
+    if (!db.passkeys) db.passkeys = [];
+    if (!db.login_requests) db.login_requests = [];
+    if (!db.login_tokens) db.login_tokens = {};
+    return db;
+  }
+  // SHA-256 (hex) — synkront, fordi mockens «server» er det. Bare til å
+  // sammenligne QR-hemmeligheten med hashen klienten sendte.
+  function sha256Hex(str) {
+    var K = [], H = [], i, j;
+    var isPrime = function (n) { for (var f = 2; f * f <= n; f++) if (n % f === 0) return false; return true; };
+    for (var n = 2, c = 0; c < 64; n++) if (isPrime(n)) {
+      if (c < 8) H[c] = (Math.pow(n, 1 / 2) * 4294967296) | 0;
+      K[c++] = (Math.pow(n, 1 / 3) * 4294967296) | 0;
+    }
+    var bytes = Array.from(new TextEncoder().encode(str));
+    var bitLen = bytes.length * 8;
+    bytes.push(0x80);
+    while (bytes.length % 64 !== 56) bytes.push(0);
+    for (i = 7; i >= 0; i--) bytes.push(i >= 4 ? 0 : (bitLen >>> (i * 8)) & 0xff);
+    var ror = function (x, r) { return (x >>> r) | (x << (32 - r)); };
+    for (i = 0; i < bytes.length; i += 64) {
+      var w = [];
+      for (j = 0; j < 16; j++) w[j] = (bytes[i + 4 * j] << 24) | (bytes[i + 4 * j + 1] << 16) | (bytes[i + 4 * j + 2] << 8) | bytes[i + 4 * j + 3];
+      for (j = 16; j < 64; j++) {
+        var s0 = ror(w[j - 15], 7) ^ ror(w[j - 15], 18) ^ (w[j - 15] >>> 3);
+        var s1 = ror(w[j - 2], 17) ^ ror(w[j - 2], 19) ^ (w[j - 2] >>> 10);
+        w[j] = (w[j - 16] + s0 + w[j - 7] + s1) | 0;
+      }
+      var a = H.slice();
+      for (j = 0; j < 64; j++) {
+        var t1 = (a[7] + (ror(a[4], 6) ^ ror(a[4], 11) ^ ror(a[4], 25)) + ((a[4] & a[5]) ^ (~a[4] & a[6])) + K[j] + w[j]) | 0;
+        var t2 = ((ror(a[0], 2) ^ ror(a[0], 13) ^ ror(a[0], 22)) + ((a[0] & a[1]) ^ (a[0] & a[2]) ^ (a[1] & a[2]))) | 0;
+        a = [(t1 + t2) | 0, a[0], a[1], a[2], (a[3] + t1) | 0, a[4], a[5], a[6]];
+      }
+      for (j = 0; j < 8; j++) H[j] = (H[j] + a[j]) | 0;
+    }
+    return H.map(function (x) { return ('00000000' + (x >>> 0).toString(16)).slice(-8); }).join('');
+  }
+  function loginCodeNorm(c) { return String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); }
+  function loginRequest(db, code) {
+    var c = loginCodeNorm(code);
+    return loginDb(db).login_requests.find(function (r) { return r.code === c; }) || null;
+  }
+  function loginRequestStart(db, p) {
+    if (!/^[0-9a-f]{64}$/.test(String(p.p_secret_hash || ''))) throw new Error('ugyldig forespørsel');
+    var now = Date.now();
+    loginDb(db).login_requests = db.login_requests.filter(function (r) { return r.expires_at > now - 3600 * 1000; });
+    var code;
+    do {
+      code = '';
+      for (var i = 0; i < 8; i++) code += LOGIN_ABC[Math.floor(Math.random() * 32)];
+    } while (loginRequest(db, code));
+    var device = String(p.p_device || '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 80);
+    db.login_requests.push({ code: code, secret_hash: p.p_secret_hash, device: device, created_at: now,
+      expires_at: now + LOGIN_TTL_MS, approved_by: null, approved_at: null, claimed_at: null });
+    return { code: code, expiresAt: new Date(now + LOGIN_TTL_MS).toISOString() };
+  }
+  function loginRequestStatus(db, p) {
+    var r = loginRequest(db, p.p_code);
+    if (!r || r.secret_hash !== sha256Hex(String(p.p_secret || ''))) return 'unknown';
+    if (r.claimed_at) return 'claimed';
+    if (r.expires_at <= Date.now()) return 'expired';
+    return r.approved_by ? 'approved' : 'pending';
+  }
+  // Innlogging som en gitt profil: en ny økt, som hos Supabase. Hendelsen
+  // sendes av kalleren ETTER transaksjonen (som kan kjøres flere ganger).
+  function signInProfile(db, p) {
+    var user = { id: p.id, email: p.email, user_metadata: clone(p.user_metadata) || {} };
+    setSess(user);
+    sessionId(db, user);
+    return user;
+  }
+  // Kontoen opprettes når koden bekreftes (handle_new_user): profil med navnet
+  // fra registreringen, og ventende invitasjoner kobles på e-posten.
+  function createProfile(db, email, meta) {
+    var uid = uidFor(email);
+    var dn = (meta.display_name && String(meta.display_name).trim()) || email.split('@')[0];
+    var p = { id: uid, email: email, display_name: dn, user_metadata: clone(meta) };
+    db.profiles.push(p);
+    db.share_invites.forEach(function (s) {
+      if (s.status === 'pending' && !s.invitee_id && String(s.invitee_email).toLowerCase() === email) s.invitee_id = uid;
+    });
+    return p;
+  }
+  function webauthnError(e) {
+    return { message: (e && e.message) || 'WebAuthn ceremony failed', name: 'WebAuthnError',
+      code: 'ERROR_PASSTHROUGH_SEE_CAUSE_PROPERTY', cause: e };
+  }
+  function b64url(buf) {
+    var s = '';
+    new Uint8Array(buf).forEach(function (b) { s += String.fromCharCode(b); });
+    return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+  function randomBytes(n) { var b = new Uint8Array(n); crypto.getRandomValues(b); return b; }
+  function passkeyRow(x) {
+    return { id: x.id, friendly_name: x.friendly_name || undefined, created_at: x.created_at, last_used_at: x.last_used_at || undefined };
+  }
+
   /* ---------------- Klient-fabrikk ---------------- */
   function createClient() {
     var authListeners = [];
     function emitAuth(event, session) { authListeners.forEach(function (cb) { try { cb(event, session); } catch (e) {} }); }
     function sessionObj() { var u = getSess(); return u ? { user: u } : null; }
+    // Et vellykket innloggingssvar → SIGNED_IN, som i supabase-js.
+    function signedIn(res) {
+      if (res && res.data && res.data.session) setTimeout(function () { emitAuth('SIGNED_IN', res.data.session); }, 0);
+      return res;
+    }
 
     var channels = [];
     function fireChannels() {
@@ -4037,52 +4167,115 @@
 
     var client = {
       auth: {
-        signUp: function (opts) {
-          var db = loadDB();
-          var email = String(opts.email).toLowerCase();
-          var uid = uidFor(email);
-          // Unikhet på E-POST, ikke bare uidFor-id: en bruker som har ENDRET
-          // e-post beholder sin gamle id, og adressen må fortsatt regnes som
-          // opptatt — ellers kunne en ny registrering overskrive passordet
-          // (db.passwords[email]) og «overta» den eksisterende kontoen.
-          if (!db.profiles.some(function (p) { return p.email === email; })) {
-            // Navn (display_name) fra registrerings-metadata (handle_new_user).
-            var meta = (opts.options && opts.options.data) || {};
-            var dn = (meta.display_name && String(meta.display_name).trim()) || email.split('@')[0];
-            db.profiles.push({ id: uid, email: email, display_name: dn, user_metadata: clone(meta) });
-            db.passwords[email] = opts.password;
-            // koble ventende invitasjoner (handle_new_user)
-            db.share_invites.forEach(function (s) {
-              if (s.status === 'pending' && !s.invitee_id && String(s.invitee_email).toLowerCase() === email) s.invitee_id = uid;
+        /* Engangskode på e-post. `shouldCreateUser: false` gir samme feil som
+           Supabase når kontoen ikke finnes; ellers «sendes» en ny kode. */
+        signInWithOtp: function (opts) {
+          return serverCall(function () {
+            return transact(function (db) {
+              var email = String(opts.email || '').toLowerCase().trim();
+              var o = opts.options || {};
+              var p = db.profiles.find(function (x) { return x.email === email; });
+              if (!p && o.shouldCreateUser === false) {
+                return { data: null, error: { message: 'Signups not allowed for otp', code: 'otp_disabled', status: 422 } };
+              }
+              var code = String(100000 + Math.floor(Math.random() * 900000));
+              loginDb(db).otp[email] = { code: code, expires: Date.now() + OTP_TTL_MS, data: clone(o.data || {}) };
+              return { data: { user: null, session: null }, error: null };
             });
-            saveDB(db);
-          }
-          // Simuler «bekreft e-post»: ingen sesjon returneres (bruker må «logge inn»).
-          return Promise.resolve({ data: { user: { id: uid, email: email }, session: null }, error: null });
+          });
         },
-        signInWithPassword: function (opts) {
-          var db = loadDB();
-          var email = String(opts.email).toLowerCase();
-          // Slå opp på E-POST (ikke uidFor): e-posten kan være endret etter
-          // registrering (auth.updateUser({ email })), mens id-en består.
-          var p = db.profiles.find(function (x) { return x.email === email; });
-          if (!p || db.passwords[email] !== opts.password) {
-            return Promise.resolve({ data: null, error: { message: 'Invalid login credentials' } });
-          }
-          var user = { id: p.id, email: email, user_metadata: clone(p.user_metadata) || {} };
-          setSess(user);
-          // Innloggingen ER en ny økt, som hos Supabase.
-          sessionId(db, user);
-          saveDB(db);
-          setTimeout(function () { emitAuth('SIGNED_IN', { user: user }); }, 0);
-          return Promise.resolve({ data: { user: user, session: { user: user } }, error: null });
+        verifyOtp: function (opts) {
+          return serverCall(function () {
+            return transact(function (db) {
+              loginDb(db);
+              var bad = { data: null, error: { message: 'Token has expired or is invalid', code: 'otp_expired', status: 403 } };
+              var p;
+              if (opts.token_hash) {
+                var t = db.login_tokens[opts.token_hash];
+                delete db.login_tokens[opts.token_hash];
+                if (!t || t.expires < Date.now()) return bad;
+                p = db.profiles.find(function (x) { return x.id === t.user_id; });
+                if (!p) return bad;
+              } else {
+                var email = String(opts.email || '').toLowerCase().trim();
+                var o = db.otp[email];
+                if (!o || o.expires < Date.now() || o.code !== String(opts.token || '')) return bad;
+                delete db.otp[email];
+                p = db.profiles.find(function (x) { return x.email === email; }) || createProfile(db, email, o.data || {});
+              }
+              var user = signInProfile(db, p);
+              return { data: { user: user, session: { user: user } }, error: null };
+            });
+          }).then(signedIn);
         },
-        resetPasswordForEmail: function () { return Promise.resolve({ data: {}, error: null }); },
+        /* Passkeys: nettleserens ekte seremoni, mockens egen liste. */
+        registerPasskey: function () {
+          var u = getSess();
+          if (!u) return Promise.resolve({ data: null, error: { message: 'ikke innlogget' } });
+          return navigator.credentials.create({ publicKey: {
+            rp: { name: 'Huskis', id: location.hostname },
+            user: { id: new TextEncoder().encode(u.id), name: u.email, displayName: u.email },
+            challenge: randomBytes(32),
+            pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+            authenticatorSelection: { residentKey: 'required', userVerification: 'preferred' },
+          } }).then(function (cred) {
+            return transact(function (db) {
+              var row = { id: newUuid(), user_id: u.id, credential_id: b64url(cred.rawId),
+                friendly_name: null, created_at: new Date().toISOString(), last_used_at: null };
+              loginDb(db).passkeys.push(row);
+              return { data: { id: row.id, created_at: row.created_at }, error: null };
+            });
+          }, function (e) { return { data: null, error: webauthnError(e) }; });
+        },
+        signInWithPasskey: function () {
+          return navigator.credentials.get({ publicKey: {
+            challenge: randomBytes(32), rpId: location.hostname, userVerification: 'preferred',
+          } }).then(function (cred) {
+            return transact(function (db) {
+              var id = b64url(cred.rawId);
+              var row = loginDb(db).passkeys.find(function (x) { return x.credential_id === id; });
+              var p = row && db.profiles.find(function (x) { return x.id === row.user_id; });
+              if (!p) return { data: null, error: { message: 'Passkey not found', code: 'webauthn_credential_not_found', status: 404 } };
+              row.last_used_at = new Date().toISOString();
+              var user = signInProfile(db, p);
+              return { data: { user: user, session: { user: user } }, error: null };
+            }).then(signedIn);
+          }, function (e) { return { data: null, error: webauthnError(e) }; });
+        },
+        passkey: {
+          list: function () {
+            return serverCall(function () {
+              var u = getSess();
+              if (!u) return { data: null, error: { message: 'ikke innlogget' } };
+              var db = loginDb(loadDB());
+              return { data: db.passkeys.filter(function (x) { return x.user_id === u.id; }).map(passkeyRow), error: null };
+            });
+          },
+          update: function (o) {
+            return serverCall(function () {
+              var u = getSess();
+              return transact(function (db) {
+                var row = u && loginDb(db).passkeys.find(function (x) { return x.id === o.passkeyId && x.user_id === u.id; });
+                if (!row) return { data: null, error: { message: 'Passkey not found', code: 'webauthn_credential_not_found' } };
+                row.friendly_name = String(o.friendlyName || '').slice(0, 120);
+                return { data: passkeyRow(row), error: null };
+              });
+            });
+          },
+          delete: function (o) {
+            return serverCall(function () {
+              var u = getSess();
+              return transact(function (db) {
+                loginDb(db).passkeys = db.passkeys.filter(function (x) { return !(u && x.id === o.passkeyId && x.user_id === u.id); });
+                return { data: null, error: null };
+              });
+            });
+          },
+        },
         updateUser: function (attrs) {
           var u = getSess();
-          if (u && (attrs.password || attrs.data || attrs.email)) {
+          if (u && (attrs.data || attrs.email)) {
             var db = loadDB();
-            if (attrs.password) db.passwords[u.email] = attrs.password;
             if (attrs.data) {
               // Supabase MERGER `data` inn i metadataen brukeren har NÅ, og den
               // levende brukeren er sesjonen — ikke profilraden. Flettet vi fra
@@ -4104,8 +4297,6 @@
               if (!mine || taken) {
                 return Promise.resolve({ data: null, error: { message: 'E-postadressen er allerede i bruk' } });
               }
-              db.passwords[ne] = db.passwords[mine.email];
-              delete db.passwords[mine.email];
               mine.email = ne;
               u.email = ne;
               setSess(u);
@@ -4219,6 +4410,21 @@
       functions: {
         invoke: function (name, opts) {
           return serverCall(function () {
+            // QR-innløsningen (supabase/functions/login-qr): uten sesjon, kode +
+            // hemmelighet mot en engangs innlogging (token_hash) for den som godkjente.
+            if (name === 'login-qr') {
+              var q = (opts && opts.body) || {};
+              return transact(function (db) {
+                var r = loginRequest(db, q.code);
+                if (!r || r.secret_hash !== sha256Hex(String(q.secret || '')) || !r.approved_by || r.claimed_at || r.expires_at <= Date.now()) {
+                  return { data: null, error: { message: 'not_approved', context: { status: 409 } } };
+                }
+                r.claimed_at = Date.now();
+                var th = b64url(randomBytes(24));
+                loginDb(db).login_tokens[th] = { user_id: r.approved_by, expires: Date.now() + 60 * 1000 };
+                return { data: { token_hash: th, type: 'magiclink' }, error: null };
+              });
+            }
             var u = getSess();
             if (!u) return { data: null, error: { message: 'ikke innlogget' } };
             if (name !== 'mcp/api/undo') return { data: null, error: { message: 'ukjent funksjon: ' + name } };
@@ -4267,6 +4473,13 @@
           if (!u && name === 'recipe_public_get') {
             return { data: recipePublicGet(loadDB(), (params || {}).p_token), error: null };
           }
+          // … QR-innloggingens to (den nye enheten er ikke logget inn ennå) …
+          if (!u && (name === 'login_request_start' || name === 'login_request_status')) {
+            return transact(function (db) {
+              try { return { data: rpcHandlers(db, null)[name](params || {}), error: null }; }
+              catch (e) { return { data: null, error: { message: e.message } }; }
+            });
+          }
           // … og Android-appens bakgrunnshenting, som sjekker nøkkelen selv.
           if (!u && name === 'native_fetch') {
             return transact(function (db) { return { data: nativeFetch(db, (params || {}).p_key), error: null }; });
@@ -4309,6 +4522,11 @@
 
   window.HK_MOCK = {
     createClient: createClient, _loadDB: loadDB, _saveDB: saveDB,
+    // Den siste engangskoden som ble «sendt» til en e-post (null om ingen).
+    otp: function (email) {
+      var o = loginDb(loadDB()).otp[String(email || '').toLowerCase().trim()];
+      return o ? o.code : null;
+    },
     /* Les–endre–skriv fra en TEST, med den samme låsen appen bruker. Står det
        mer enn én fane åpen, er dette veien inn: `_loadDB` + `_saveDB` er to
        skritt, og en runde fra den andre fanen imellom overskriver endringen. */

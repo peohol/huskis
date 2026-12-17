@@ -1,8 +1,7 @@
 /*
-  Nettlesertest for KONTOENS passord- og profilbilde-funksjoner (mock-backend):
+  Nettlesertest for KONTOENS profilbilde (mock-backend). Innloggingen —
+  engangskode, passkey og QR — har sin egen test: tests/passwordless-login.test.js.
 
-    A) «Vis passordet»-knappen i passordfelt (auth-skjermen + konto-modalen)
-    B) Bytte passord i konto-modalen (nåværende passord kreves) + ny innlogging
     C) Bilderedigereren: zoom, rotasjon, panorering — og at det lagrede,
        kvadratiske bildet ALLTID er helt dekket (ingen tomme hjørner)
     D) Bildet vises i avatar-sirklene (konto + del-modalens medlemsliste),
@@ -12,7 +11,7 @@
 
   Kjør:
     python3 -m http.server 8000                                   # fra repo-roten
-    NODE_PATH=$(npm root -g) node tests/account-password-avatar.test.js
+    NODE_PATH=$(npm root -g) node tests/account-avatar.test.js
 */
 const { chromium } = require('playwright');
 const zlib = require('zlib');
@@ -65,7 +64,7 @@ const upload = (p) => p.locator('#avatar-file').setInputFiles({ name: 'bilde.png
 // likegyldig, det er <img> vs. initialer testen ser etter).
 const PIXEL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
-async function register(p, password) {
+async function register(p) {
   await p.goto(BASE + '/?mock=1');
   await p.waitForTimeout(500);
   const email = 'u' + Math.floor(Math.random() * 1e9) + '@test.no';
@@ -73,26 +72,20 @@ async function register(p, password) {
   await p.locator('#auth-first-name').fill('Kari');
   await p.locator('#auth-last-name').fill('Nordmann');
   await p.locator('#auth-email').fill(email);
-  await p.locator('#auth-password').fill(password);
-  await p.locator('#auth-submit').click(); await p.waitForTimeout(700);
-  await p.getByText('Tilbake til innlogging').click(); await p.waitForTimeout(300);
-  return email;
-}
-async function signIn(p, email, password) {
-  await p.locator('#auth-email').fill(email);
-  await p.locator('#auth-password').fill(password);
   await p.locator('#auth-submit').click();
-  // Brukes BÅDE for innlogging som skal lykkes og som skal avvises: ferdig når
-  // enten kontoen er inne (authUser + lastMy) eller avvisningen står i #auth-msg.
+  await p.locator('#auth-code').waitFor({ state: 'visible' });
+  await p.locator('#auth-code').fill(await p.evaluate((e) => window.HK_MOCK.otp(e), email));
+  await p.locator('#auth-submit').click();
   await p.waitForFunction(() => {
     const H = window.__huskis;
-    return (H && H.authUser && H.lastMy) || !!document.getElementById('auth-msg').textContent;
+    return H && H.authUser && H.lastMy;
   }, null, { timeout: 10000, polling: 200 });
   // Introduksjonen (docs/introduksjon.md) møter enhver ny konto: omvisningen
   // legger seg over appen, og et gest-tips legger seg nederst på skjermen —
   // ingen av delene er det denne testen handler om.
   await p.evaluate(() => window.__huskis.tour.skipAll());
   await p.waitForTimeout(150);
+  return email;
 }
 /* Konto-modalen er et trekkspill (docs/menus.md): kontrollene ligger i skuffer
    som må åpnes først. Skuffen animerer på høyde, og `slideSub` rydder bort den
@@ -106,9 +99,8 @@ const openDrawer = async (p, key) => {
 };
 const openAccount = async (p) => {
   await p.locator('#account-btn').click(); await p.waitForTimeout(400);
-  await openDrawer(p, 'profile');   // bilde, navn, e-post og passord
+  await openDrawer(p, 'profile');   // bilde, navn og e-post
 };
-const savePass = async (p) => { await p.locator('#account-pass-form button[type=submit]').click(); await p.waitForTimeout(700); };
 
 // Piksler i det LAGREDE bildet (data-URI): [hjørner …, midten].
 const sampleSaved = (p) => p.evaluate(() => new Promise((res) => {
@@ -138,93 +130,7 @@ async function run(label, vp, mobile) {
   const errs = []; p.on('pageerror', (e) => errs.push(e.message));
   console.log('\n== ' + label + ' ==');
 
-  /* ================= A) Vis passordet ================= */
-  const email = await register(p, 'passord123');
-  await p.locator('#auth-password').fill('hemmelig');
-  const authToggle = p.locator('.pass-toggle[data-pass-toggle="auth-password"]');
-  let t = await p.evaluate(() => document.getElementById('auth-password').type);
-  log(label + ' A: passordet er skjult i utgangspunktet', t === 'password', t);
-  await authToggle.click(); await p.waitForTimeout(120);
-  let st = await p.evaluate(() => ({
-    type: document.getElementById('auth-password').type,
-    pressed: document.querySelector('.pass-toggle[data-pass-toggle="auth-password"]').getAttribute('aria-pressed'),
-    slash: !!document.querySelector('.pass-toggle[data-pass-toggle="auth-password"] svg path[d^="M4.4"]'),
-    value: document.getElementById('auth-password').value,
-  }));
-  log(label + ' A: knappen viser passordet (type=text, aria-pressed, øye m/ strek)',
-    st.type === 'text' && st.pressed === 'true' && st.slash && st.value === 'hemmelig', JSON.stringify(st));
-  await authToggle.click(); await p.waitForTimeout(120);
-  st = await p.evaluate(() => ({
-    type: document.getElementById('auth-password').type,
-    pressed: document.querySelector('.pass-toggle[data-pass-toggle="auth-password"]').getAttribute('aria-pressed'),
-  }));
-  log(label + ' A: knappen skjuler det igjen', st.type === 'password' && st.pressed === 'false', JSON.stringify(st));
-
-  await p.locator('#auth-password').fill('passord123');
-  await authToggle.click(); await p.waitForTimeout(120); // logg inn med passordet SYNLIG
-  await p.locator('#auth-email').fill(email);
-  await p.locator('#auth-submit').click();
-  await p.waitForFunction(() => {
-    const H = window.__huskis;
-    return H && H.authUser && H.lastMy;
-  }, null, { timeout: 10000, polling: 200 });
-  log(label + ' A: innlogget', await p.evaluate(() => !!window.__huskis.authUser));
-  // Introduksjonen (docs/introduksjon.md) møter enhver ny konto: omvisningen
-  // legger seg over appen, og et gest-tips legger seg nederst på skjermen —
-  // ingen av delene er det denne testen handler om.
-  await p.evaluate(() => window.__huskis.tour.skipAll());
-  await p.waitForTimeout(150);
-  // Passordfeltet skal ikke bære passordet videre — og slett ikke i klartekst,
-  // som ville stått synlig på innloggingsskjermen etter neste utlogging.
-  st = await p.evaluate(() => ({
-    value: document.getElementById('auth-password').value,
-    type: document.getElementById('auth-password').type,
-    pressed: document.querySelector('.pass-toggle[data-pass-toggle="auth-password"]').getAttribute('aria-pressed'),
-  }));
-  log(label + ' A: passordfeltet tømmes og skjules ved innlogging',
-    st.value === '' && st.type === 'password' && st.pressed === 'false', JSON.stringify(st));
-
-  /* ================= B) Bytte passord ================= */
-  await openAccount(p);
-  const toggles = await p.evaluate(() => document.querySelectorAll('#account-pass-form .pass-toggle').length);
-  log(label + ' B: begge passordfeltene har vis-knapp', toggles === 2, 'n=' + toggles);
-
-  await p.locator('#account-pass-current').fill('feilpassord');
-  await p.locator('#account-pass-new').fill('nyttpassord9');
-  await savePass(p);
-  let msg = await p.locator('#account-msg').textContent();
-  log(label + ' B: feil nåværende passord avvises', /Feil nåværende passord/.test(msg), msg);
-
-  await p.locator('#account-pass-current').fill('passord123');
-  await p.locator('#account-pass-new').fill('kort');
-  await savePass(p);
-  msg = await p.locator('#account-msg').textContent();
-  log(label + ' B: for kort nytt passord avvises', /minst 6 tegn/.test(msg), msg);
-
-  await p.locator('#account-pass-current').fill('passord123');
-  await p.locator('#account-pass-new').fill('nyttpassord9');
-  await savePass(p);
-  msg = await p.locator('#account-msg').textContent();
-  const cleared = await p.evaluate(() => {
-    const a = document.getElementById('account-pass-current'), b2 = document.getElementById('account-pass-new');
-    return a.value === '' && b2.value === '' && a.type === 'password' && b2.type === 'password';
-  });
-  log(label + ' B: passordet byttes', /oppdatert/.test(msg), msg);
-  log(label + ' B: feltene tømmes og skjules etter lagring', cleared);
-
-  // Ut og inn: det gamle passordet virker ikke, det nye gjør det.
-  await openDrawer(p, 'session');
-  await p.locator('#logout-btn').click(); await p.waitForTimeout(300);
-  await p.locator('#confirm-ok').click();
-  await p.waitForFunction(() => !window.__huskis.authUser
-    && !document.getElementById('auth-screen').hidden, null, { timeout: 8000, polling: 200 });
-  const afterLogout = await p.evaluate(() => document.getElementById('auth-password').value);
-  log(label + ' B: innloggingsskjermen viser ikke forrige passord', afterLogout === '', afterLogout);
-  await signIn(p, email, 'passord123');
-  const stillOut = await p.evaluate(() => !window.__huskis.authUser && !document.getElementById('auth-screen').hidden);
-  log(label + ' B: gammelt passord virker ikke lenger', stillOut);
-  await signIn(p, email, 'nyttpassord9');
-  log(label + ' B: nytt passord logger inn', await p.evaluate(() => !!window.__huskis.authUser));
+  await register(p);
 
   /* ================= C) Bilderedigereren ================= */
   await openAccount(p);
@@ -369,7 +275,6 @@ async function run(label, vp, mobile) {
           { id: uA, email: 'a@x.no', display_name: 'Alice Eier', user_metadata: {}, avatar: PIXEL },
           { id: uD, email: 'd@x.no', display_name: 'Dag Medlem', user_metadata: {} },
         ],
-        passwords: { 'a@x.no': 'x', 'd@x.no': 'x' },
         universes: [base({ id: PU, owner_id: uA, name: 'Felles område' })],
         groups: [base({ id: PG, owner_id: uA, universe_id: PU, name: 'Mappe' })],
         cards: [base({ id: PL, owner_id: uA, group_id: PG, title: 'Delt liste', k: true, p: true, lab_ts: 0, lab_org: '' })],

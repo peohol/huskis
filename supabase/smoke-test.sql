@@ -63,7 +63,9 @@ begin
     'migration_log', 'app_config', 'email_send_log',
     -- KI-assistentene (docs/mcp.md): MCP-serveren og innstillingene i appen.
     'mcp_clients', 'mcp_grants', 'mcp_auth_requests', 'mcp_tokens', 'mcp_prefs',
-    'mcp_activity', 'mcp_confirmations', 'mcp_request_log', 'mcp_rate'
+    'mcp_activity', 'mcp_confirmations', 'mcp_request_log', 'mcp_rate',
+    -- Innlogging med QR-kode (docs/innlogging.md).
+    'login_requests'
   ] loop
     if to_regclass('public.' || t) is null then
       feil := array_append(feil, 'tabell public.' || t || ' mangler');
@@ -321,7 +323,7 @@ begin
     'notifications', 'notification_prefs',
     'push_subscriptions', 'push_deliveries', 'device_sessions',
     'native_notif_devices', 'reminders',
-    'migration_log', 'app_config', 'email_send_log'
+    'migration_log', 'app_config', 'email_send_log', 'login_requests'
   ] loop
     select relrowsecurity into paa from pg_class
      where oid = to_regclass('public.' || t);
@@ -466,7 +468,10 @@ begin
     'public.mcp_grant_revoke(uuid)',
     'public.mcp_prefs_get()',
     'public.mcp_prefs_set(jsonb)',
-    'public.mcp_activity_list(integer, timestamptz)'
+    'public.mcp_activity_list(integer, timestamptz)',
+    -- Innlogging med QR-kode: den innloggede enheten ser og godkjenner.
+    'public.login_request_info(text)',
+    'public.login_request_approve(text)'
   ] loop
     oid_ := to_regprocedure(fn);
     if oid_ is null then
@@ -485,6 +490,29 @@ begin
       current_setting('huskis.smoke_feil', true) || array_to_string(feil, E'\n') || E'\n', false);
   else
     raise notice '  ✓ alle RPC-ene finnes med riktig signatur og rettigheter';
+  end if;
+end $$;
+
+-- RPC-ene klienten kaller FØR innlogging: QR-innloggingen (seksjon 8i). Den
+-- nye enheten har ingen økt ennå, så anon må ha EXECUTE.
+do $$
+declare
+  feil text[] := '{}';
+  fn text;
+begin
+  foreach fn in array array['public.login_request_start(text, text)',
+                            'public.login_request_status(text, text)'] loop
+    if to_regprocedure(fn) is null then
+      feil := array_append(feil, 'RPC ' || fn || ' mangler');
+    elsif not has_function_privilege('anon', to_regprocedure(fn), 'EXECUTE') then
+      feil := array_append(feil, 'anon mangler EXECUTE på ' || fn || ' (innlogging med QR-kode)');
+    end if;
+  end loop;
+  if array_length(feil, 1) > 0 then
+    perform set_config('huskis.smoke_feil',
+      current_setting('huskis.smoke_feil', true) || array_to_string(feil, E'\n') || E'\n', false);
+  else
+    raise notice '  ✓ QR-innloggingens anon-RPC-er finnes og er åpne for anon';
   end if;
 end $$;
 
@@ -832,6 +860,29 @@ begin
   elsif has_function_privilege('anon', to_regprocedure('public.native_fetch_hash(text)'), 'EXECUTE')
      or has_function_privilege('authenticated', to_regprocedure('public.native_fetch_hash(text)'), 'EXECUTE') then
     feil := array_append(feil, 'public.native_fetch_hash(text): kallbar som RPC (skal være intern)');
+  end if;
+  -- Innlogging med QR-kode (seksjon 8i): start og status er åpne for anon
+  -- (seksjon 5). Innløsningen er bare for edge-funksjonen, og tabellen nås
+  -- ikke direkte av noen.
+  if to_regprocedure('public.login_request_claim(text, text)') is null then
+    feil := array_append(feil, 'funksjon public.login_request_claim(text, text) mangler');
+  elsif has_function_privilege('anon', to_regprocedure('public.login_request_claim(text, text)'), 'EXECUTE')
+     or has_function_privilege('authenticated', to_regprocedure('public.login_request_claim(text, text)'), 'EXECUTE') then
+    feil := array_append(feil, 'public.login_request_claim: kallbar av klienter (skal bare være for service_role)');
+  end if;
+  foreach t in array array['SELECT', 'INSERT', 'UPDATE', 'DELETE'] loop
+    if has_table_privilege('anon', 'public.login_requests', t)
+       or has_table_privilege('authenticated', 'public.login_requests', t) then
+      feil := array_append(feil, 'klienter KAN ' || t || ' på login_requests (skal kun gå via login_request_*)');
+    end if;
+  end loop;
+  -- Ingen faste passord: triggeren som tømmer dem, og ingen konto med ett.
+  if not exists (select 1 from pg_trigger
+                  where tgname = 'users_no_password' and tgrelid = 'auth.users'::regclass) then
+    feil := array_append(feil, 'trigger users_no_password mangler (faste passord er ikke sperret)');
+  end if;
+  if exists (select 1 from auth.users where coalesce(encrypted_password, '') <> '') then
+    feil := array_append(feil, 'det finnes kontoer med et fast passord');
   end if;
   -- En avslått enhet mister hentenøkkelen i samme skriving.
   if not exists (select 1 from pg_trigger

@@ -74,7 +74,6 @@ function buildDB(lang) {
   return { id, uid, meta, db: {
     _rolesBackfilled: true,
     profiles: [{ id: uid, email: 'n@x.no', display_name: 'Navigatør', user_metadata: meta }],
-    passwords: { 'n@x.no': 'x' },
     // «Hjemme» er KOLLAPSET: et kollapset områdekort viser ingen mapper, så
     // navigeringen må folde det ut for at man skal ha kommet fram til noe.
     universes: [uni(id.UA, 'Arbeid'), uni(id.UB, 'Hjemme', { pos: 1, collapsed: true })],

@@ -113,12 +113,9 @@ async function register(p) {
   await p.locator('#auth-first-name').fill('Test');
   await p.locator('#auth-last-name').fill('Bruker');
   await p.locator('#auth-email').fill(email);
-  await p.locator('#auth-password').fill('passord123');
   await p.locator('#auth-submit').click();
-  await p.getByText('Tilbake til innlogging').click();
-  await p.locator('#auth-email').waitFor({ state: 'visible' });
-  await p.locator('#auth-email').fill(email);
-  await p.locator('#auth-password').fill('passord123');
+  await p.locator('#auth-code').waitFor({ state: 'visible' });
+  await p.locator('#auth-code').fill(await p.evaluate((e) => window.HK_MOCK.otp(e), email));
   await p.locator('#auth-submit').click();
   await waitStep(p, 'welcome');
   return email;
@@ -510,7 +507,6 @@ function seedDB(meta) {
   const db = {
     _rolesBackfilled: true,
     profiles: [{ id: uid, email: 'seed@x.no', display_name: 'Seed Bruker', user_metadata: meta || {} }],
-    passwords: { 'seed@x.no': 'x' },
     universes: [base({ id: UA, owner_id: uid, name: 'Mitt område' })],
     groups: [base({ id: GA, owner_id: uid, universe_id: UA, name: 'Min mappe' })],
     cards: [base({ id: LA, owner_id: uid, group_id: GA, title: 'Min liste', k: true, p: true, lab_ts: 0, lab_org: '' })],

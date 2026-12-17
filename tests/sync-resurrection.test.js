@@ -103,15 +103,19 @@ async function register(p, base) {
   await p.locator('#auth-first-name').fill('Test');
   await p.locator('#auth-last-name').fill('Bruker');
   await p.locator('#auth-email').fill(email);
-  await p.locator('#auth-password').fill('passord123');
   await p.locator('#auth-submit').click(); await p.waitForTimeout(700);
-  await p.getByText('Tilbake til innlogging').click(); await p.waitForTimeout(300);
   await login(p, email);
   return email;
 }
 async function login(p, email) {
-  await p.locator('#auth-email').fill(email);
-  await p.locator('#auth-password').fill('passord123');
+  // Rett etter registreringen står skjemaet alt på kodetrinnet; ellers bes det
+  // om en kode først. Koden fra «e-posten» logger inn.
+  if (!(await p.locator('#auth-code').isVisible())) {
+    await p.locator('#auth-email').fill(email);
+    await p.locator('#auth-submit').click();
+    await p.locator('#auth-code').waitFor({ state: 'visible' });
+  }
+  await p.locator('#auth-code').fill(await p.evaluate((e) => window.HK_MOCK.otp(e), email));
   await p.locator('#auth-submit').click();
   // `lastMy` settes først når get_my_doc har svart — da er kontoen innlogget
   // og dokumentet hentet. (En fersk konto har null områder — board er tomt.)
@@ -437,9 +441,7 @@ async function run(label, vp, mobile) {
   await p.locator('#auth-first-name').fill('Andre');
   await p.locator('#auth-last-name').fill('Bruker');
   await p.locator('#auth-email').fill(email2);
-  await p.locator('#auth-password').fill('passord123');
   await p.locator('#auth-submit').click(); await p.waitForTimeout(700);
-  await p.getByText('Tilbake til innlogging').click(); await p.waitForTimeout(300);
   await login(p, email2);
   await settle(p);
   const asOther = await p.evaluate(() => ({

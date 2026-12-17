@@ -75,7 +75,6 @@ function buildDB() {
         { id: uC, email: 'c@x.no', display_name: 'Cato Notat', user_metadata: {} },
         { id: uD, email: 'd@x.no', display_name: 'Dina Notatbok', user_metadata: {} },
       ],
-      passwords: { 'a@x.no': 'x', 'b@x.no': 'x', 'c@x.no': 'x', 'd@x.no': 'x' },
       universes: [Object.assign(base({ id: CU, owner_id: uC, name: 'Catos område' }),
         { is_cat: false, cat_id: null })],
       groups: [], cards: [], items: [], ideas: [],

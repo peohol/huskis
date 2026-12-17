@@ -54,7 +54,6 @@ function buildDB() {
         { id: 'uA', email: 'a@x.no', display_name: 'Alice Eier', user_metadata: {} },
         { id: 'uB', email: 'b@x.no', display_name: 'Bo Mottaker', user_metadata: {} },
       ],
-      passwords: { 'a@x.no': 'x', 'b@x.no': 'x' },
       universes: [base({ id: UA, owner_id: 'uA', name: 'Felles område' })],
       groups: [base({ id: U(), owner_id: 'uA', universe_id: UA, name: 'Mappe A' })],
       cards: [], items: [],

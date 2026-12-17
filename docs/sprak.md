@@ -131,7 +131,7 @@ feilsøker, aldri av brukeren.
 Språket styrer emnet, overskriften, brødteksten, knappen, bunnteksten,
 forhåndsvisningsteksten og `<html lang>` — både i HTML- og text/plain-varianten.
 
-**Auth-e-postene** (registrering, glemt passord, e-postendring, varsel om endret
+**Auth-e-postene** (innloggingskoden, e-postendring, varsel om endret
 adresse) rendres av Supabase Auth sin egen mailer, som har ÉN mal per felt for
 hele prosjektet og ikke kan velge den per mottaker. De er derfor **tospråklige**:
 norsk seksjon, skillelinje, engelsk seksjon. Se

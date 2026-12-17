@@ -191,11 +191,11 @@ function vurderFil(fil, ktx) {
     return b;
   }
   if (fil.startsWith('supabase/functions/')) {
-    b.hurtig = true; b.grunn = 'pushfunksjonen (node-testene dekker den)';
+    b.hurtig = true; b.grunn = 'edge-funksjonene (node-testene dekker dem)';
     return b;
   }
-  if (fil.startsWith('supabase/email-templates/')) {
-    b.hurtig = true; b.grunn = 'e-postmalene (limes inn i Supabase for hånd)';
+  if (fil.startsWith('supabase/email-templates/') || fil.startsWith(AUTH_DIR + '/')) {
+    b.hurtig = true; b.grunn = 'Auth-oppsettet og e-postmalene (synkes av releasen)';
     return b;
   }
   if (fil.startsWith('.github/')) {
@@ -315,7 +315,7 @@ function antallShards(tester, vekter, maks, maalS) {
    `prod` er det som FAKTISK er installert, lest rett før planen lages:
      liveCommit   commit-en i https://huskis.no/version.json (null = ukjent)
      liveDiff     filene endret fra liveCommit til HEAD (null = ukjent)
-     stempler     { database, 'push-send', mcp } fra huskis_drift.installert
+     stempler     { database, 'push-send', mcp, innlogging } fra huskis_drift.installert
                   (null = kunne ikke leses)
    `fp` er fingeravtrykkene av filene i DENNE commiten. */
 function planleggRelease({ tving, prod, fp, gjenbruk, forrigeDiff }, ktx) {
@@ -346,6 +346,14 @@ function planleggRelease({ tving, prod, fp, gjenbruk, forrigeDiff }, ktx) {
     stempler.mcp !== fp.mcp ? 'serveren eller en delt regel er endret siden siste vellykkede publisering' :
     'uendret siden siste vellykkede publisering']);
 
+  const innlogging = !!tving || !stempler || stempler.innlogging !== fp.innlogging;
+  grunner.push(['Innlogging (QR-funksjonen og Auth-oppsettet)', innlogging,
+    tving ? 'manuell kjøring: alt kjøres' :
+    !stempler ? 'kunne ikke lese hva som er publisert — publiserer for sikkerhets skyld' :
+    !stempler.innlogging ? 'ingen registrert vellykket publisering' :
+    stempler.innlogging !== fp.innlogging ? 'funksjonen, oppsettet eller e-postmalene er endret siden siste publisering' :
+    'uendret siden siste vellykkede publisering']);
+
   const liveKjent = !!prod.liveCommit && Array.isArray(prod.liveDiff);
   const endring = liveKjent ? klassifiser(prod.liveDiff, ktx) : null;
   const deploy = !!tving || !liveKjent || endring.deploy;
@@ -355,7 +363,7 @@ function planleggRelease({ tving, prod, fp, gjenbruk, forrigeDiff }, ktx) {
     endring.deploy ? 'appen er endret siden ' + prod.liveCommit.slice(0, 7) + ', som kjører nå' :
     'ingen endring i den kjørende appen siden ' + prod.liveCommit.slice(0, 7)]);
 
-  const smoke = migrer || push || mcp || deploy;
+  const smoke = migrer || push || mcp || innlogging || deploy;
   grunner.push(['Smoke-test', smoke, smoke ? 'porten før alt som når produksjon' : 'ingenting skal ut']);
 
   /* Testene. Det som skal ut, testes — med omfanget endringen siden
@@ -378,7 +386,7 @@ function planleggRelease({ tving, prod, fp, gjenbruk, forrigeDiff }, ktx) {
         ikkeGjenbruk: gjenbruk && !gjenbruk.ok ? gjenbruk.grunn : (gjenbruk ? 'PR-runden dekket ikke alt som nå skal ut' : null) };
     }
   }
-  return { migrer, push, mcp, deploy, smoke, test, grunner };
+  return { migrer, push, mcp, innlogging, deploy, smoke, test, grunner };
 }
 
 /* ---- «Tester – samlet»: stemmer resultatene med planen? -------------------
@@ -410,6 +418,13 @@ const MCP_DIR = 'supabase/functions/mcp';
 const MCP_DELT = ['recipe-core.js', 'note-core.js', 'schedule-core.js', 'vendor/yjs-13.6.32.js'];
 /* shared/ genereres ved deploy, test/ publiseres ikke. */
 const MCP_UTENFOR = /^supabase\/functions\/mcp\/(shared|test)\//;
+/* Innloggingen (docs/innlogging.md): edge-funksjonen `login-qr`, hjelperen den
+   låner fra pushfunksjonen, og Auth-oppsettet med malene og den kanoniske
+   adressen det leser. */
+const LOGIN_DIR = 'supabase/functions/login-qr';
+const AUTH_DIR = 'supabase/auth';
+const INNLOGGING_FILER = ['supabase/functions/push-send/auth.mjs', 'config.js',
+  'supabase/email-templates/magic-link.html', 'supabase/email-templates/confirm-signup.html'];
 
 function fingeravtrykk(filer, root = ROOT) {
   const h = crypto.createHash('sha256');
@@ -437,6 +452,7 @@ function fingeravtrykkene(root = ROOT) {
     database: fingeravtrykk(DB_FILER, root),
     push: fingeravtrykk(filerUnder(PUSH_DIR, root), root),
     mcp: fingeravtrykk([...filerUnder(MCP_DIR, root).filter((f) => !MCP_UTENFOR.test(f)), ...MCP_DELT], root),
+    innlogging: fingeravtrykk([...filerUnder(LOGIN_DIR, root), ...filerUnder(AUTH_DIR, root), ...INNLOGGING_FILER], root),
   };
 }
 
@@ -665,7 +681,7 @@ async function kommandoRelease() {
   const r = planleggRelease({ tving, prod, fp, gjenbruk, forrigeDiff }, ktx);
 
   skrivUtdata({
-    migrer: r.migrer, push: r.push, mcp: r.mcp, deploy: r.deploy, smoke: r.smoke,
+    migrer: r.migrer, push: r.push, mcp: r.mcp, innlogging: r.innlogging, deploy: r.deploy, smoke: r.smoke,
     test_hopp_over: r.test.modus === 'hopp',
     test_full: r.test.modus === 'full',
     test_base: r.test.base || '',
@@ -673,6 +689,7 @@ async function kommandoRelease() {
     fp_database: fp.database,
     fp_push: fp.push,
     fp_mcp: fp.mcp,
+    fp_innlogging: fp.innlogging,
   });
   const md = ['### Releaseplan for ' + sha.slice(0, 7), '',
     '| Ledd | Kjøres | Hvorfor |', '|---|---|---|',
@@ -710,7 +727,8 @@ function kommandoVis(base, head) {
 module.exports = {
   KONTROLLER, utenKommentarer, FULL, erNettlesertest, testkatalog, sidekart, byggSkip, repoKontekst,
   vurderFil, klassifiser, fullPlan, dekker, antallShards, planleggRelease, vurderSamlet,
-  fingeravtrykk, fingeravtrykkene, lesStempler, DB_FILER, PUSH_DIR, MCP_DIR, MCP_DELT, finnGjenbruk,
+  fingeravtrykk, fingeravtrykkene, lesStempler, DB_FILER, PUSH_DIR, MCP_DIR, MCP_DELT,
+  LOGIN_DIR, AUTH_DIR, INNLOGGING_FILER, finnGjenbruk,
 };
 
 if (require.main === module) {

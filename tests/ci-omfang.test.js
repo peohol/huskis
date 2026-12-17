@@ -316,8 +316,8 @@ check('ingen plan hopper over testene når noe skal ut, uten en grunn',
 
   const ekte = O.fingeravtrykkene();
   check('fingeravtrykkene av repoets skjema og funksjoner er sha256 og ulike',
-    ['database', 'push', 'mcp'].every((k) => /^[0-9a-f]{64}$/.test(ekte[k])) &&
-    new Set([ekte.database, ekte.push, ekte.mcp]).size === 3);
+    ['database', 'push', 'mcp', 'innlogging'].every((k) => /^[0-9a-f]{64}$/.test(ekte[k])) &&
+    new Set([ekte.database, ekte.push, ekte.mcp, ekte.innlogging]).size === 4);
   /* MCP-serverens fingeravtrykk: det som publiseres (ikke testene, ikke den
      genererte shared/), pluss NØYAKTIG appfilene bygg-delt.mjs pakker inn. */
   const bygg = fs.readFileSync(path.join(ROOT, O.MCP_DIR, 'bygg-delt.mjs'), 'utf8');
@@ -327,9 +327,11 @@ check('ingen plan hopper over testene når noe skal ut, uten en grunn',
   const tmp2 = fs.mkdtempSync(path.join(os.tmpdir(), 'ci-mcp-'));
   try {
     const skriv = (f, t) => { fs.mkdirSync(path.dirname(path.join(tmp2, f)), { recursive: true }); fs.writeFileSync(path.join(tmp2, f), t); };
-    for (const f of [...O.DB_FILER, ...O.MCP_DELT]) skriv(f, f);
+    for (const f of [...O.DB_FILER, ...O.MCP_DELT, ...O.INNLOGGING_FILER]) skriv(f, f);
     skriv('supabase/functions/push-send/index.ts', 'p');
     skriv(O.MCP_DIR + '/index.ts', 'm');
+    skriv(O.LOGIN_DIR + '/index.ts', 'l');
+    skriv(O.AUTH_DIR + '/config.mjs', 'a');
     const f0 = O.fingeravtrykkene(tmp2).mcp;
     skriv(O.MCP_DIR + '/test/x.test.ts', 't');
     skriv(O.MCP_DIR + '/shared/recipe-core.mjs', 'generert');
@@ -338,7 +340,25 @@ check('ingen plan hopper over testene når noe skal ut, uten en grunn',
     const f1 = O.fingeravtrykkene(tmp2).mcp;
     skriv('note-core.js', 'endret');
     check('… men av serverkoden og av en delt regel', f1 !== f0 && O.fingeravtrykkene(tmp2).mcp !== f1);
+    /* Innloggingen: funksjonen, oppsettet, malene det sender og adressen det
+       leser rp-id-en fra. En endret mal SKAL gi en ny publisering. */
+    const i0 = O.fingeravtrykkene(tmp2).innlogging;
+    skriv('supabase/email-templates/magic-link.html', 'ny mal');
+    const i1 = O.fingeravtrykkene(tmp2).innlogging;
+    skriv('config.js', 'ny adresse');
+    const i2 = O.fingeravtrykkene(tmp2).innlogging;
+    skriv(O.AUTH_DIR + '/config.mjs', 'nytt oppsett');
+    check('innloggingens fingeravtrykk endres av malen, adressen og oppsettet',
+      i0 !== i1 && i1 !== i2 && i2 !== O.fingeravtrykkene(tmp2).innlogging);
   } finally { fs.rmSync(tmp2, { recursive: true, force: true }); }
+  check('INNLOGGING_FILER er nøyaktig malene config.mjs sender, pluss adressen og hjelperen',
+    (() => {
+      const k = fs.readFileSync(path.join(ROOT, O.AUTH_DIR, 'config.mjs'), 'utf8');
+      const maler = [...k.matchAll(/mal\('([^']+)'\)/g)].map((m) => 'supabase/email-templates/' + m[1]);
+      const idx = fs.readFileSync(path.join(ROOT, O.LOGIN_DIR, 'index.ts'), 'utf8');
+      const imp = [...idx.matchAll(/from '\.\.\/([^']+)'/g)].map((m) => 'supabase/functions/' + m[1]);
+      return JSON.stringify([...maler, ...imp, 'config.js'].sort()) === JSON.stringify([...O.INNLOGGING_FILER].sort());
+    })(), O.INNLOGGING_FILER.join(', '));
   check('databasens fingeravtrykk dekker nøyaktig filene migreringen kjører',
     O.DB_FILER.every((f) => fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'release.yml'), 'utf8').includes('run_sql ' + f)),
     O.DB_FILER.join(', '));

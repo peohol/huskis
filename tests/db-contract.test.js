@@ -173,8 +173,11 @@ check('alle grantede RPC-signaturer står i smoke-testen med samme signatur',
 
 // …og motsatt: smoke-testen skal ikke sjekke en signatur som ikke er grantet
 // (da ville den feile mot en riktig database).
+// RPC-ene som er åpne FØR innlogging (QR-innloggingen) er grantet hver for seg
+// til anon, ikke i løkken — de teller like fullt som grantet.
+const anonGrantet = [...sql.matchAll(/grant execute on function (public\.[a-z_]+\([^)]*\)) to anon/g)].map((m) => m[1]);
 const smokeSignaturer = [...rpcSeksjon.matchAll(/'(public\.[a-z_]+\([^)]*\))'/g)].map((m) => m[1]);
-const overflødige = smokeSignaturer.filter((s) => !grantet.includes(s));
+const overflødige = smokeSignaturer.filter((s) => !grantet.includes(s) && !anonGrantet.includes(s));
 check('smoke-testen sjekker ingen RPC som ikke er grantet',
   overflødige.length === 0,
   overflødige.length ? 'ukjente: ' + overflødige.join(', ') : smokeSignaturer.length + ' signaturer');

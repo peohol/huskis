@@ -54,7 +54,6 @@ function buildDB() {
         { id: uA, email: 'a@x.no', display_name: 'Alice Eier', user_metadata: {} },
         { id: uB, email: 'b@x.no', display_name: 'Bo Medlem', user_metadata: {} },
       ],
-      passwords: { 'd@x.no': 'x', 'a@x.no': 'x', 'b@x.no': 'x' },
       universes: [
         base({ id: MINE, owner_id: uD, name: 'Mitt område' }),
         base({ id: FELLES, owner_id: uA, name: 'Fellesområdet', pos: 1 }),
@@ -296,11 +295,12 @@ async function run(label, vp, mobile) {
 
   /* ---------- 7) Den slettede kontoen kommer ikke inn igjen ---------- */
   await p.locator('#auth-email').fill('d@x.no');
-  await p.locator('#auth-password').fill('x');
   await p.locator('#auth-submit').click(); await p.waitForTimeout(800);
-  log(label + ' 7: innlogging med den slettede kontoen avvises',
+  log(label + ' 7: innlogging med den slettede kontoen avvises (ingen konto, ingen kode)',
     await p.locator('#auth-screen').isVisible() &&
-    (await p.evaluate(() => !window.__huskis.authUser)));
+    (await p.evaluate(() => !window.__huskis.authUser)) &&
+    (await p.evaluate(() => window.HK_MOCK.otp('d@x.no'))) === null &&
+    (await p.locator('#auth-name-fields').isVisible()));
 
   /* ---------- 8) Den andre eieren ser fortsatt sitt ---------- */
   await loadAs(p, await mockDB(p), ids.uA, 'a@x.no', vp);

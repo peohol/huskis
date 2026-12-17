@@ -152,6 +152,11 @@ check('«tester» gjenbruker ci.yml',
 const FUNKSJONER = [
   { jobb: 'pushfunksjon', navn: 'push-send', steg: 'push', plan: 'push', fp: 'fp_push' },
   { jobb: 'mcpfunksjon', navn: 'mcp', steg: 'mcp', plan: 'mcp', fp: 'fp_mcp' },
+  // Innloggingen: funksjonen `login-qr` og Auth-oppsettet, stemplet som ÉN
+  // komponent fordi de publiseres i samme jobb (docs/innlogging.md). Den ER en
+  // port for frontenden: en klient som ber om en kode skal ikke ut før malen
+  // som sender koden er det.
+  { jobb: 'innlogging', navn: 'login-qr', steg: 'innlogging', plan: 'innlogging', fp: 'fp_innlogging', komponent: 'innlogging', port: true },
 ];
 const kjørelinjer = (jobb) => (relJobs[jobb] || '').split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
 for (const f of FUNKSJONER) {
@@ -160,9 +165,16 @@ for (const f of FUNKSJONER) {
     needsAv(relJobs[f.jobb]).includes('smoke'), needsAv(relJobs[f.jobb]).join(', '));
   check(`… og kjører bare når planen sier ${f.plan}=true`,
     new RegExp(`needs\\.plan\\.outputs\\.${f.plan} == 'true'`).test(relJobs[f.jobb] || ''));
-  check('… og deployjobben venter IKKE på den (ikke en port for frontenden)',
-    !!relJobs.deploy && !new RegExp('needs:[\\s\\S]*' + f.jobb).test(relJobs.deploy),
-    (relJobs.deploy.match(/needs:.*/) || [''])[0].trim());
+  if (f.port) {
+    check('… og deployjobben venter på den, men går også når den er hoppet over',
+      needsAv(relJobs.deploy).includes(f.jobb)
+        && new RegExp(`needs\\.${f.jobb}\\.result == 'success' \\|\\| needs\\.${f.jobb}\\.result == 'skipped'`).test(relJobs.deploy),
+      (relJobs.deploy.match(/needs:.*/) || [''])[0].trim());
+  } else {
+    check('… og deployjobben venter IKKE på den (ikke en port for frontenden)',
+      !!relJobs.deploy && !needsAv(relJobs.deploy).includes(f.jobb),
+      (relJobs.deploy.match(/needs:.*/) || [''])[0].trim());
+  }
   check(`… deployer nøyaktig funksjonen ${f.navn}`,
     new RegExp(`functions deploy ${f.navn}\\s[\\s\\S]{0,60}--project-ref`).test(kode));
   check('… med en Supabase-CLI som faktisk lar seg kjøre (ikke global install)',
@@ -174,9 +186,9 @@ for (const f of FUNKSJONER) {
     /--no-verify-jwt/.test(kode), (kode.match(/--no-verify-jwt/) || ['—'])[0]);
   check('… og hopper stille over når secretene ikke er satt',
     /SUPABASE_ACCESS_TOKEN/.test(kode) && /exit 0/.test(kode));
-  check(`… stemples som «${f.navn}» bare etter en faktisk publisering, med planens fingeravtrykk`,
+  check(`… stemples som «${f.komponent || f.navn}» bare etter en faktisk publisering, med planens fingeravtrykk`,
     new RegExp(`if:\\s*steps\\.${f.steg}\\.outputs\\.publisert == 'true'`).test(relJobs[f.jobb] || '') &&
-    new RegExp(`komponent=${f.navn}\\s`).test(kode) &&
+    new RegExp(`komponent=${f.komponent || f.navn}\\s`).test(kode) &&
     new RegExp(`needs\\.plan\\.outputs\\.${f.fp}\\b`).test(kode) &&
     kode.indexOf('functions deploy') < kode.indexOf('publisert=true'));
   /* Deployen bundler med Supabase sin edge-runtime, som har en ELDRE Deno enn
@@ -205,6 +217,19 @@ for (const f of FUNKSJONER) {
     /bygg-delt\.mjs/.test(kode) && kode.indexOf('bygg-delt.mjs') < kode.indexOf('functions deploy'));
   check('… og jobben sjekker at den publiserte serveren svarer med riktig utsteder',
     /oauth-authorization-server/.test(kode) && /issuer/.test(kode));
+}
+/* Innloggingen: Auth-oppsettet sendes ETTER at funksjonen er publisert, i
+   samme steg (stempelet gjelder begge), og jobben sjekker at funksjonen
+   svarer — med en ukjent kode, så ingen innlogging lages — og at Auth selv
+   melder passkeys på. */
+{
+  const kode = kjørelinjer('innlogging');
+  check('innloggingsjobben sender Auth-oppsettet fra repoet etter deployen',
+    /node supabase\/auth\/config\.mjs apply/.test(kode) &&
+    kode.indexOf('functions deploy login-qr') < kode.indexOf('config.mjs apply') &&
+    kode.indexOf('config.mjs apply') < kode.indexOf('publisert=true'));
+  check('… og sjekker at funksjonen svarer 409 på en ukjent kode og at passkeys er på',
+    /functions\/v1\/login-qr/.test(kode) && /409/.test(kode) && /passkeys_enabled/.test(kode));
 }
 const pushKjør = kjørelinjer('pushfunksjon');
 /* Senderen kalles av pg_cron gjennom pg_net, ikke av en innlogget bruker, og
@@ -987,9 +1012,9 @@ for (const modell of MODELLER) {
 const kjør = (planUt, hendelse = 'push') => simuler({ planUt, utfall: alleGrønne, hendelse, hoppOverDeploy: false, avbrutt: false, modell });
 const check = (navn, ok, info) => checkHoved(`[${modell}] ${navn}`, ok, info);
 {
-  const r = kjør({ migrer: 'true', smoke: 'true', deploy: 'true', push: 'true', mcp: 'true' });
-  check('alt endret: migrering → smoke → stempel, deploy og begge funksjonene kjører',
-    ['migrering', 'smoke', 'registrer-skjema', 'deploy', 'pushfunksjon', 'mcpfunksjon'].every((j) => r[j] === 'success'), JSON.stringify(r));
+  const r = kjør({ migrer: 'true', smoke: 'true', deploy: 'true', push: 'true', mcp: 'true', innlogging: 'true' });
+  check('alt endret: migrering → smoke → stempel, deploy og alle funksjonene kjører',
+    ['migrering', 'smoke', 'registrer-skjema', 'deploy', ...FUNKSJONER.map((f) => f.jobb)].every((j) => r[j] === 'success'), JSON.stringify(r));
 }
 {
   const r = kjør({ migrer: 'false', smoke: 'true', deploy: 'true', push: 'false' });

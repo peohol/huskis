@@ -123,7 +123,6 @@ function buildDB(due, medB) {
   const d = {
     _rolesBackfilled: true,
     profiles: [{ id: uid, email: 'k@x.no', display_name: 'Kanal', user_metadata: {} }],
-    passwords: { 'k@x.no': 'x' },
     universes: [base({ id: id.UA, owner_id: uid, name: 'Kanalområde' })],
     groups: [base({ id: id.GA, owner_id: uid, universe_id: id.UA, name: 'Mappe' })],
     cards: [base({ id: id.LA, owner_id: uid, group_id: id.GA, title: 'Tannlegetime',
@@ -143,7 +142,6 @@ function buildDB(due, medB) {
     // den forrige brukerens (id-en ER signaturen: nøkkel, tid og tekst).
     const dueB = due && due.replace(/T.*$/, 'T08:30');
     d.profiles.push({ id: uidB, email: 'b@x.no', display_name: 'Bruker B', user_metadata: METAB });
-    d.passwords['b@x.no'] = 'x';
     d.universes.push(base({ id: idB.UB, owner_id: uidB, name: 'B-område' }));
     d.groups.push(base({ id: idB.GB, owner_id: uidB, universe_id: idB.UB, name: 'B-mappe' }));
     d.cards.push(base({ id: idB.LB, owner_id: uidB, group_id: idB.GB, title: 'Bs frist',
@@ -1861,7 +1859,12 @@ async function run() {
     window.__kanal.cancel.length = 0;
   });
   const loggInn = async (epost, bruker) => {
-    await po.evaluate((e) => window.__client.auth.signInWithPassword({ email: e, password: 'x' }), epost);
+    // Innlogging med engangskode, rett mot klienten (bytte uten utlogging).
+    await po.evaluate(async (e) => {
+      const a = window.__client.auth;
+      await a.signInWithOtp({ email: e, options: { shouldCreateUser: false } });
+      return a.verifyOtp({ email: e, token: window.HK_MOCK.otp(e), type: 'email' });
+    }, epost);
     await po.waitForFunction((b) => {
       const H = window.__huskis;
       return H && H.authUser && H.authUser.id === b;

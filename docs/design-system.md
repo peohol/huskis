@@ -237,12 +237,14 @@ menyprikker) er uendret, `#c0c4c9`. Ingen av fyllene inverteres mellom drakter
 | Øye (vis) | hornhinne hvit, pupill svart |
 | Person (mine) | hode + kropp palettens blågrønne `#85adad` (se «Kontrast-kontrakt» over) |
 | Klode (språkvelgeren) | ensfarget blågrønn-teal `#4a94a3` — egen tone fra kontoikonet og globusen, bevisst ulik begge |
-| Brev (e-postvarsel) | hvit |
+| Brev (e-postvarsel, `mail` på kodetrinnet i innloggingen) | hvit |
 | Objektmeny (menuDots) | tre grå prikker med svart kontur |
 | Blyant (endre navn) | skaftet skarp blyantgul `#e8bd3e` |
 | Flytt (moveArrows) | ingen fyllflate — kun svarte streker |
 | Oppløs (bubbleBurst) | ingen fyllflate — kun svarte streker |
 | Dør inn (login) | dørfeltet hvitt |
+| Nøkkel (`key`, passkey) | hodet messing-gull `#c99a3f` som bjella, hullet hvitt |
+| Mobil med QR (`phoneQr`, logg inn med mobilen) | telefonen varm grå-tan `#a8967a` som i «Enheter», skjermen hvit med kodens hjørnefelt i svart |
 | Hengelås | låst = klart rødt `#c15c56`, åpen = klart grønt `#5da172` |
 | Kalender (alle: starttid, frist, «Kommende hendelser», toppkontrollen) | hovedflaten hvit + det øverste feltet over topplinja terrakotta-rødt `#c96b45` — `.icon-pin-light` (styles.css) holder papiret hvitt i BEGGE drakter; streken er svart i lys og hvit i mørk drakt (smelter sammen med papiret der), se `mork-drakt.md` |
 | Klokke | flate hvit |
@@ -705,10 +707,6 @@ Størrelse/form kommer fra egne klasser: `.btn` (modaler), `.btn-small`,
   signaliserer at slipp oppretter en NY liste.
 - `.field`: felles tekstfelt (auth-input + inviter-input) — solid kant, myk
   bakgrunn, grønn fokus-ring. Nye felt trenger bare klassen `.field`.
-- `.pass-wrap` + `.pass-toggle`: passordfelt med «vis passordet»-knapp. Øyet
-  (`.icon-btn`, dempet i hvile) ligger INNI feltet ved høyre kant; feltet får
-  plass med `padding-right`. Ett nytt passordfelt trenger bare wrapperen +
-  knappen med `data-pass-toggle="<felt-id>"` — app.js kobler alle ved oppstart.
 - `.account-avatar` / `.member-avatar` / `.resp-avatar`: felles avatar-form
   (rund, sentrert hvit initial på gradient/palettfarge); størrelse/farge per
   bruk. Initialene kommer fra `display_name` (`initialsFromName`). Har personen

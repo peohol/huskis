@@ -2,7 +2,7 @@
   "tests/a11y-contrast.test.js": 0,
   "tests/a11y-runtime.test.js": 32,
   "tests/account-menu-accordion.test.js": 5,
-  "tests/account-password-avatar.test.js": 31,
+  "tests/account-avatar.test.js": 25,
   "tests/android-alarm-queue.test.js": 0,
   "tests/android-release.test.js": 1,
   "tests/auth-gate.test.js": 14,
