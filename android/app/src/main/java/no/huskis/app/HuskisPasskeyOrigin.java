@@ -20,7 +20,7 @@ import java.util.Base64;
  * signeringssertifikatet.
  *
  * <p>Den samme utregningen gjøres av web-laget og av Auth-oppsettet fra
- * fingeravtrykkene i {@code androidAppCerts} (config.js); JVM-testen
+ * originene i {@code androidPasskeyOrigins} (config.js); JVM-testen
  * {@code HuskisPasskeyOriginTest} og {@code tests/android-passkey.test.js}
  * holder begge mot den samme uavhengige fasiten.
  */

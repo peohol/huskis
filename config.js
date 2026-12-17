@@ -57,7 +57,11 @@ window.HUSKIS_CONFIG = {
      Et origin er offentlig — det er et fingeravtrykk, ikke en nøkkel. TOM =
      passkeys er av i appen (ingen knapp, ingenting endret i Auth). Debug-APK-er
      signeres med en tilfeldig nøkkel og står aldri her. */
-  androidPasskeyOrigins: [],
+  androidPasskeyOrigins: [
+    // Upload-nøkkelen (huskis-upload, laget 2026-12-17): release-APK-en fra
+    // «Android release-AAB». SHA-256 7C:33:8E:2A:…:67:AE:BD.
+    'android:apk-key-hash:fDOOKuTvi0HdPPacSVbmfuidFl3TuIuB23Lhee5nrr0',
+  ],
 
   pushPublicKey: 'BKPiCPrvTYHZFSlDf-RiaEvFpocXkk4BvsAMPRqgJpHzy96UZs-1b0KVFGndqnoVFc1-oonhHQqupdhw4bEbdvg',
 };

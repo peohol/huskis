@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.get_login_creds"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "no.huskis.app",
+      "sha256_cert_fingerprints": [
+        "7C:33:8E:2A:E4:EF:8B:41:DD:3C:F6:9C:49:56:E6:7E:E8:9D:16:5D:D3:B8:8B:81:DB:72:E1:79:EE:67:AE:BD"
+      ]
+    }
+  }
+]

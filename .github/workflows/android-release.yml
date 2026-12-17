@@ -335,57 +335,7 @@ jobs:
             echo "::warning::Repository-variabelen ANDROID_UPLOAD_CERT_SHA256 er ikke satt, så signaturidentiteten sammenlignes ikke med noe. Sett den til $fingeravtrykk for å låse den."
           fi
 
-      # ---- APK-en for installasjon UTENOM Google Play ------------------------
-      # Play tar bare imot AAB-en. Men en telefon installerer en APK, og så
-      # lenge appen ikke ligger i Play, er det denne fila som installeres for
-      # hånd. Den signeres med den SAMME upload-nøkkelen, og det er det som gir
-      # appen en STABIL identitet: passkeys i appen virker bare når
-      # signeringsnøkkelen står i `androidPasskeyOrigins` (config.js) og i
-      # assetlinks.json (docs/innlogging.md, «Passkeys i Android-appen»).
-      - name: Bygg signert release-APK (installasjon utenom Play)
-        if: github.event_name == 'workflow_dispatch'
-        working-directory: android
-        env:
-          HUSKIS_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
-          HUSKIS_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
-          HUSKIS_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEY_PASSWORD }}
-        run: ./gradlew --no-daemon assembleRelease
-
-      # APK-en har ingen jar-signatur (minSdk 24 gir bare v2/v3), så `keytool`
-      # kan ikke lese den; `apksigner` fra SDK-ens build-tools kan. Den skal være
-      # signert med nøyaktig samme sertifikat som AAB-en over. Originet appen får
-      # for passkeys regnes ut av det samme sertifikatet og skrives i
-      # oppsummeringen — det er verdien som legges inn i config.js.
-      - name: Verifiser signaturen på APK-en
-        if: github.event_name == 'workflow_dispatch'
-        run: |
-          set -euo pipefail
-          apk=android/app/build/outputs/apk/release/app-release.apk
-          if [ ! -f "$apk" ]; then
-            echo "::error::Gradle la ikke fra seg noen APK på $apk"
-            exit 1
-          fi
-          bt="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
-          "$bt/apksigner" verify --print-certs "$apk" > /tmp/apk-cert.txt
-          cat /tmp/apk-cert.txt
-          apk_hex="$(grep -m1 -oE 'SHA-256 digest: [0-9a-fA-F]+' /tmp/apk-cert.txt | cut -d' ' -f3 | tr 'A-F' 'a-f')"
-          aab_hex="$(printf '%s' "$AAB_CERT_SHA256" | tr -d ':' | tr 'A-F' 'a-f')"
-          if [ -z "$apk_hex" ] || [ "$apk_hex" != "$aab_hex" ]; then
-            echo "::error::APK-en er ikke signert med samme sertifikat som AAB-en (APK: ${apk_hex:-ingen}, AAB: $aab_hex)."
-            exit 1
-          fi
-          origin="android:apk-key-hash:$(python3 -c 'import base64, sys; print(base64.urlsafe_b64encode(bytes.fromhex(sys.argv[1])).decode().rstrip("="))' "$apk_hex")"
-          echo "APK_PASSKEY_ORIGIN=$origin" >> "$GITHUB_ENV"
-          echo "✅ APK-en er signert med samme sertifikat som AAB-en. Passkey-origin: $origin"
-
-      - uses: actions/upload-artifact@v4
-        if: github.event_name == 'workflow_dispatch'
-        with:
-          name: huskis-release-apk
-          path: android/app/build/outputs/apk/release/app-release.apk
-          if-no-files-found: error
-
-
+      # Hva binæren faktisk ERKLÆRER, lest ut av Gradles egen sammenslåing av
       # release-manifestet — ikke av kilden den ble bygget fra. Package ID og
       # versionCode er de to som ikke kan rettes opp i ettertid: den første er
       # låst for appens levetid etter første opplasting, den andre kan aldri
@@ -468,7 +418,6 @@ jobs:
             echo "| commit | \`$GITHUB_SHA\` |"
             echo "| ref | \`$GITHUB_REF\` |"
             echo "| Sertifikat (SHA-256) | \`$AAB_CERT_SHA256\` |"
-            echo "| Passkey-origin (config.js) | \`$APK_PASSKEY_ORIGIN\` |"
             echo
             echo "Last ned artifactet **huskis-release-aab** og last det opp i"
             echo "Google Play Console → Testing → Internal testing."
@@ -481,6 +430,62 @@ jobs:
         with:
           name: huskis-release-aab
           path: android/app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+
+      # ---- APK-en for installasjon UTENOM Google Play ------------------------
+      # Play tar bare imot AAB-en. Men en telefon installerer en APK, og så
+      # lenge appen ikke ligger i Play, er det denne fila som installeres for
+      # hånd. Den signeres med den SAMME upload-nøkkelen, og det er det som gir
+      # appen en STABIL identitet: passkeys i appen virker bare når
+      # signeringsnøkkelen står i `androidPasskeyOrigins` (config.js) og i
+      # assetlinks.json (docs/innlogging.md, «Passkeys i Android-appen»).
+      # Står ETTER AAB-opplastingen: feiler APK-steget, er AAB-en for Play
+      # allerede lagret.
+      - name: Bygg signert release-APK (installasjon utenom Play)
+        if: github.event_name == 'workflow_dispatch'
+        working-directory: android
+        env:
+          HUSKIS_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
+          HUSKIS_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
+          HUSKIS_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEY_PASSWORD }}
+        run: ./gradlew --no-daemon assembleRelease
+
+      # APK-en har ingen jar-signatur (minSdk 24 gir bare v2/v3), så `keytool`
+      # kan ikke lese den; `apksigner` fra SDK-ens build-tools kan. Den skal være
+      # signert med nøyaktig samme sertifikat som AAB-en over. Originet appen får
+      # for passkeys regnes ut av det samme sertifikatet og skrives i
+      # oppsummeringen — det er verdien som legges inn i config.js.
+      - name: Verifiser signaturen på APK-en
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          set -euo pipefail
+          apk=android/app/build/outputs/apk/release/app-release.apk
+          if [ ! -f "$apk" ]; then
+            echo "::error::Gradle la ikke fra seg noen APK på $apk"
+            exit 1
+          fi
+          bt="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          "$bt/apksigner" verify --print-certs "$apk" > /tmp/apk-cert.txt
+          cat /tmp/apk-cert.txt
+          apk_hex="$(grep -m1 -oE 'SHA-256 digest: [0-9a-fA-F]+' /tmp/apk-cert.txt | cut -d' ' -f3 | tr 'A-F' 'a-f')"
+          aab_hex="$(printf '%s' "$AAB_CERT_SHA256" | tr -d ':' | tr 'A-F' 'a-f')"
+          if [ -z "$apk_hex" ] || [ "$apk_hex" != "$aab_hex" ]; then
+            echo "::error::APK-en er ikke signert med samme sertifikat som AAB-en (APK: ${apk_hex:-ingen}, AAB: $aab_hex)."
+            exit 1
+          fi
+          origin="android:apk-key-hash:$(python3 -c 'import base64, sys; print(base64.urlsafe_b64encode(bytes.fromhex(sys.argv[1])).decode().rstrip("="))' "$apk_hex")"
+          {
+            echo "### Release-APK (installasjon utenom Play)"
+            echo
+            echo "Passkey-origin for \`androidPasskeyOrigins\` i config.js: \`$origin\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "✅ APK-en er signert med samme sertifikat som AAB-en. Passkey-origin: $origin"
+
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: huskis-release-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
 
       # Keystoren skal ikke bli liggende igjen på runneren, heller ikke når et

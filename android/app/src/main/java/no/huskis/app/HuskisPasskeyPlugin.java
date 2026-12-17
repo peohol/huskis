@@ -37,7 +37,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
  * signeringssertifikatet>}. Supabase godtar den bare når originet står i
  * {@code webauthn_rp_origins}, og Android utleverer passkeyen for huskis.no
  * bare når {@code https://huskis.no/.well-known/assetlinks.json} navngir den
- * samme nøkkelen — begge utledes av {@code androidAppCerts} i config.js.
+ * samme nøkkelen — begge utledes av {@code androidPasskeyOrigins} i config.js.
  *
  * <p>Broen er bare et rør: forespørselen og svaret er WebAuthn-JSON som
  * Supabase lager og verifiserer ({@code auth.passkey.start…}/{@code verify…}).

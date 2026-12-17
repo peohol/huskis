@@ -110,6 +110,8 @@ fasit regnet uavhengig av koden (det samme gjør `HuskisPasskeyOriginTest.java`)
   bundet til `huskis.no` og virker videre i nettleseren og i en app med ny nøkkel.
 - **Lista er tom = av.** Ingen knapp i appen, og Auth-oppsettet er det samme
   som før.
+- **Godkjent i dag:** upload-nøkkelen `huskis-upload` (SHA-256
+  `7C:33:8E:2A:…:67:AE:BD`), det vil si release-APK-en fra «Android release-AAB».
 - Feilkoder fra broen: `cancelled` (brukeren lukket dialogen — ingen melding),
   `no_credential` (ingen passkey for Huskis på enheten — «Fant ingen
   passkey …»), `unsupported` (eldre enn Android 9) og `failed`.
