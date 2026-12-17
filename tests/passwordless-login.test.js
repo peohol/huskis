@@ -337,6 +337,7 @@ async function appSide(b, { godkjent, medBro }) {
         create: async ({ request }) => {
           window.__bro.create++;
           if (window.__bro.mode === 'cancel') throw feil('cancelled');
+          if (window.__bro.mode === 'fail') throw feil('failed');
           const c = await navigator.credentials.create({ publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(JSON.parse(request)) });
           return { response: JSON.stringify(c.toJSON()) };
         },
@@ -414,13 +415,19 @@ async function runApp() {
   log(label + ' F: avbrutt «Legg til passkey» gir ingen melding og ingen passkey',
     !(await p.locator('#account-msg').textContent()) && !(await p.locator('#passkey-list .device-row').count()),
     await p.locator('#account-msg').textContent());
+  await p.evaluate(() => { window.__bro.mode = 'fail'; });
+  await p.locator('#passkey-add').click();
+  await p.waitForFunction(() => !!document.getElementById('account-msg').textContent, null, { timeout: 8000 });
+  const failTekst = await p.locator('#account-msg').textContent();
+  log(label + ' F: feil fra Android vises med Androids egen begrunnelse',
+    /virket ikke/.test(failTekst) && /Feilmelding fra Android: Credential Manager: failed/.test(failTekst), failTekst);
   await p.evaluate(() => { window.__bro.mode = 'ok'; });
   await p.locator('#passkey-add').click();
   await p.waitForFunction(() => document.querySelectorAll('#passkey-list .device-row').length === 1,
     null, { timeout: 8000, polling: 100 });
   const rad = await p.locator('#passkey-list .device-name').textContent();
   log(label + ' F: «Legg til passkey» går gjennom broen, og passkeyen får appens navn',
-    (await p.evaluate(() => window.__bro.create)) === 2 && /Huskis/.test(rad), rad);
+    (await p.evaluate(() => window.__bro.create)) === 3 && /Huskis/.test(rad), rad);
   await p.keyboard.press('Escape');
   await logout(p);
   await p.locator('#auth-passkey').click();

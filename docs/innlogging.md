@@ -114,7 +114,8 @@ fasit regnet uavhengig av koden (det samme gjør `HuskisPasskeyOriginTest.java`)
   `85:F1:82:D0:…:D9:DB:9E:E7`), det vil si release-APK-en fra «Android release-AAB».
 - Feilkoder fra broen: `cancelled` (brukeren lukket dialogen — ingen melding),
   `no_credential` (ingen passkey for Huskis på enheten — «Fant ingen
-  passkey …»), `unsupported` (eldre enn Android 9) og `failed`.
+  passkey …»), `unsupported` (eldre enn Android 9) og `failed` (meldingen viser Androids
+  egen begrunnelse, så en feil som bare skjer på telefonen kan forklares).
 - Testet i nettleser med et falskt skall der den virtuelle autentikatoren
   spiller Credential Manager (`tests/passwordless-login.test.js`, F). At
   Android faktisk utleverer passkeyen, avgjøres bare på en telefon.
