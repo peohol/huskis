@@ -221,6 +221,32 @@ for (const f of FUNKSJONER) {
       'lock=' + denoJson.lock + ' ' + imp.join(', '));
   }
 }
+/* CIMD-sjekken etter mcp-utrullingen (docs/mcp.md, «Klientmetadata»): den
+   rører produksjonsdatabasen, så den skal røre BARE den faste testklienten,
+   aldri slette en klient (det kaskaderer til tilkoblinger og tokener), rydde
+   også når noe feiler, og ligge mellom deployen og stempelet — en funksjon
+   som ikke kan hente klientmetadata, skal ikke registreres som publisert. */
+{
+  const steg = stegene(relJobs.mcpfunksjon || '');
+  const i = steg.findIndex((s) => s.includes('Sjekk at klientmetadata kan hentes'));
+  const s = steg[i] || '';
+  const iDeploy = steg.findIndex((x) => /functions deploy mcp\s/.test(x));
+  const iStempel = steg.findIndex((x) => x.includes('drift-stempel'));
+  check('CIMD-sjekken kjører etter mcp-deployen og før stempelet',
+    iDeploy >= 0 && i > iDeploy && i < iStempel, `deploy=${iDeploy} sjekk=${i} stempel=${iStempel}`);
+  check('… bare når funksjonen faktisk ble publisert',
+    /if:\s*steps\.mcp\.outputs\.publisert == 'true'/.test(s));
+  check('… med den faste testklienten fra main',
+    /\/main\/supabase\/functions\/mcp\/test\/cimd-sjekk\.json/.test(s));
+  const setninger = s.match(/"[^"]*public\.mcp_[^"]*"/g) || [];
+  check('… og hver SQL-setning er bundet til testklienten',
+    setninger.length >= 2 && setninger.every((x) => /where (client_)?id = :'k'/.test(x)), setninger.join(' | '));
+  check('… sletter aldri en klient, tilkobling eller token',
+    !!s && !/delete from public\.mcp_(clients|grants|tokens)/.test(s) && !/mcp_(grants|tokens)/.test(s));
+  check('… rydder også når noe feiler (trap … EXIT)', /trap rydd EXIT/.test(s));
+  check('… og feiler når svaret ikke sender videre til samtykket',
+    /set -euo pipefail/.test(s) && /\*mcp_auth=\*\)/.test(s) && /exit 1/.test(s));
+}
 /* MCP-serveren importerer appens delte regler fra `shared/`, som genereres
    (ignorert av git). Uten byggesteget før deployen ville publiseringen feilet
    — eller verre, tatt med en gammel kopi. */

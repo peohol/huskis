@@ -291,8 +291,11 @@ innlogging; å lukke den er å avslå. Mock-backenden speiler RPC-ene og angring
 - **CIMD i produksjon:** nettet nås ikke fra testene, så den ekte hentingen
   (navneoppslag og tilkobling i edge-runtime) prøves av releasen rett etter
   `functions deploy mcp` («Sjekk at klientmetadata kan hentes»):
-  testklienten `test/cimd-sjekk.json` slettes fra bufferen, og
-  `/oauth/authorize` må sende videre til `?mcp_auth=`; ellers er releasen rød.
+  testklienten `test/cimd-sjekk.json` merkes som utdatert i bufferen (slik at
+  den må hentes og ingen reserve brukes), og `/oauth/authorize` må sende videre
+  til `?mcp_auth=`; ellers er releasen rød. Steget rører bare den klienten,
+  sletter aldri klienter eller tilkoblinger, og rydder sine ventende
+  forespørsler også ved feil (`tests/release-pipeline.test.js`).
 
 ## Når du lager en ny innholdsfunksjon
 

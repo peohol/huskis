@@ -9,6 +9,8 @@ import { b64url, sha256, sha256Hex } from '../lib/util.ts';
 import { closeDb } from '../lib/db.ts';
 
 const opts = { sanitizeOps: false, sanitizeResources: false };
+/** Kallet ble faktisk utført: verken verktøyfeil, HTTP-feil (401 o.l.) eller JSON-RPC-feil. */
+const virker = (o: any) => !o.isError && !o.http && !o.rpcError;
 
 Deno.test('metadata: beskyttet ressurs og autorisasjonsserver', opts, async () => {
   const prm = await call('GET', '/mcp/.well-known/oauth-protected-resource/mcp');
@@ -45,7 +47,7 @@ Deno.test('hele flyten: kode, token, initialize, tools/list, iss i redirect', op
     assert(typeof t.annotations?.readOnlyHint === 'boolean', 'readOnlyHint for ' + t.name);
   }
   const ov = await tool(c.access, 'get_overview');
-  assert(!ov.isError, 'overview ok: ' + JSON.stringify(ov));
+  assert(virker(ov), 'overview ok: ' + JSON.stringify(ov));
 });
 
 Deno.test('PKCE: feil verifier og gjenbrukt kode avvises', opts, async () => {
@@ -90,7 +92,7 @@ Deno.test('frakobling virker på neste kall, selv med gyldig token', opts, async
   const u = await user('d');
   const c = await connect(u);
   const ok = await tool(c.access, 'get_overview');
-  assert(!ok.isError, 'virker før');
+  assert(virker(ok), 'virker før');
   await asUser(u, (t) => t`select public.mcp_grant_revoke(${c.grantId}::uuid)`);
   const r = await tool(c.access, 'get_overview');
   eq(r.http, 401, 'avvist etter frakobling');
@@ -129,7 +131,7 @@ Deno.test('kode: brukt to ganger trekker tokenene den ga; client_id er påkrevd;
   eq(wrongRes.body?.error, 'invalid_target', 'feil resource ved veksling');
   const first = await exchange(c);
   eq(first.status, 200, 'første veksling');
-  assert(!(await tool(first.body.access_token, 'get_overview')).isError, 'tokenet virker');
+  assert(virker(await tool(first.body.access_token, 'get_overview')), 'tokenet virker');
   const again = await exchange(c);
   eq(again.body?.error, 'invalid_grant', 'andre veksling avvist');
   eq((await tool(first.body.access_token, 'get_overview')).http, 401, 'tilgangstokenet fra koden er trukket');
@@ -143,7 +145,7 @@ Deno.test('token: feil publikum gir 401; fornyelsestoken er ikke et tilgangstoke
   eq((await tool(c.refresh, 'get_overview')).http, 401, 'fornyelsestoken som bearer');
   const swap = await form('/mcp/oauth/token', { grant_type: 'refresh_token', refresh_token: c.access, client_id: c.clientId });
   eq(swap.body?.error, 'invalid_grant', 'tilgangstoken som fornyelsestoken');
-  assert(!(await tool(c.access, 'get_overview')).isError, 'tokenet virker før publikum endres');
+  assert(virker(await tool(c.access, 'get_overview')), 'tokenet virker før publikum endres');
   await sql`update public.mcp_tokens set resource = 'https://annen.test/mcp' where hash = ${await sha256Hex(c.access)}`;
   eq((await tool(c.access, 'get_overview')).http, 401, 'token for en annen ressurs');
 });
@@ -253,12 +255,12 @@ Deno.test('refresh: et nytt forsøk etter tapt svar virker — men gir ingenting
   eq(r2.status, 200, 'nytt forsøk');
   eq((await tool(r1.body.access_token, 'get_overview')).http, 401, 'det tapte paret er trukket');
   // Det nye paret tas i bruk …
-  assert(!(await tool(r2.body.access_token, 'get_overview')).isError, 'r2 virker');
+  assert(virker(await tool(r2.body.access_token, 'get_overview')), 'r2 virker');
   // … så et nytt forsøk med det gamle tokenet gir ingen nye tokener. Innenfor
   // nådetiden kan det være klientens egen samtidige fornyelse: familien står.
   const r3 = await form('/mcp/oauth/token', { grant_type: 'refresh_token', refresh_token: c.refresh, client_id: c.clientId });
   eq(r3.body.error, 'invalid_grant', 'ingen nye tokener');
-  assert(!(await tool(r2.body.access_token, 'get_overview')).isError, 'det brukte paret virker fortsatt');
+  assert(virker(await tool(r2.body.access_token, 'get_overview')), 'det brukte paret virker fortsatt');
   // Etter nådetiden er det gjenbruk: hele familien trekkes.
   await sql`update public.mcp_tokens set used_at = now() - interval '5 minutes' where hash = ${await sha256Hex(c.refresh)}`;
   const r4 = await form('/mcp/oauth/token', { grant_type: 'refresh_token', refresh_token: c.refresh, client_id: c.clientId });
@@ -377,9 +379,17 @@ Deno.test('takt: den samlede grensen virker, og ingen avsenderverdi («*», teks
     for (const v of ['*', '*', 'auth-all', '*', '*']) ut.push((await hit({ 'cf-connecting-ip': `10.70.${r}.1`, 'x-vercel-forwarded-for': v })).status);
     eq(ut, [302, 302, 429, 429, 429], 'stoppet på forbindelsen (som da også er den påståtte)');
     assert(await n() <= 2, 'den samlede er ikke fylt av én avsender: ' + await n());
+    // Det egentlige angrepet: én forbindelse roterer gyldige påståtte adresser, en annen
+    // sender rare verdier. Hver forbindelse bidrar høyst sitt eget tak til den samlede.
+    await sql`delete from public.mcp_rate where key = ${await sha256Hex('mcp-rate:auth-all')}`;
+    for (let i = 1; i <= 10; i++) await hit({ 'cf-connecting-ip': `10.73.${r}.1`, 'x-vercel-forwarded-for': `203.0.113.${i}` });
+    const rare = ['2001:db8::1, 1.2.3.4', '::ffff:1.2.3.4', '  1.2.3.4  ', '9'.repeat(5000), '', '-all', ':', '.'.repeat(15)];
+    for (const v of rare) await hit({ 'cf-connecting-ip': `10.74.${r}.1`, 'x-vercel-forwarded-for': v });
+    assert(await n() <= 2 * LIMITS.auth.peer, 'to forbindelser fyller ikke den samlede: ' + await n());
+    await sql`delete from public.mcp_rate where key = ${await sha256Hex('mcp-rate:auth-all')}`;
     // Mange ulike avsendere: den samlede grensen slår inn for alle.
     const alle: number[] = [];
-    for (let i = 0; i < 6; i++) alle.push((await hit({ 'cf-connecting-ip': `10.71.${r}.${i}` })).status);
+    for (let i = 0; i <= LIMITS.auth.all!; i++) alle.push((await hit({ 'cf-connecting-ip': `10.71.${r}.${i}` })).status);
     eq(alle.filter((x) => x === 429).length >= 1, true, 'samlet grense: ' + alle);
     eq((await hit({ 'cf-connecting-ip': `10.72.${r}.1` })).status, 429, 'også en ny avsender stoppes når den samlede er full');
   } finally {
