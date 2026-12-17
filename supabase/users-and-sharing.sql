@@ -7479,8 +7479,8 @@ begin
   return new;
 end;
 $$;
-drop trigger if exists users_no_password on auth.users;
-create trigger users_no_password
+-- Én setning: ingen glipp uten trigger om opprettelsen feiler (PG14+).
+create or replace trigger users_no_password
   before insert or update of encrypted_password on auth.users
   for each row when (new.encrypted_password is not null and new.encrypted_password <> '')
   execute function public.auth_no_password();

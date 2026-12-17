@@ -170,12 +170,9 @@ skrives, og migreringen tømte dem som fantes. Supabase Auth har ingen egen
 bryter for passordinnlogging ved siden av e-postkodene, og API-et tar fortsatt
 imot `signUp({ password })`; uten triggeren kunne en eldre klient eller et
 direkte API-kall laget et passord som kunne gjettes. Smoke-testen sjekker at
-triggeren finnes og at ingen konto har et passord.
-
-Steget kom etter de nye innloggingsveiene, ikke samtidig: å tømme passordene
-kan ikke reverseres, og før kode på e-post, QR og passkey var bekreftet i drift
-og den nye Android-bundelen var ute, var passordet eneste vei inn for eldre
-apper.
+triggeren finnes og at ingen konto har et passord. Tømmingen rører bare
+hashen: e-post, metadata, økter og refresh-tokener står (låst av
+`supabase/tests/test-password-migration.sql`).
 
 ## Oppsettet i Supabase er kode
 

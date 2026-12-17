@@ -95,6 +95,7 @@ $PSQL -f tests/legacy-share-fixture.sql
 $PSQL -f users-and-sharing.sql
 $PSQL -f users-and-sharing.sql   # idempotens også på migreringen av gamle data
 $PSQL --no-psqlrc --echo-errors -f tests/test-list-share-migration.sql
+$PSQL --no-psqlrc --echo-errors -f tests/test-password-migration.sql
 # Også en oppgradert gammel database må tilfredsstille deploy-kontrakten.
 $PSQL --no-psqlrc --echo-errors -f smoke-test.sql
 
@@ -109,6 +110,7 @@ $PSQL -f tests/partial-migration-fixture.sql   # skru tilbake til mellomtilstand
 $PSQL -f users-and-sharing.sql                 # reparasjonen
 $PSQL -f users-and-sharing.sql                 # og den må fortsatt tåle re-kjøring
 $PSQL --no-psqlrc --echo-errors -f tests/test-list-share-migration.sql
+$PSQL --no-psqlrc --echo-errors -f tests/test-password-migration.sql
 $PSQL --no-psqlrc --echo-errors -f smoke-test.sql
 
 echo "✅ Alle SQL-tester grønne (roller, capabilities, mappeflytting, e-postvarsel,"

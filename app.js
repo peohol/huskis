@@ -26924,8 +26924,8 @@
        • «Logg inn med mobilen» — en QR-kode som en innlogget enhet skanner og
          godkjenner (`startQrLogin` her, `approveLogin` på den andre enheten).
 
-     Serveren nekter passord uansett (triggeren `users_no_password`), så det
-     finnes ingen vei tilbake til et passord gjennom en eldre klient. */
+     Serveren tømmer stille ethvert passord som skrives (triggeren
+     `users_no_password`), så en eldre klient kan ikke gi en konto et passord. */
   const authScreen = document.getElementById('auth-screen');
   const authForm = document.getElementById('auth-form');
   const authHeading = document.getElementById('auth-heading');

@@ -206,6 +206,22 @@ insert into auth.users (id, email) values
   ('01000000-3333-0000-0000-00000000000d', 'mig-y@example.com'),
   ('01000000-3333-0000-0000-00000000000e', 'mig-w@example.com'),
   ('01000000-3333-0000-0000-00000000000f', 'mig-z@example.com');
+-- ------------------------------------------------------------
+-- FASTE PASSORD fra før innloggingen ble passordløs (docs/innlogging.md):
+-- én konto med passordhash og en innlogget økt, én med NULL og én med ''.
+-- tests/test-password-migration.sql krever at migreringen tømmer bare
+-- hashen og lar alt annet stå.
+-- ------------------------------------------------------------
+insert into auth.users (id, email, raw_user_meta_data, encrypted_password) values
+  ('01000000-4444-0000-0000-0000000000a1', 'pw-hash@example.com', '{"display_name": "Hash"}',
+   '$2a$10$abcdefghijklmnopqrstuuABCDEFGHIJKLMNOPQRSTUVWXYZ01234'),
+  ('01000000-4444-0000-0000-0000000000a2', 'pw-null@example.com', '{"display_name": "Null"}', null),
+  ('01000000-4444-0000-0000-0000000000a3', 'pw-tom@example.com',  '{"display_name": "Tom"}',  '');
+insert into auth.sessions (id, user_id) values
+  ('01000000-4444-0000-0000-0000000000b1', '01000000-4444-0000-0000-0000000000a1');
+insert into auth.refresh_tokens (session_id, token) values
+  ('01000000-4444-0000-0000-0000000000b1', 'pw-hash-refresh');
+
 insert into public.profiles (id, email, display_name)
   select id, email, split_part(email, '@', 1) from auth.users;
 
