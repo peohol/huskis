@@ -27110,6 +27110,9 @@
     if (/already registered|already exists|user already/i.test(msg)) return tr('error.emailTaken');
     // Androids Credential Manager fant ingen passkey for Huskis på enheten.
     if (code === 'no_credential') return tr('error.passkeyNone');
+    // Androids egen begrunnelse (broen avviser med koden 'failed') vises med:
+    // uten den kan en feil som bare skjer på telefonen ikke forklares.
+    if (code === 'failed' && nativeShell) return tr('error.passkeyFailed') + ' ' + tr('error.passkeyDetail', { detail: msg });
     if (/passkey|webauthn|credential/i.test(code + ' ' + msg)) {
       return /not.?found|unknown/i.test(code + ' ' + msg) ? tr('error.passkeyUnknown') : tr('error.passkeyFailed');
     }
