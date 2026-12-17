@@ -58,9 +58,9 @@ window.HUSKIS_CONFIG = {
      passkeys er av i appen (ingen knapp, ingenting endret i Auth). Debug-APK-er
      signeres med en tilfeldig nøkkel og står aldri her. */
   androidPasskeyOrigins: [
-    // Upload-nøkkelen (huskis-upload, laget 2026-12-17): release-APK-en fra
-    // «Android release-AAB». SHA-256 7C:33:8E:2A:…:67:AE:BD.
-    'android:apk-key-hash:fDOOKuTvi0HdPPacSVbmfuidFl3TuIuB23Lhee5nrr0',
+    // Upload-nøkkelen (huskis-upload, laget 2026-12-17, byttet samme dag): release-APK-en fra
+    // «Android release-AAB». SHA-256 85:F1:82:D0:…:D9:DB:9E:E7.
+    'android:apk-key-hash:hfGC0PFZg7F6BJyHTL4TEdvhS12k-1Fn6Lk-VNnbnuc',
   ],
 
   pushPublicKey: 'BKPiCPrvTYHZFSlDf-RiaEvFpocXkk4BvsAMPRqgJpHzy96UZs-1b0KVFGndqnoVFc1-oonhHQqupdhw4bEbdvg',
