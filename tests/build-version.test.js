@@ -192,7 +192,9 @@ check('ingen tooling-filer noe sted i dist/ [' + (lekkasjer.join(', ') || 'ingen
    kildefil, hører den hjemme her. */
 const FASIT = ['index.html', 'version.json', 'favicon.svg', 'app.js', 'styles.css',
   'icons.js', 'i18n.js', 'theme.js', 'config.js', 'update-check.js', 'sw.js', 'assets', 'vendor',
-  'recipe-core.js', 'note-core.js', 'schedule-core.js', 'recipe-public.js', 'oppskrift.html'];
+  'recipe-core.js', 'note-core.js', 'schedule-core.js', 'recipe-public.js', 'oppskrift.html',
+  // assetlinks.json: app-nøklene som får bruke passkeys for huskis.no (docs/innlogging.md)
+  '.well-known'];
 const uventet = names.filter((n) => FASIT.indexOf(n) === -1);
 check('publiserer ingenting utenom kildekoden [' + (uventet.join(', ') || 'ingen') + ']',
   uventet.length === 0);
