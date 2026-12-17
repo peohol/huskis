@@ -26005,6 +26005,8 @@
 
   function aiActivityRowEl(a, now) {
     const li = document.createElement('li');
+    // Delvis angret: det som ble angret, er borte fra handlingen, resten kan fortsatt angres.
+    const partly = !a.undone_at && a.undo_state === 'partly_undone';
     li.className = 'device-row ai-activity-row' + (a.undone_at ? ' is-undone' : '');
     const text = document.createElement('div');
     text.className = 'device-text';
@@ -26040,8 +26042,8 @@
     const at = Date.parse(a.created_at);
     // Uten tilkobling er det brukeren selv (angret fra appen).
     const who = a.grant_id ? (a.client_label || tr('ai.unnamed')) : tr('ai.you');
-    meta.textContent = a.undone_at ? tr('ai.undoneMeta', { who, when: fmtTimeRelDay(msTimeValue(at), now) })
-      : tr('ai.actMeta', { who, when: fmtTimeRelDay(msTimeValue(at), now) });
+    const when = fmtTimeRelDay(msTimeValue(at), now);
+    meta.textContent = tr(a.undone_at ? 'ai.undoneMeta' : partly ? 'ai.partlyUndoneMeta' : 'ai.actMeta', { who, when });
     meta.title = fmtTimeFull(msTimeValue(at));
     text.appendChild(meta);
     li.appendChild(text);
@@ -26082,6 +26084,9 @@
           danger: true,
         });
         if (ok) return undoAiActivity(a, partial, btn, true);
+      } else if (body.error === 'undo_conflict' && (partial || (body.details && body.details.nothing_undone))) {
+        // Ingenting kunne angres: handlingen står urørt og kan angres senere.
+        showToast(tr('ai.undoNothing'));
       } else if (body.error === 'undo_conflict') {
         const n = ((body.details && body.details.conflicts) || []).length;
         const ok = await askConfirm({
@@ -26091,13 +26096,14 @@
         });
         if (ok) return undoAiActivity(a, true, btn, confirmPurge);
       } else {
-        showToast(body.error === 'already_undone' ? tr('ai.alreadyUndone') : tr('ai.undoFailed'));
+        showToast(body.error === 'already_undone' ? tr('ai.alreadyUndone')
+          : body.error === 'already_reverted' ? tr('ai.alreadyReverted') : tr('ai.undoFailed'));
       }
       if (btn) btn.disabled = false;
       await loadAi();
       return;
     }
-    showToast(data && data.conflicts && data.conflicts.length ? tr('ai.undonePartly') : tr('ai.undone'));
+    showToast(data && (data.state === 'partly_undone' || (data.conflicts && data.conflicts.length)) ? tr('ai.undonePartly') : tr('ai.undone'));
     // Endringen kommer inn med neste synk-runde; hent den nå i stedet for å vente.
     scheduleCloud(0);
     await loadAi();

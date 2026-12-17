@@ -5,7 +5,7 @@ import type { Obj, Row } from '../model.ts';
 import { fail } from '../util.ts';
 import { flatOfMarkdown, fromFlat, loadNote, toFlat, writeNote } from '../notes.ts';
 import {
-  cleanName, CONFIRM, confirmRisks, deletionRisk, exposure, ID, MAX_BATCH, mutating, need, normText, POSITION, posIn, REQUEST_ID, resolvePref, siblings,
+  cleanName, CONFIRM, confirmRisks, deletionRisk, needOps, exposure, ID, MAX_BATCH, mutating, need, normText, POSITION, posIn, REQUEST_ID, resolvePref, siblings,
 } from './common.ts';
 import { addItem, dissolveCategory } from './lists.ts';
 
@@ -78,6 +78,12 @@ const manageIdeas: ToolDef = {
     const deletion = deletionRisk(m0,
       pick((op) => op.op === 'delete' || ((op.op === 'transfer_to_list' || op.op === 'transfer_to_note') && !op.keep)),
       pick((op) => op.op === 'dissolve_category'));
+    // Fullmaktene først: et ja skal aldri bes om for noe tilkoblingen ikke får gjøre.
+    needOps(ctx, a.operations, { add: 'create', add_category: 'create', update: 'edit', move: 'edit', delete: 'delete', dissolve_category: 'edit', transfer_to_list: 'create' });
+    for (const op of a.operations) {
+      if (op.op === 'transfer_to_note') ctx.need(op.note_id ? 'edit' : 'create');
+      if ((op.op === 'transfer_to_list' || op.op === 'transfer_to_note') && !op.keep) ctx.need('delete');
+    }
     const c = await confirmRisks(ctx, a.operations, risky, deletion);
     if (c) return c;
     const out: Row[] = [];

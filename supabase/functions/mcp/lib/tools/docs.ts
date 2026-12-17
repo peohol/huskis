@@ -15,10 +15,14 @@ const REVISION = {
   description: 'Valgfri vern mot å overskrive nyere endringer: revision fra get_content. Er notatet/oppskriften endret siden, avvises kallet; hent på nytt og prøv igjen.',
 };
 
-function checkRevision(o: Obj, rev: unknown) {
+/**
+ * `cur` er raden LÅST og lest i dette kallet (`w.lock`), ikke lesemodellen:
+ * en endring som kom mellom oppslaget og låsen, skal også stoppe kallet.
+ */
+function checkRevision(o: Obj, cur: Row, rev: unknown) {
   if (rev === undefined || rev === null || rev === '') return;
-  if (String(rev) !== String(o.row.ts)) {
-    fail('stale', `«${o.name}» er endret siden du leste det. Hent det på nytt med get_content og gjør endringen mot den nye versjonen.`, { current_revision: String(o.row.ts) });
+  if (String(rev) !== String(cur.ts)) {
+    fail('stale', `«${o.name}» er endret siden du leste det. Hent det på nytt med get_content og gjør endringen mot den nye versjonen.`, { current_revision: String(cur.ts) });
   }
 }
 
@@ -101,8 +105,8 @@ const editNote: ToolDef = {
   async run(ctx, a) {
     const m = await ctx.model();
     const o = need(m, a.id, ['note']);
-    checkRevision(o, a.revision);
     const cur = await ctx.w.lock('note', o.id);
+    checkRevision(o, cur, a.revision);
     const title = a.title !== undefined ? cleanName(a.title, 'Tittelen', 300) : undefined;
     if (a.mode === 'rename') {
       if (title === undefined) fail('invalid', 'rename krever title.');
@@ -287,8 +291,8 @@ const editRecipe: ToolDef = {
   async run(ctx, a) {
     const m = await ctx.model();
     const o = need(m, a.id, ['recipe']);
-    checkRevision(o, a.revision);
     const cur = await ctx.w.lock('note', o.id);
+    checkRevision(o, cur, a.revision);
     const doc = R.sanitizeRecipe(cur.recipe);
     let title: string | undefined;
     const secOf = (id: string): 'ing' | 'step' => {

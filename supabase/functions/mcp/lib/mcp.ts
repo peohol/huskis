@@ -219,7 +219,15 @@ export async function callTool(def: ToolDef, args: Row, tokenHash: string, iss: 
           : await t`select key, result from public.mcp_request_log
                      where grant_id = ${grant.id} and created_at > now() - make_interval(secs => ${AUTO_DEDUPE_S})
                      order by created_at desc limit 1`;
-        if (prev[0] && prev[0].key === key) return toolResult(await replay(t, grant, prev[0].result));
+        if (prev[0] && prev[0].key === key) {
+          // Er handlingen angret siden (i appen eller med undo_agent_action),
+          // gjelder ikke den automatiske sammenslåingen: et likt kall er da en
+          // ny, tilsiktet handling. En request_id gir aldri en ny endring, men
+          // svaret sier at den er angret. Delvis angret: heller ikke gjort på
+          // nytt automatisk — det som står igjen, ville blitt dobbelt.
+          const undo = await undoState(t, grant, prev[0].result);
+          if (rid || undo !== 'undone') return toolResult(await replay(t, grant, iss, prev[0].result, undo));
+        }
       }
 
       // Selve verktøyet kjøres i et SAVEPOINT og SOM brukeren. ALLE spørringene
@@ -272,13 +280,34 @@ export async function callTool(def: ToolDef, args: Row, tokenHash: string, iss: 
   }
 }
 
-/** Svaret på et gjentatt kall: hva aktiviteten gjorde, slik den står nå (navn på det som er slettet for godt, er borte). */
-async function replay(t: Sql, grant: Grant, ref: Row): Promise<Row> {
-  const out: Row = { deduplicated: true, message: 'Dette kallet er allerede utført; det ble ikke gjort på nytt.' };
+/** Er aktiviteten et gjentatt kall peker på, angret siden — helt eller delvis? */
+async function undoState(t: Sql, grant: Grant, ref: Row): Promise<'undone' | 'partly_undone' | null> {
+  if (!ref?.activity_id) return null;
+  const r = (await t`select a.undone_at is not null as undone,
+                            exists (select 1 from public.mcp_activity u where u.undo_of = a.id) as touched
+                       from public.mcp_activity a where a.id = ${ref.activity_id} and a.grant_id = ${grant.id}`)[0];
+  return !r ? null : r.undone ? 'undone' : r.touched ? 'partly_undone' : null;
+}
+
+const REPLAY_MSG = {
+  done: 'Dette kallet er allerede utført; det ble ikke gjort på nytt.',
+  undone: 'Dette kallet ble utført, men er siden angret, så endringen gjelder ikke lenger. Det ble ikke gjort på nytt. Vil brukeren ha endringen igjen, send kallet med en ny request_id.',
+  partly_undone: 'Dette kallet ble utført, men er siden delvis angret. Det ble ikke gjort på nytt. Hent innholdet med get_content og gjør bare det som mangler (med en ny request_id), så ingenting blir dobbelt.',
+};
+
+/**
+ * Svaret på et gjentatt kall: hva aktiviteten gjorde, slik den står nå. Bare
+ * objekter tilkoblingen ser NÅ (avgrensning og fullmakter kan ha endret seg),
+ * og aldri tekst — navn på det som er slettet for godt, er uansett borte.
+ */
+async function replay(t: Sql, grant: Grant, iss: string, ref: Row, undo: 'undone' | 'partly_undone' | null): Promise<Row> {
+  const out: Row = { deduplicated: true, message: REPLAY_MSG[undo || 'done'], ...(undo ? { undo_state: undo } : {}) };
   if (!ref?.activity_id) return { ...out, changes: 0 };
   const a = (await t`select id, objects from public.mcp_activity where id = ${ref.activity_id} and grant_id = ${grant.id}`)[0];
   if (!a) return out;
-  return { ...out, activity_id: a.id, objects: (a.objects || []).map((o: Row) => ({ id: o.id, type: o.type, role: o.role })) };
+  const m = await t.savepoint((sp: Sql) => asUser(sp, grant.user_id, () => loadModel(sp, grant, iss)));
+  return { ...out, activity_id: a.id,
+    objects: (a.objects || []).filter((o: Row) => m.get(o.id)).map((o: Row) => ({ id: o.id, type: o.type, role: o.role })) };
 }
 
 class NeedsConfirmation extends Error {

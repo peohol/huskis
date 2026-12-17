@@ -18,7 +18,9 @@
        kokebok, idékategori og tidssone), delte mapper er med, en plassering
        som er borte vises som det, og valget lagres og nullstilles på serveren.
     5. Aktiviteten: radene vises, objektlenkene navigerer, «Angre» angrer, og
-       en konflikt spør før resten angres. Det brukeren selv angret, står som «Du».
+       en konflikt spør før resten angres; det som står igjen etter en delvis
+       angring, kan angres senere, og «ingenting kunne angres» sies tydelig.
+       Det brukeren selv angret, står som «Du».
     6. `?open=<type>:<id>` (lenkene i assistentenes svar) navigerer til lister,
        notater og oppskrifter; et slettet objekt eller et uten tilgang gir en
        melding og ingen feil; uten innlogging ventes det på innloggingen.
@@ -41,13 +43,13 @@ const U = () => 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
 function seed() {
   const uid = U(), UA = U(), UB = U(), GA = U(), LA = U(), IA = U(), REQ = U(), REQ2 = U(), GR = U(), A1 = U(), A2 = U();
   // Delt med meg: Olas mappe med en liste; egne bokhyller, kokebok og idékategori.
-  const OLA = U(), UO = U(), GF = U(), LF = U(), NP = U(), NF = U(), N1 = U(), KB = U(), KC = U(), R1 = U(), IC = U(), A3 = U(), A4 = U();
+  const OLA = U(), UO = U(), GF = U(), LF = U(), NP = U(), NF = U(), N1 = U(), KB = U(), KC = U(), R1 = U(), IC = U(), A3 = U(), A4 = U(), A5 = U();
   const base = (x) => Object.assign({ trashed: false, locked: false, unlocked: false, invite_policy: 'inherit',
     collapsed: false, is_cat: false, cat_id: null, ts: 1, org: 'a', pos: 0, pos_ts: 1, pos_org: 'a' }, x);
   const now = Date.now();
   const iso = (ms) => new Date(ms).toISOString();
   return {
-    uid, ids: { UA, UB, GA, LA, IA, REQ, REQ2, GR, A1, A2, A4, GF, LF, NP, NF, N1, KB, KC, R1, IC },
+    uid, ids: { UA, UB, GA, LA, IA, REQ, REQ2, GR, A1, A2, A4, A5, GF, LF, NP, NF, N1, KB, KC, R1, IC },
     db: {
       _rolesBackfilled: true,
       profiles: [{ id: uid, email: 'k@x.no', display_name: 'Kari', user_metadata: {} },
@@ -104,6 +106,10 @@ function seed() {
           // Brukeren angret selv fra appen: ingen tilkobling.
           { id: A3, user_id: uid, grant_id: null, client_label: '', tool: 'undo', summary: { verb: 'undo', n: 1 },
             objects: [], undo: null, undo_of: A2, created_at: iso(now - 1800000) },
+          // Alt er endret igjen siden: ingenting kan angres, heller ikke delvis.
+          { id: A5, user_id: uid, grant_id: GR, client_label: 'Claude', tool: 'manage_list_items', summary: { verb: 'manage_list_items', n: 1 },
+            objects: [{ id: IA, type: 'item', name: 'brød', role: 'changed' }], undo: { entries: [{ op: 'update' }] },
+            mock_conflict: [{ id: IA, reason: 'changed_since' }], mock_stuck: true, created_at: iso(now - 3000000) },
         ],
       },
     },
@@ -260,8 +266,9 @@ async function run(navn, viewport, mobil) {
 
   // ---- 5. aktivitet + angring ----
   const acts = await p.$$eval('#ai-activity-list .ai-activity-row', (els) => els.map((e) => e.textContent));
-  log(tag('aktiviteten vises'), acts.length === 4 && /Endret punkter/.test(acts[0]) && /melk/.test(acts[0]), acts.join(' | '));
+  log(tag('aktiviteten vises'), acts.length === 5 && /Endret punkter/.test(acts[0]) && /melk/.test(acts[0]), acts.join(' | '));
   log(tag('det brukeren selv angret, står som «Du»'), /^Angret.*Du, /.test(acts[2]) && !/KI-assistent/.test(acts[2]), acts[2]);
+  log(tag('en delvis angret handling står som «delvis angret» og kan angres videre'), /delvis angret/.test(acts[1]) && /Angre/.test(acts[1]), acts[1]);
   // Søppelkassen tømmes straks: angringen sletter for godt og spør først.
   await p.evaluate((id) => {
     const db = window.HK_MOCK._loadDB();
@@ -282,7 +289,7 @@ async function run(navn, viewport, mobil) {
     delete db.profiles.find((x) => x.id === id).user_metadata.trash_retention;
     window.HK_MOCK._saveDB(db);
   }, s.uid);
-  await p.locator('#ai-activity-list .ai-activity-row', { hasText: 'Endret punkter' }).locator('button', { hasText: 'Angre' }).click();
+  await p.locator('#ai-activity-list .ai-activity-row', { hasText: 'melk' }).locator('button', { hasText: 'Angre' }).click();
   // A4 er allerede angret over: vent på akkurat denne handlingen, ikke en hvilken som helst angret rad.
   await p.waitForFunction((id) => window.HK_MOCK._loadDB().mcp.activity.find((x) => x.id === id).undone_at, s.ids.A1, { timeout: 5000 });
   await p.waitForFunction(() => document.querySelectorAll('#ai-activity-list .ai-activity-row.is-undone').length >= 2, null, { timeout: 5000 });
@@ -294,8 +301,17 @@ async function run(navn, viewport, mobil) {
   const ct = await p.textContent('#confirm-title');
   log(tag('konflikt spør før resten angres'), /endret siden/.test(ct), ct);
   await p.click('#confirm-ok');
-  await p.waitForFunction((id) => window.HK_MOCK._loadDB().mcp.activity.find((x) => x.id === id).undone_at, s.ids.A2, { timeout: 5000 });
-  log(tag('delvis angring gjennomført'), true);
+  await p.waitForFunction((id) => window.HK_MOCK._loadDB().mcp.activity.filter((x) => x.undo_of === id).length === 2, s.ids.A2, { timeout: 5000 });
+  m = await mcpDb(p);
+  log(tag('delvis angring: resten står igjen og kan angres senere'), !m.activity.find((x) => x.id === s.ids.A2).undone_at);
+  // Ingenting kan angres: en tydelig melding, og ingenting registreres.
+  await p.locator('#ai-activity-list .ai-activity-row', { hasText: 'brød' }).locator('button', { hasText: 'Angre' }).click();
+  await p.waitForSelector('#confirm-modal:not([hidden])', { timeout: 5000 });
+  await p.click('#confirm-ok');
+  await p.waitForFunction(() => /Ingenting kunne angres/.test(document.querySelector('#toast')?.textContent || ''), null, { timeout: 5000 });
+  m = await mcpDb(p);
+  log(tag('ingenting angret: meldingen sier det, og ingenting registreres'),
+    !m.activity.find((x) => x.id === s.ids.A5).undone_at && !m.activity.some((x) => x.undo_of === s.ids.A5));
 
   // Frakobling.
   await p.locator('#ai-grant-list .ai-grant-row', { hasText: 'Claude' }).locator('button', { hasText: 'Koble fra' }).click();

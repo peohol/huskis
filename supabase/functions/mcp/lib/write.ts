@@ -53,8 +53,8 @@ export type UndoEntry =
   | { op: 'update'; table: Table; id: string; reg: 'content' | 'pos' | 'lab'; before: Row; ts: number; org: string; kids?: string[] }
   | { op: 'note_version'; id: string; version: string | null; upds: string[]; ts: number; org: string }
   | { op: 'link'; action: 'insert' | 'delete'; row: Row }
-  /** En påminnelse (tools/reminders.ts): `before` er innstillingene før (null = agenten laget den), `ts` stempelet agenten etterlot (null = agenten slettet den). */
-  | { op: 'reminder'; id: string; obj: string; objType: string; before: Row | null; ts: number | null }
+  /** En påminnelse (tools/reminders.ts): `before` er innstillingene før (null = agenten laget den), `ts` stempelet agenten etterlot (null = agenten slettet den), `others` de andre påminnelsene på objektet da den ble slettet. */
+  | { op: 'reminder'; id: string; obj: string; objType: string; before: Row | null; ts: number | null; others?: string[] }
   | { op: 'irreversible'; reason: string };
 
 export type Touched = { id: string; table: Table; name: string; role: string };

@@ -3,12 +3,12 @@ import type { ToolDef } from '../mcp.ts';
 import type { Row } from '../model.ts';
 import { undoActivity } from '../activity.ts';
 import { fail, isUuid, ToolError } from '../util.ts';
-import { CONFIRM, confirmRisks, getPrefs, mutating, need, PREF_LABEL, PREF_TYPES, REQUEST_ID } from './common.ts';
+import { CONFIRM, confirmRisks, mutating, need, PREF_LABEL, PREF_TYPES, prefRefs, REQUEST_ID, sharedLoss } from './common.ts';
 
 const undo: ToolDef = {
   name: 'undo_agent_action',
   title: 'Angre en agenthandling',
-  description: 'Angrer en hel handling DENNE tilkoblingen har gjort (alt det ene verktøykallet endret), innenfor tilkoblingens nåværende fullmakter og avgrensning. Uten activity_id gjelder det den siste handlingen; kan den ikke angres (for eksempel en sletting for godt), angres ingenting. Kan angringen slette noe for godt (brukerens søppelkasse tømmes straks), kreves bekreftelse. Har brukeren eller andre endret det samme siden, angres ingenting og du får en liste over konfliktene; partial: true angrer da det som går.',
+  description: 'Angrer en hel handling DENNE tilkoblingen har gjort (alt det ene verktøykallet endret), innenfor tilkoblingens nåværende fullmakter og avgrensning. Uten activity_id gjelder det den siste handlingen; kan den ikke angres (for eksempel en sletting for godt), angres ingenting. Kan angringen slette noe for godt (brukerens søppelkasse tømmes straks), kreves bekreftelse. Har brukeren eller andre endret det samme siden, angres ingenting og du får en liste over konfliktene; partial: true angrer da det som går, og resten står igjen og kan angres senere (state: partly_undone, remaining). Kan ingenting angres, endres ingenting.',
   inputSchema: {
     type: 'object',
     properties: { activity_id: { type: 'string' }, partial: { type: 'boolean' }, confirm_token: CONFIRM, request_id: REQUEST_ID },
@@ -41,7 +41,11 @@ const undo: ToolDef = {
       ctx.need(entries.length && entries.every((e) => e.op === 'reminder') ? 'reminders' : 'edit');
     }
     const m = await ctx.model();
-    const guard = { need: (p: string) => ctx.need(p), sees: (oid: string) => !!m.get(oid) };
+    const guard = {
+      need: (p: string) => ctx.need(p),
+      sees: (oid: string) => !!m.get(oid),
+      sharedLoss: (ids: string[]) => sharedLoss(m, ids.map((x) => m.objs.get(x)).filter(Boolean) as never),
+    };
     // Angringen gjør selv rollebyttet til brukeren og fører sin egen aktivitetsrad.
     const run = (allowPurge: boolean) => ctx.system(() => undoActivity(ctx.t, ctx.uid, id, {
       partial: !!a.partial, grantId: ctx.grant.id, label: ctx.grant.label, guard, allowPurge }));
@@ -49,9 +53,12 @@ const undo: ToolDef = {
     try {
       out = await run(false);
     } catch (e) {
-      // Angringen ville slettet for godt (søppelkassen tømmes straks): brukerens ja først.
+      // Angringen ville slettet for godt (søppelkassen tømmes straks) eller
+      // fått noe delt til å forsvinne for andre: brukerens ja først. Spørsmålet
+      // kommer bare når angringen ellers ville lykkes.
       if (!(e instanceof ToolError && e.code === 'purge_confirm')) throw e;
-      await confirmRisks(ctx, { undo: id, partial: !!a.partial }, [], { reasons: [e.message], retention_seconds: e.details?.retention_seconds });
+      await confirmRisks(ctx, { undo: id, partial: !!a.partial }, [],
+        { reasons: e.details?.reasons || [e.message], retention_seconds: e.details?.retention_seconds });
       out = await run(true);
     }
     ctx.refresh();
@@ -82,14 +89,15 @@ const prefs: ToolDef = {
     }
     if (a.time_zone !== undefined) patch.tz = a.time_zone;
     if (!Object.keys(patch).length) fail('invalid', 'Ingenting å endre.');
-    const before = await getPrefs(ctx);
+    const before = await prefRefs(ctx, m);
     try {
       await ctx.w.safe((s) => s`select public.mcp_prefs_set(${patch}::jsonb)`);
     } catch (e) {
       fail('invalid', String((e as Error).message).slice(0, 160));
     }
-    // Innstillinger er ikke innhold: ingen aktivitetsrad, men svaret viser før og etter.
-    return { before, after: await getPrefs(ctx) };
+    // Innstillinger er ikke innhold: ingen aktivitetsrad, men svaret viser før
+    // og etter — bare det tilkoblingen ser (en plassering utenfor er «utilgjengelig»).
+    return { before, after: await prefRefs(ctx, m) };
   },
 };
 
