@@ -90,7 +90,7 @@ bare når FIRE steder er enige om nøkkelen, og **`androidPasskeyOrigins` i
 |---|---|---|
 | `config.js` | `androidPasskeyOrigins` | lista over godkjente app-nøkler |
 | Auth-oppsettet | `webauthn_rp_origins` | Supabase godtar signaturen |
-| `.well-known/assetlinks.json` på huskis.no | `get_login_creds` for `no.huskis.app` med sertifikatets SHA-256 | Android utleverer passkeyen for `huskis.no` til appen |
+| `.well-known/assetlinks.json` på huskis.no | `get_login_creds` OG `handle_all_urls` for `no.huskis.app` med sertifikatets SHA-256 | Android utleverer passkeyen for `huskis.no` til appen. Play-tjenestene validerer RP ID mot `handle_all_urls`; uten den: «RP ID cannot be validated». Relasjonen åpner ingen lenker i appen så lenge manifestet ikke har et App Link-filter |
 | appen | `info().origin` står i lista | ellers ingen knapp |
 
 `tests/android-passkey.test.js` holder de fire like, og regner originet mot en

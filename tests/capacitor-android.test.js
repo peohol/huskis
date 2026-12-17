@@ -2613,11 +2613,13 @@ const nettFiltre = intentFiltre.filter(({ blokk }) =>
   xmlAttr('<data\\b[^>]*android:scheme', 'https?').test(blokk));
 const harFilter = nettFiltre.length > 0;
 const filterSteder = [...new Set(nettFiltre.map((f) => f.fil))].join(', ');
-/* Fila kan finnes uten App Links: passkeys i appen trenger en
-   `get_login_creds`-oppføring i den samme fila (docs/innlogging.md, voktet i
-   tests/android-passkey.test.js). Det som må komme SAMMEN med intent-filteret,
-   er App Link-relasjonen `handle_all_urls` for appens egen applicationId —
-   det er den Android verifiserer filteret mot. */
+/* Fila kan finnes uten App Links: passkeys i appen trenger oppføringen
+   (docs/innlogging.md, voktet i tests/android-passkey.test.js), og Google
+   Play-tjenestene krever der `handle_all_urls` ved siden av `get_login_creds`.
+   Relasjonen alene gjør ingenting uten et intent-filter med autoVerify. Det
+   som gjelder, er derfor bare den ene retningen: et http(s)-intent-filter
+   krever App Link-relasjonen for appens egen applicationId — det er den
+   Android verifiserer filteret mot. */
 const harStatement = finnes(STATEMENT);
 const HANDLE_ALL = 'delegate_permission/common.handle_all_urls';
 const statementOppf = (function () {
@@ -2628,13 +2630,11 @@ const erVår = (o) => !!(o && o.target && o.target.namespace === 'android_app'
   && o.target.package_name === cfg.appId);
 const harAppLinkStatement = statementOppf.some((o) => erVår(o)
   && Array.isArray(o.relation) && o.relation.indexOf(HANDLE_ALL) > -1);
-check('App Links: manifestet og App Link-oppføringen i assetlinks.json innføres SAMMEN — eller ingen av dem',
-  harFilter === harAppLinkStatement,
-  harFilter === harAppLinkStatement
-    ? (harFilter ? nettFiltre.length + ' http(s)-intent-filter + ' + HANDLE_ALL + ' i ' + STATEMENT
-      : 'ingen av halvdelene — App Links er ikke innført (docs/mobilapp-plan.md, fase 3)')
-    : (harFilter ? nettFiltre.length + ' http(s)-intent-filter, men ingen ' + HANDLE_ALL + ' i ' + STATEMENT
-      : STATEMENT + ' har ' + HANDLE_ALL + ', men manifestet har ikke noe http(s)-intent-filter'));
+check('App Links: et http(s)-intent-filter i manifestet har App Link-oppføringen i assetlinks.json',
+  !harFilter || harAppLinkStatement,
+  harFilter
+    ? nettFiltre.length + ' http(s)-intent-filter, ' + (harAppLinkStatement ? 'med ' : 'men ingen ') + HANDLE_ALL + ' i ' + STATEMENT
+    : 'ingen http(s)-intent-filter — App Links er ikke innført (docs/mobilapp-plan.md, fase 3)');
 /* Verten i statementet og verten i filteret er den samme ene: det kanoniske
    originet. Verdien utledes av config.js, som alt annet her. */
 const kanoniskVert = (function () {
