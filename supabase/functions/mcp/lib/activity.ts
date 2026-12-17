@@ -69,6 +69,8 @@ export async function undoActivity(t: Sql, uid: string, activityId: string,
   if (a.undo_of) throw new ToolError('not_undoable', 'En angring kan ikke angres herfra. Gjør endringen på nytt i stedet.');
   if (!a.undo?.entries?.length) throw new ToolError('not_undoable', 'Denne handlingen kan ikke angres automatisk (for eksempel noe som er slettet for godt, eller en flytting som laget nye kopier).');
 
+  // Nøkkelen tas før oppføringene kan endres underveis (gjenskapte påminnelser).
+  const undoKey = stableJson(a.undo);
   const orig: UndoEntry[] = a.undo.entries;
   // Nyeste først; `k` er plassen i handlingens egne angredata.
   const entries = orig.map((e, k) => ({ e: e as Row, k })).reverse();
@@ -155,7 +157,13 @@ export async function undoActivity(t: Sql, uid: string, activityId: string,
           continue;
         }
         if (e.op === 'reminder') {
-          const r = await undoReminder(w, e);
+          // En påminnelse som lages på nytt, får ny id. De andre oppføringene
+          // som kjente den gamle, skal kjenne den nye, så angringens egne
+          // gjenskapinger ikke ser ut som brukerens erstatninger — heller ikke
+          // i resten som står igjen etter en delvis angring.
+          const r = await undoReminder(w, e, (newId) => {
+            for (const x of orig) if (x.op === 'reminder' && Array.isArray(x.others) && x.others.includes(e.id)) x.others.push(newId);
+          });
           if (r === 'ok') { settled.add(k); done++; } else conflicts.push({ id: e.obj, reason: r });
           continue;
         }
@@ -248,7 +256,7 @@ export async function undoActivity(t: Sql, uid: string, activityId: string,
   // arbeidet (noe slettet for godt, eller en angring som kom før), gjelder
   // ikke denne angringen — alt rulles tilbake.
   const fresh = (await t`select undo, undone_at from public.mcp_activity where id = ${a.id} for update`)[0];
-  if (!fresh || fresh.undone_at || stableJson(fresh.undo) !== stableJson(a.undo)) {
+  if (!fresh || fresh.undone_at || stableJson(fresh.undo) !== undoKey) {
     throw new ToolError('busy', 'Handlingen ble endret mens den ble angret. Ingenting ble angret; prøv igjen.');
   }
   const remaining = orig.filter((_, k) => !settled.has(k));
@@ -352,7 +360,7 @@ const usedUp = (s: Row | null | undefined) => s?.snoozeMs != null && Number(s.sn
  * som allerede har ringt, til å ringe én gang til. Svarer `ok` eller grunnen
  * til konflikten; ved konflikt er ingenting endret.
  */
-async function undoReminder(w: Writer, e: Row): Promise<string> {
+async function undoReminder(w: Writer, e: Row, recreated: (newId: string) => void): Promise<string> {
   const b = e.before as Row | null;
   const future = (ms: unknown) => ms != null && Number(ms) > Date.now() ? Number(ms) : null;
   // Prøven gjøres i et eget savepoint, så en konflikt som først viser seg
@@ -360,6 +368,7 @@ async function undoReminder(w: Writer, e: Row): Promise<string> {
   const res = await w.t.savepoint(async (sp: Sql) => {
     const ws = new Writer(sp, w.uid, w.org);
     let cur: Row | undefined;
+    let newId: string | null = null;
     if (e.ts === null) {
       if (Array.isArray(e.others)) {
         const known = new Set(e.others.map(String));
@@ -369,6 +378,7 @@ async function undoReminder(w: Writer, e: Row): Promise<string> {
       const id = crypto.randomUUID();
       cur = (await upsertReminder(ws, id, e.objType, e.obj, b as never)).reminder;
       if (future(b!.snoozeMs)) cur = (await snoozeReminder(ws, id, future(b!.snoozeMs))).reminder;
+      newId = id;
     } else {
       // Låst før stempelet sjekkes: en samtidig endring fra brukeren kan ikke smette imellom.
       const was = await lockedReminder(ws, e.id, e.objType, e.obj);
@@ -376,7 +386,7 @@ async function undoReminder(w: Writer, e: Row): Promise<string> {
       cur = was;
       if (!b) {
         await deleteReminder(ws, e.id);
-        return { name: was.name };
+        return { name: was.name, newId: null };
       }
       const same = ['anchor', 'at', 'offsetMin', 'clock'].every((k) => (cur![k] ?? null) === (b[k] ?? null));
       if (!same) cur = (await upsertReminder(ws, e.id, e.objType, e.obj, b as never)).reminder;
@@ -388,12 +398,13 @@ async function undoReminder(w: Writer, e: Row): Promise<string> {
       if ((usedUp(b) || usedUp(was)) && cur!.willFire) throw new Refire();
     }
     if (e.ts === null && usedUp(b) && cur!.willFire) throw new Refire();
-    return { name: cur?.name ?? '' };
+    return { name: cur?.name ?? '', newId };
   }).catch((err: unknown) => {
     if (err instanceof Refire) return 'already_fired';
     throw err;
   });
   if (typeof res === 'string') return res;
+  if (res.newId) recreated(res.newId);
   const table = e.objType === 'card' ? 'card' : 'item';
   w.touch(table, e.obj, res.name, 'reminder_restored');
   return 'ok';

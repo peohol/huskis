@@ -268,4 +268,16 @@ Deno.test('påminnelser: klokkeslettet 24:00 avvises', opts, async () => {
   eq((await tool(c.access, 'get_reminders', { target_id: tannlege })).reminders.length, 0, 'ingenting lagret');
 });
 
+Deno.test('påminnelser: to slettet i samme kall angres samlet — angringens egne gjenskapinger er ikke «erstattet»', opts, async () => {
+  const { c, tannlege } = await oppsett('pm-to');
+  const a = (await sett(c.access, { target_id: tannlege, relative_to: 'due', minutes_before: 30 })).results[0].id;
+  const b = (await sett(c.access, { target_id: tannlege, relative_to: 'due', minutes_before: 60 })).results[0].id;
+  const del = await tool(c.access, 'manage_reminders', { operations: [{ op: 'delete', reminder_id: a }, { op: 'delete', reminder_id: b }] });
+  assert(!del.isError, json(del));
+  const und = await tool(c.access, 'undo_agent_action', { activity_id: del.activity_id });
+  assert(!und.isError && und.state === 'undone' && und.undone === 2, 'begge angres: ' + json(und));
+  eq((await tool(c.access, 'get_reminders', { target_id: tannlege })).reminders.map((r: any) => r.next_local).sort(),
+    ['2030-03-10T11:00', '2030-03-10T11:30'], 'begge tilbake');
+});
+
 Deno.test('rydd', opts, async () => { await closeDb(); await sql.end(); });
