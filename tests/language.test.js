@@ -132,9 +132,9 @@ async function run(label, viewport, mobile) {
     stored: localStorage.getItem('huskis-lang'),
   }));
   log('2: innloggingen er engelsk etter byttet',
-    authEn.heading === 'Sign in' && authEn.submit === 'Sign in' &&
+    authEn.heading === 'Sign in' && authEn.submit === 'Email me a code' &&
     authEn.email === 'you@example.com' &&
-    authEn.links.join('|') === 'New here? Create an account|Forgot your password?',
+    authEn.links.join('|') === 'New here? Create an account',
     JSON.stringify(authEn));
   log('2: valget er lagret på enheten', authEn.stored === 'en', String(authEn.stored));
 

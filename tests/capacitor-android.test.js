@@ -1727,7 +1727,7 @@ const UT_MØNSTRE = [
   /* Vendor-API-er som NAVIGERER for oss. supabase-js sender nettleseren til
      leverandøren med `location.assign()` inne i biblioteket, så kallstedet
      her har ingen navigasjon å se — men appen forlater WebView-en like fullt.
-     Huskis bruker e-post + passord og ingen av disse i dag
+     Huskis logger inn med kode på e-post, passkey eller QR og bruker ingen av disse i dag
      (docs/domains-and-urls.md); tas OAuth i bruk, er det en beslutning som
      hører hjemme i det dokumentet, ikke en stille tilføyelse.
 
