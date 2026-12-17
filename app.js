@@ -26924,8 +26924,8 @@
        • «Logg inn med mobilen» — en QR-kode som en innlogget enhet skanner og
          godkjenner (`startQrLogin` her, `approveLogin` på den andre enheten).
 
-     Passordene kontoene hadde fra før, fjernes på serveren i et eget steg
-     (docs/innlogging.md, «Passordene som fantes fra før»). */
+     Serveren tømmer stille ethvert passord som skrives (triggeren
+     `users_no_password`), så en eldre klient kan ikke gi en konto et passord. */
   const authScreen = document.getElementById('auth-screen');
   const authForm = document.getElementById('auth-form');
   const authHeading = document.getElementById('auth-heading');
