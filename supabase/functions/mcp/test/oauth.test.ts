@@ -339,4 +339,21 @@ Deno.test('redirect: intent: og content: godtas ikke', opts, async () => {
   eq(ok.status, 201, 'en vanlig app-adresse godtas');
 });
 
+Deno.test('CIMD: én frist for hele hentingen — også tregt navneoppslag og treg tilkobling', opts, async () => {
+  const sakte = <T>(ms: number, v: T) => new Promise<T>((r) => setTimeout(() => r(v), ms));
+  let t0 = Date.now(); let feil = '';
+  try { await pinnedGet('https://sakte.example/c.json', 1000, 200, () => sakte(1500, ['93.184.216.34'])); } catch (e) { feil = String(e); }
+  assert(/tidsavbrudd/.test(feil) && Date.now() - t0 < 1000, 'tregt navneoppslag: ' + feil + ' ' + (Date.now() - t0));
+  const ekte = Deno.connect;
+  let lukket = false;
+  (Deno as any).connect = () => sakte(800, { close: () => { lukket = true; } });
+  try {
+    t0 = Date.now(); feil = '';
+    try { await pinnedGet('https://sakte.example/c.json', 1000, 200, () => Promise.resolve(['93.184.216.34'])); } catch (e) { feil = String(e); }
+    assert(/tidsavbrudd/.test(feil) && Date.now() - t0 < 700, 'treg tilkobling: ' + feil + ' ' + (Date.now() - t0));
+    await sakte(900, null);
+    eq(lukket, true, 'en tilkobling som blir ferdig etter fristen, lukkes');
+  } finally { (Deno as any).connect = ekte; }
+});
+
 Deno.test({ name: 'rydd', ...opts, fn: async () => { await sql.end(); await closeDb(); } });

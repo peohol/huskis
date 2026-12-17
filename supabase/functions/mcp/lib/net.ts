@@ -169,13 +169,25 @@ export function parseHttp(raw: Uint8Array, max: number): { status: number; body:
 export async function pinnedGet(url: string, max: number, timeoutMs = 5000, resolve: Resolver = denoResolve): Promise<Uint8Array> {
   const u = new URL(url);
   if (u.protocol !== 'https:' || u.port) throw new Error('bare https på standardporten');
-  const ip = await publicAddress(u.hostname, resolve);
-  let conn: Deno.Conn | Deno.TlsConn | null = null;
-  const timer = setTimeout(() => { try { conn?.close(); } catch { /* lukket */ } }, timeoutMs);
-  try {
-    const tcp = await Deno.connect({ hostname: ip, port: 443 });
-    conn = tcp;
-    conn = await Deno.startTls(tcp, { hostname: u.hostname, alpnProtocols: ['http/1.1'] });
+  // Én frist for HELE hentingen: navneoppslag, tilkobling, TLS og lesing.
+  // En tilkobling som først blir ferdig etter fristen, lukkes med en gang.
+  let expired = false;
+  const open = new Set<Deno.Conn | Deno.TlsConn>();
+  const keep = <T extends Deno.Conn | Deno.TlsConn>(c: T): T => {
+    if (expired) { try { c.close(); } catch { /* lukket */ } throw new Error('tidsavbrudd'); }
+    open.add(c);
+    return c;
+  };
+  const closeAll = () => { for (const c of open) { try { c.close(); } catch { /* lukket */ } } open.clear(); };
+  let timer: number | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => { expired = true; closeAll(); reject(new Error('tidsavbrudd')); }, timeoutMs);
+  });
+  const work = (async () => {
+    const ip = await publicAddress(u.hostname, resolve);
+    if (expired) throw new Error('tidsavbrudd');
+    const tcp = keep(await Deno.connect({ hostname: ip, port: 443 }));
+    const conn = keep(await Deno.startTls(tcp, { hostname: u.hostname, alpnProtocols: ['http/1.1'] }));
     const req = `GET ${u.pathname}${u.search} HTTP/1.1\r\nHost: ${u.hostname}\r\nAccept: application/json\r\n`
       + `Accept-Encoding: identity\r\nUser-Agent: Huskis-MCP\r\nConnection: close\r\n\r\n`;
     await conn.write(new TextEncoder().encode(req));
@@ -187,8 +199,12 @@ export async function pinnedGet(url: string, max: number, timeoutMs = 5000, reso
     const res = parseHttp(raw, max);
     if (res.status !== 200) throw new Error(`metadata svarte ${res.status}`);
     return res.body;
+  })();
+  work.catch(() => {});   // en feil etter fristen skal ikke bli en uhåndtert avvisning
+  try {
+    return await Promise.race([work, deadline]);
   } finally {
     clearTimeout(timer);
-    try { conn?.close(); } catch { /* lukket allerede */ }
+    closeAll();
   }
 }
