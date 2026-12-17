@@ -184,6 +184,11 @@ RLS på, ingen policyer, ingen grants. Alt går gjennom RPC-er som setter
 | **Logg ut på alle andre enheter** | avslutter alle unntatt denne | `signOut({ scope: 'others' })` |
 | Kontosletting | tar kontoen, og dermed alle øktene | `delete_account()` |
 
+Ingen av de tre utloggingene rører KI-assistentenes tilkoblinger
+(`docs/mcp.md`): de har egne tokener og kobles fra hver for seg under Konto ›
+KI-assistenter. Det er eierens valg (2026-12-17), og dialogen for «Logg ut på
+alle andre enheter» sier det.
+
 **Scopet på den vanlige utloggingen er ikke en detalj.** supabase-js har
 `global` som standard, og global betyr ALLE brukerens økter — telefonen,
 jobbmaskinen, nettbrettet. Knappen sier «Logg ut», og det brukeren mener med
