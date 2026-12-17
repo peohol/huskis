@@ -70,7 +70,6 @@ function buildDB() {
   return { id, db: {
     _rolesBackfilled: true,
     profiles: [{ id: uid, email: 's@x.no', display_name: 'Søker', user_metadata: {} }],
-    passwords: { 's@x.no': 'x' },
     uid,
     universes: [
       uni(id.UA, 'Kanal'),                       // prefiks

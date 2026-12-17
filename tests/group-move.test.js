@@ -49,7 +49,6 @@ function buildDB() {
         { id: uB, email: 'b@x.no', display_name: 'Bo', user_metadata: {} },
         { id: uC, email: 'c@x.no', display_name: 'Cato', user_metadata: {} },
       ],
-      passwords: { 'a@x.no': 'x', 'b@x.no': 'x', 'c@x.no': 'x' },
       universes: [
         base({ id: U1, owner_id: uA, name: 'Mitt ett', pos: 0 }),
         base({ id: U3, owner_id: uA, name: 'Mitt to', pos: 1 }),

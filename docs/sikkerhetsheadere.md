@@ -69,7 +69,7 @@ i `connect-src`.
 
 `connect-src 'self'` dekker oppdateringssjekkens `GET /version.json`
 ([`auto-update.md`](auto-update.md)). `form-action 'self'` er med fordi
-skjemaene i appen (innlogging, navn, e-post, passord) sendes med JavaScript og
+skjemaene i appen (innlogging, navn, e-post, koder) sendes med JavaScript og
 `preventDefault()`; en injisert `<form action="https://…">` kommer ingen vei.
 
 `worker-src 'self'` er skrevet ut selv om `script-src` ville dekket det gjennom
@@ -167,12 +167,13 @@ DENY` som reserve. Ingen del av Huskis er ment å vises inne i en annen side.
 
 ## Bibliotekene i `vendor/`: lokale kopier, eksakte versjoner
 
-Appen har tre tredjepartsbiblioteker, og alle ligger i repoet, ikke på et CDN:
+Appen har fire tredjepartsbiblioteker, og alle ligger i repoet, ikke på et CDN:
 
 ```html
 <script src="vendor/supabase-js-2.111.0.js"></script>
 <script src="vendor/smett-0.2.0.js"></script>
 <script src="vendor/yjs-13.6.32.js"></script>
+<script src="vendor/qrcode-generator-2.0.4.js"></script>
 ```
 
 Supabase-filen er en **uendret kopi** av `dist/umd/supabase.js` fra npm-pakken
@@ -201,7 +202,11 @@ eksportliste ville gjort bytene avhengige av hvilke navn Huskis tilfeldigvis
 brukte den dagen, og en ny bruk senere ville endret fila uten at biblioteket
 hadde endret seg. Som for Smett er esbuild-versjonen en del av påstanden.
 
-Smett og Yjs MÅ lastes som klassiske skript FØR `app.js`: de definerer de
+QR-generatoren — QR-koden på innloggingsskjermen, se [`innlogging.md`](innlogging.md)
+— er en **uendret kopi** av `dist/qrcode.js` fra npm-pakken `qrcode-generator`,
+som Supabase-filen. Den definerer den globale `qrcode`.
+
+Smett, Yjs og QR-generatoren MÅ lastes som klassiske skript FØR `app.js`: de definerer de
 globale `Smett` og `Yjs`, og app.js leser dem mens den kjører. Å gjøre `app.js`
 til et modulskript i stedet er ikke et alternativ — et modulskript kjører etter
 ALLE klassiske skript på siden, altså også etter `update-check.js`.

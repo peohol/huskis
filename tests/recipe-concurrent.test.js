@@ -76,7 +76,6 @@ function buildDB() {
         { id: 'uA', email: 'a@x.no', display_name: 'Alice Eier', user_metadata: {} },
         { id: 'uB', email: 'b@x.no', display_name: 'Bo Medlem', user_metadata: {} },
       ],
-      passwords: { 'a@x.no': 'x', 'b@x.no': 'x' },
       universes: [], groups: [], cards: [], items: [], ideas: [],
       note_projects: [base({ id: B, owner_id: 'uA', name: 'Frokost' })],
       note_folders: [],

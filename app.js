@@ -9400,7 +9400,9 @@
     updateModalOpenClass();
     return new Promise((resolve) => {
       confirmResolve = resolve;
-      confirmOkBtn.focus();
+      // Der et feiltrykk kan gi bort noe (godkjenne en innlogging), står
+      // fokus på Avbryt, så Enter aldri sier ja av seg selv.
+      (opts.focusCancel ? confirmCancelBtn : confirmOkBtn).focus();
     });
   }
   function closeConfirm(result) {
@@ -14889,6 +14891,7 @@
   }
   function flushNotifPendingTarget() {
     flushAiConsent();
+    flushLoginApproval();
     if (!notifPendingTarget || !authUser || !lastMy) return;
     const t = notifPendingTarget;
     notifPendingTarget = null;
@@ -24935,6 +24938,9 @@
     if (!cloudConfigured()) return null;
     sb = window.supabase.createClient(window.SUPABASE_CONFIG.url, window.SUPABASE_CONFIG.anonKey, {
       realtime: { params: { eventsPerSecond: 5 } },
+      // Passkeys er fortsatt «eksperimentelle» i supabase-js og må slås på
+      // her; serveren slås på av releasen (docs/innlogging.md).
+      auth: { experimental: { passkey: true } },
     });
     return sb;
   }
@@ -26902,29 +26908,52 @@
     state.activeGroups[uni.id] = state.activeGroup;
   }
 
-  /* ---------------- Auth-UI (registrering/innlogging/glemt) ---------------- */
+  /* ---------------- Auth-UI: innlogging uten passord ----------------
+     Huskis har ingen faste passord (docs/innlogging.md). Tre veier inn:
+
+       • engangskode på e-post — «login»/«register» ber om e-posten (og navnet),
+         «code» ber om koden Supabase sendte dit;
+       • passkey — bare der nettleseren kan lage en for huskis.no
+         (`passkeysAvailable`);
+       • «Logg inn med mobilen» — en QR-kode som en innlogget enhet skanner og
+         godkjenner (`startQrLogin` her, `approveLogin` på den andre enheten).
+
+     Passordene kontoene hadde fra før, fjernes på serveren i et eget steg
+     (docs/innlogging.md, «Passordene som fantes fra før»). */
   const authScreen = document.getElementById('auth-screen');
   const authForm = document.getElementById('auth-form');
   const authHeading = document.getElementById('auth-heading');
   const authHeadingIcon = document.getElementById('auth-heading-icon');
+  const authLead = document.getElementById('auth-lead');
   const authEmail = document.getElementById('auth-email');
+  const authEmailField = document.getElementById('auth-email-field');
   const authNameFields = document.getElementById('auth-name-fields');
   const authFirstName = document.getElementById('auth-first-name');
   const authLastName = document.getElementById('auth-last-name');
-  const authPassword = document.getElementById('auth-password');
-  const authPassField = document.getElementById('auth-pass-field');
+  const authCode = document.getElementById('auth-code');
+  const authCodeField = document.getElementById('auth-code-field');
   const authMsgEl = document.getElementById('auth-msg');
   const authSubmit = document.getElementById('auth-submit');
+  const authAlt = document.getElementById('auth-alt');
+  const authPasskeyBtn = document.getElementById('auth-passkey');
+  const authQrBtn = document.getElementById('auth-qr');
   const authLinks = document.getElementById('auth-links');
-  const authSent = document.getElementById('auth-sent');
-  const authSentMsg = document.getElementById('auth-sent-msg');
-  const authSentBack = document.getElementById('auth-sent-back');
+  const authQrPanel = document.getElementById('auth-qr-panel');
+  const authQrCode = document.getElementById('auth-qr-code');
+  const authQrText = document.getElementById('auth-qr-text');
+  const authQrMsg = document.getElementById('auth-qr-msg');
+  const authQrRenew = document.getElementById('auth-qr-renew');
+  document.getElementById('auth-passkey-icon').innerHTML = ICONS.key;
+  document.getElementById('auth-qr-icon').innerHTML = ICONS.phoneQr;
+  document.getElementById('auth-qr-heading-icon').innerHTML = ICONS.phoneQr;
   let authModeCur = 'login';
+  // Hvem koden på «code»-trinnet ble sendt til, og om den skal opprette kontoen.
+  let authCodeFor = null;
 
   const AUTH_MODES = {
-    login:    { title: 'auth.login',    submit: 'auth.login',        pass: true,  icon: 'login' },
-    register: { title: 'auth.register', submit: 'auth.createAccount', pass: true,  icon: 'profile' },
-    forgot:   { title: 'auth.forgot',   submit: 'auth.sendLink',     pass: false, icon: 'lock' },
+    login:    { title: 'auth.login',     submit: 'auth.sendCode', icon: 'login',   alt: true },
+    register: { title: 'auth.register',  submit: 'auth.sendCode', icon: 'profile', alt: false },
+    code:     { title: 'auth.enterCode', submit: 'auth.login',    icon: 'mail',    alt: false },
   };
   // Melding som skal bli STÅENDE på innloggingssiden etter at appen selv har
   // logget ut (kontosletting). Å sette den etter `logout()` holder ikke:
@@ -26932,92 +26961,70 @@
   // `SIGNED_OUT`-hendelsen — og hver av dem tømmer meldingsfeltet. Den males
   // derfor av `setAuthMode` helt til brukeren selv gjør noe på skjermen.
   let authNotice = null;
+  // Det som står på innloggingssiden før brukeren har gjort noe: beskjeden
+  // over, en feil fra en assistent-tilkobling (toasten ligger under
+  // innloggingssiden), eller at en annen enhet venter på godkjenning.
+  function authScreenNotice() {
+    if (authNotice) return { text: authNotice, ok: true };
+    if (aiAuthError) return { text: tr(aiAuthError), ok: false };
+    if (loginLink.dropped) return { text: tr('auth.loginToApprove'), ok: false };
+    return { text: '', ok: false };
+  }
+  function clearAuthNotices() {
+    authNotice = null; aiAuthError = null; loginLink.dropped = false;
+  }
   function setAuthMode(mode) {
     authModeCur = mode;
     const m = AUTH_MODES[mode];
+    const code = mode === 'code';
+    const reg = mode === 'register';
     authHeading.textContent = tr(m.title);
     authHeadingIcon.innerHTML = ICONS[m.icon];
-    authSubmit.textContent = tr(m.submit);
-    authPassField.hidden = !m.pass;
-    authPassword.required = m.pass;
+    authSubmit.textContent = tr(code && authCodeFor && authCodeFor.register ? 'auth.createAccount' : m.submit);
     // Navnefeltene (fornavn/etternavn) vises kun ved registrering.
-    const reg = mode === 'register';
     authNameFields.hidden = !reg;
     authFirstName.required = reg;
     authLastName.required = reg;
-    authPassword.autocomplete = mode === 'register' ? 'new-password' : 'current-password';
-    // En feil fra en assistent-tilkobling står også her: toasten ligger under
-    // innloggingssiden, og brukeren må kunne lese den uten å logge inn.
-    const notice = authNotice || (aiAuthError && tr(aiAuthError));
-    authMsg(notice || '', !!authNotice);
+    authEmailField.hidden = code;
+    authEmail.required = !code;
+    authCodeField.hidden = !code;
+    authCode.required = code;
+    authCode.value = '';
+    authLead.hidden = !code;
+    authLead.textContent = code && authCodeFor ? tr('auth.codeSent', { email: authCodeFor.email }) : '';
+    authAlt.hidden = !m.alt;
+    authPasskeyBtn.hidden = !passkeysAvailable();
+    const notice = code ? { text: '', ok: false } : authScreenNotice();
+    authMsg(notice.text, notice.ok);
+    stopQrLogin();
     authForm.hidden = false;
-    authSent.hidden = true;
+    authQrPanel.hidden = true;
     // Lenkene bytter ut fra modus.
     authLinks.innerHTML = '';
-    const link = (label, target) => {
+    const link = (label, fn) => {
       const b = document.createElement('button');
-      b.type = 'button'; b.className = 'auth-link'; b.dataset.mode = target; b.textContent = label;
+      b.type = 'button'; b.className = 'auth-link'; b.textContent = label;
       // Brukeren tar over skjermen → beskjeden fra forrige økt har gjort sitt.
-      b.addEventListener('click', () => { authNotice = null; aiAuthError = null; setAuthMode(target); });
+      b.addEventListener('click', () => { clearAuthNotices(); fn(); });
       authLinks.appendChild(b);
     };
-    if (mode === 'login') { link(tr('auth.toRegister'), 'register'); link(tr('auth.toForgot'), 'forgot'); }
-    else if (mode === 'register') { link(tr('auth.toLogin'), 'login'); }
-    else { link(tr('auth.backToLogin'), 'login'); }
+    if (mode === 'login') link(tr('auth.toRegister'), () => setAuthMode('register'));
+    else if (reg) link(tr('auth.toLogin'), () => setAuthMode('login'));
+    else {
+      link(tr('auth.resendCode'), resendAuthCode);
+      link(tr('auth.otherEmail'), () => setAuthMode(authCodeFor && authCodeFor.register ? 'register' : 'login'));
+    }
+    if (code) authCode.focus();
   }
   function authMsg(text, ok) {
     authMsgEl.textContent = text || '';
     authMsgEl.classList.toggle('ok', !!ok);
   }
-  function showAuthSent(html) {
-    authForm.hidden = true;
-    authSent.hidden = false;
-    authSentMsg.innerHTML = html;
-  }
-  // Brukerinput som skal inn i en HTML-streng (f.eks. e-post i «sjekk
-  // innboksen»-meldingen) escapes alltid først.
-  function escapeHtml(s) {
-    return String(s).replace(/[&<>"']/g, (c) => (
-      { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
-    ));
-  }
-  /* ---------------- Vis passordet mens du skriver ----------------
-     Hvert passordfelt har en øye-knapp inni seg (`data-pass-toggle="<felt-id>"`)
-     som bytter input-typen mellom `password` og `text`. Ikonet er øyet i hvile
-     og øyet med strek når passordet vises. Delt av auth-skjermen og
-     konto-modalens passordbytte. */
-  function paintPassToggle(btn, shown) {
-    btn.innerHTML = shown ? ICONS.eyeOff : ICONS.eye;
-    btn.setAttribute('aria-pressed', shown ? 'true' : 'false');
-    const label = tr(shown ? 'auth.hidePassword' : 'auth.showPassword');
-    btn.title = label;
-    btn.setAttribute('aria-label', label);
-  }
-  document.querySelectorAll('.pass-toggle').forEach((btn) => {
-    const input = document.getElementById(btn.dataset.passToggle);
-    paintPassToggle(btn, false);
-    btn.addEventListener('click', () => {
-      const show = input.type === 'password';
-      input.type = show ? 'text' : 'password';
-      paintPassToggle(btn, show);
-      input.focus();
-    });
-  });
-  // Tøm passordfelt og skjul dem igjen (konto-modalen åpnes, endring lagret,
-  // utlogging) — et skrevet passord skal ikke bli stående synlig i DOM-en.
-  function clearPassFields(inputs) {
-    inputs.forEach((el) => {
-      el.value = '';
-      el.type = 'password';
-      const btn = document.querySelector('.pass-toggle[data-pass-toggle="' + el.id + '"]');
-      if (btn) paintPassToggle(btn, false);
-    });
-  }
 
   /* ---------------- Betrodd app-URL for auth-redirects ----------------
-     Supabase Auth trenger en returadresse for bekreftelses-/gjenopprettings-
-     lenker (signUp/resetPasswordForEmail/e-postendring). Den kan ALDRI komme
-     ukritisk fra location.origin — en gammel fane, et pensjonert domene eller
+     Supabase Auth trenger en returadresse for lenkene i e-postene
+     (e-postendring, eldre klienters bekreftelseslenke), og QR-koden for
+     innlogging peker dit. Den kan ALDRI komme ukritisk fra location.origin — en gammel fane, et pensjonert domene eller
      en ukjent host ville da endt opp i selve auth-lenken (se historikken i
      docs/domains-and-urls.md). authRedirectUrl() bruker i stedet den sentrale,
      betrodde adressen i window.HUSKIS_CONFIG; kun den lokale utviklings-
@@ -27091,71 +27098,319 @@
 
   function friendlyAuthError(err) {
     const msg = (err && err.message) || String(err || tr('error.generic'));
-    if (/invalid login credentials/i.test(msg)) return tr('error.badCredentials');
-    if (/email not confirmed/i.test(msg)) return tr('error.emailNotConfirmed');
+    const code = (err && err.code) || '';
+    if (/signups? not allowed|user not found/i.test(msg) || code === 'otp_disabled' || code === 'user_not_found') return tr('error.noAccount');
+    if (/token has expired|otp.*(expired|invalid)|invalid.*(otp|token)/i.test(msg) || code === 'otp_expired') return tr('error.badCode');
     if (/already registered|already exists|user already/i.test(msg)) return tr('error.emailTaken');
-    if (/password should be at least|weak password/i.test(msg)) return tr('error.passwordTooShort');
-    if (/should be different from the old password/i.test(msg)) return tr('error.passwordSameAsOld');
-    if (/rate limit|too many/i.test(msg)) return tr('error.rateLimited');
+    if (/passkey|webauthn|credential/i.test(code + ' ' + msg)) {
+      return /not.?found|unknown/i.test(code + ' ' + msg) ? tr('error.passkeyUnknown') : tr('error.passkeyFailed');
+    }
+    if (/rate limit|too many|only request this after/i.test(msg)) return tr('error.rateLimited');
     return msg;
   }
 
+  /* ---- Engangskode på e-post ----
+     Supabase sender koden (malene i supabase/email-templates/, satt opp av
+     releasen). «Logg inn» oppretter aldri en konto: finnes ikke e-posten, går
+     skjemaet over til registrering med e-posten utfylt. */
+  async function sendAuthCode(client, target) {
+    const options = { shouldCreateUser: target.register, emailRedirectTo: authRedirectUrl() };
+    if (target.register) options.data = { display_name: target.displayName };
+    const { error } = await client.auth.signInWithOtp({ email: target.email, options });
+    if (error) throw error;
+  }
+  async function resendAuthCode() {
+    const client = acli();
+    if (!client || !authCodeFor) return;
+    authMsg('');
+    try {
+      await sendAuthCode(client, authCodeFor);
+      authMsg(tr('auth.codeResent'), true);
+    } catch (e) {
+      authMsg(friendlyAuthError(e));
+    }
+  }
   authForm && authForm.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const client = acli();
     if (!client) { authMsg(tr('auth.unavailable')); return; }
-    const email = authEmail.value.trim().toLowerCase();
-    const password = authPassword.value;
-    if (!email) { authMsg(tr('auth.enterEmail')); return; }
-    authSubmit.disabled = true;
-    authNotice = null; aiAuthError = null; // brukeren er i gang selv — beskjeden har gjort sitt
+    clearAuthNotices(); // brukeren er i gang selv — beskjeden har gjort sitt
     authMsg('');
-    try {
-      if (authModeCur === 'login') {
-        const { error } = await client.auth.signInWithPassword({ email, password });
+    if (authModeCur === 'code') {
+      const token = authCode.value.replace(/\D/g, '');
+      if (!token) { authMsg(tr('auth.codeMissing')); return; }
+      authSubmit.disabled = true;
+      try {
+        const { error } = await client.auth.verifyOtp({ email: authCodeFor.email, token, type: 'email' });
         if (error) throw error;
         // onAuthStateChange starter appen.
-      } else if (authModeCur === 'register') {
-        const firstName = authFirstName.value.trim();
-        const lastName = authLastName.value.trim();
-        if (!firstName || !lastName) { authMsg(tr('auth.enterFullName')); return; }
-        const displayName = firstName + ' ' + lastName;
-        const { data, error } = await client.auth.signUp({
-          email, password,
-          options: {
-            emailRedirectTo: authRedirectUrl(),
-            data: { display_name: displayName },
-          },
-        });
-        if (error) throw error;
-        if (data && data.session) {
-          // Bekreftelse er av → onAuthStateChange logger inn direkte.
-        } else {
-          showAuthSent(tr('auth.sentConfirm', { email: '<strong>' + escapeHtml(email) + '</strong>' }));
-        }
-      } else if (authModeCur === 'forgot') {
-        const { error } = await client.auth.resetPasswordForEmail(email, {
-          redirectTo: authRedirectUrl(),
-        });
-        if (error) throw error;
-        showAuthSent(tr('auth.sentReset', { email: '<strong>' + escapeHtml(email) + '</strong>' }));
+      } catch (e) {
+        authMsg(friendlyAuthError(e));
+      } finally {
+        authSubmit.disabled = false;
       }
+      return;
+    }
+    const email = authEmail.value.trim().toLowerCase();
+    if (!email) { authMsg(tr('auth.enterEmail')); return; }
+    const register = authModeCur === 'register';
+    const target = { email, register, displayName: '' };
+    if (register) {
+      const firstName = authFirstName.value.trim();
+      const lastName = authLastName.value.trim();
+      if (!firstName || !lastName) { authMsg(tr('auth.enterFullName')); return; }
+      target.displayName = firstName + ' ' + lastName;
+    }
+    authSubmit.disabled = true;
+    try {
+      await sendAuthCode(client, target);
+      authCodeFor = target;
+      setAuthMode('code');
     } catch (e) {
-      authMsg(friendlyAuthError(e));
+      const friendly = friendlyAuthError(e);
+      if (!register && friendly === tr('error.noAccount')) {
+        setAuthMode('register');
+        authEmail.value = email;
+        authFirstName.focus();
+      }
+      authMsg(friendly);
     } finally {
       authSubmit.disabled = false;
     }
   });
-  authSentBack && authSentBack.addEventListener('click', () => setAuthMode('login'));
 
-  async function handleRecovery() {
-    const np = prompt(tr('auth.chooseNewPassword'));
-    if (!np || np.length < 6) { showToast(tr('error.passwordTooShortShort')); return; }
+  /* ---- Passkey ----
+     Bare der nettleseren kan lage en passkey for Huskis' eget domene: Supabase
+     binder passkeyen til huskis.no (supabase/auth/config.mjs), så en
+     forhåndsvisning eller Android-appen (som kjører fra https://localhost)
+     ville fått en passkey som aldri virker. Feiler LUKKET — ukjent vert, ingen
+     knapp. Mock-backenden har sin egen, lokale variant. */
+  function passkeysAvailable() {
+    if (!window.PublicKeyCredential || nativeShell) return false;
+    if (useMock()) return true;
+    try { return location.hostname === new URL(canonicalAppUrl()).hostname; } catch (e) { return false; }
+  }
+  // Brukeren lukket nettleserens passkey-dialog: ingen feil å melde.
+  function passkeyCancelled(e) {
+    const name = (e && e.cause && e.cause.name) || (e && e.name) || '';
+    return name === 'NotAllowedError' || name === 'AbortError' || (e && e.code === 'ERROR_CEREMONY_ABORTED');
+  }
+  authPasskeyBtn && authPasskeyBtn.addEventListener('click', async () => {
+    const client = acli();
+    if (!client) { authMsg(tr('auth.unavailable')); return; }
+    clearAuthNotices();
+    authMsg('');
+    authPasskeyBtn.disabled = true;
     try {
-      const { error } = await acli().auth.updateUser({ password: np });
+      const { error } = await client.auth.signInWithPasskey();
       if (error) throw error;
-      showToast(tr('account.passwordUpdatedShort'));
-    } catch (e) { showToast(friendlyAuthError(e)); }
+      // onAuthStateChange starter appen.
+    } catch (e) {
+      if (!passkeyCancelled(e)) authMsg(friendlyAuthError(e));
+    } finally {
+      authPasskeyBtn.disabled = false;
+    }
+  });
+
+  /* ---- Logg inn med mobilen (QR) ----
+     Denne enheten lager en hemmelighet og sender bare hashen til serveren, som
+     svarer med en kort kode. Koden vises som QR (en lenke til `?login=<kode>`)
+     og som tekst. En innlogget enhet godkjenner koden (`approveLogin`); denne
+     enheten spør hvert andre sekund, og når koden er godkjent, bytter
+     edge-funksjonen `login-qr` kode + hemmelighet mot en engangs innlogging.
+     Uten hemmeligheten er koden verdiløs: den som ser QR-koden kan godkjenne
+     den, men ikke bruke den. Se docs/innlogging.md. */
+  const QR_POLL_MS = 2000;
+  const LOGIN_CODE_RE = /^[A-HJ-NP-Z2-9]{8}$/;
+  let qrLogin = null;   // { secret, code, timer } for runden som vises nå
+  function normLoginCode(s) { return String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); }
+  function formatLoginCode(code) { return code.slice(0, 4) + '-' + code.slice(4); }
+  function loginApproveUrl(code) { return authRedirectUrl() + '?login=' + code; }
+  function hex(bytes) { return Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, '0')).join(''); }
+  function qrMsg(text, ok) {
+    authQrMsg.textContent = text || '';
+    authQrMsg.classList.toggle('ok', !!ok);
+  }
+  // QR-koden som én SVG-sti (ingen innebygd stil, så CSP-en er uberørt).
+  // Den er alltid mørk på lyst — også i mørk drakt, ellers leser ikke kameraet den.
+  function paintQr(text) {
+    const q = qrcode(0, 'M');
+    q.addData(text);
+    q.make();
+    const n = q.getModuleCount();
+    const m = 4;   // stille sone rundt koden, i moduler
+    let d = '';
+    for (let r = 0; r < n; r++) {
+      for (let c = 0; c < n; c++) if (q.isDark(r, c)) d += 'M' + (c + m) + ' ' + (r + m) + 'h1v1h-1z';
+    }
+    const size = n + 2 * m;
+    authQrCode.innerHTML = '<svg viewBox="0 0 ' + size + ' ' + size + '" shape-rendering="crispEdges" aria-hidden="true">' +
+      '<rect class="auth-qr-bg" width="' + size + '" height="' + size + '"></rect><path class="auth-qr-dots" d="' + d + '"></path></svg>';
+  }
+  function stopQrLogin() {
+    if (qrLogin && qrLogin.timer) clearTimeout(qrLogin.timer);
+    qrLogin = null;
+  }
+  function qrDead(text) {
+    authQrCode.innerHTML = '';
+    authQrText.textContent = '';
+    qrMsg(text);
+    authQrRenew.hidden = false;
+  }
+  async function startQrLogin() {
+    stopQrLogin();
+    clearAuthNotices();
+    authForm.hidden = true;
+    authQrPanel.hidden = false;
+    authQrRenew.hidden = true;
+    authQrCode.innerHTML = '';
+    authQrText.textContent = '';
+    qrMsg('');
+    const client = acli();
+    if (!client) { qrDead(tr('auth.unavailable')); return; }
+    const secretBytes = new Uint8Array(32);
+    crypto.getRandomValues(secretBytes);
+    const run = qrLogin = { secret: hex(secretBytes), code: null, timer: null };
+    try {
+      const hash = hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(run.secret)));
+      const device = [clientBrowser(), clientPlatform()].filter(Boolean).join(' · ');
+      const { data, error } = await client.rpc('login_request_start', { p_secret_hash: hash, p_device: device || null });
+      if (error || !data || !LOGIN_CODE_RE.test(data.code || '')) throw error || new Error('no code');
+      if (qrLogin !== run) return;
+      run.code = data.code;
+      paintQr(loginApproveUrl(run.code));
+      authQrText.textContent = formatLoginCode(run.code);
+      pollQrLogin(run);
+    } catch (e) {
+      if (qrLogin === run) qrDead(friendlyAuthError(e));
+    }
+  }
+  function pollQrLogin(run) {
+    run.timer = setTimeout(async () => {
+      if (qrLogin !== run) return;
+      let status = null;
+      try {
+        const { data, error } = await acli().rpc('login_request_status', { p_code: run.code, p_secret: run.secret });
+        if (!error) status = data;
+      } catch (e) { /* nettet — spør igjen */ }
+      if (qrLogin !== run) return;
+      if (status === 'approved') { finishQrLogin(run); return; }
+      if (status && status !== 'pending') { stopQrLogin(); qrDead(tr('auth.qrExpired')); return; }
+      pollQrLogin(run);
+    }, QR_POLL_MS);
+  }
+  async function finishQrLogin(run) {
+    qrMsg(tr('auth.qrApproved'), true);
+    try {
+      const client = acli();
+      const { data, error } = await client.functions.invoke('login-qr', { body: { code: run.code, secret: run.secret } });
+      if (error || !data || !data.token_hash) throw error || new Error('no token');
+      const res = await client.auth.verifyOtp({ token_hash: data.token_hash, type: data.type || 'magiclink' });
+      if (res.error) throw res.error;
+      // onAuthStateChange starter appen.
+    } catch (e) {
+      if (qrLogin === run) { stopQrLogin(); qrDead(tr('auth.qrFailed')); }
+    }
+  }
+  authQrBtn && authQrBtn.addEventListener('click', startQrLogin);
+  authQrRenew && authQrRenew.addEventListener('click', startQrLogin);
+  const authQrBack = document.getElementById('auth-qr-back');
+  authQrBack && authQrBack.addEventListener('click', () => setAuthMode('login'));
+
+  /* ---- Godkjenne en innlogging på en annen enhet ----
+     To veier inn til det samme: QR-koden er en lenke til `?login=<kode>`, og
+     Konto › «Logg inn på en annen enhet» tar koden som tekst. Lenken er en
+     ADRESSE, og hvem som helst kan sende en adresse — også en kode de selv har
+     laget for å få offeret til å logge DERES enhet inn på offerets konto. Derfor:
+       • lenken virker bare i en fane som ALLEREDE var innlogget da den ble
+         åpnet; ellers forkastes koden (ingen «logg inn først, så godkjenn»,
+         som ville sett ut som en del av innloggingen). Det gjelder også en
+         adresse som SAMTIDIG er en innloggingslenke fra Supabase (en
+         `redirect_to` med `?login=` i en ekte e-post): der kommer økten fra
+         selve adressen, så fanen var ikke innlogget fra før;
+       • den åpner aldri godkjenningen selv, bare kontoskjemaet med koden
+         utfylt og en advarsel, og brukeren må selv trykke «Fortsett»;
+       • dialogen viser bare enhetsnavn fra et fast vokabular (serveren
+         forkaster fri tekst) og hvor gammel forespørselen er, og fokus står
+         på Avbryt. docs/innlogging.md */
+  const loginLink = { code: null, settled: false, dropped: false };
+  function readLoginParam() {
+    let code = null;
+    try { code = new URLSearchParams(location.search).get('login'); } catch (e) { return; }
+    if (code == null) return;
+    try {
+      const url = new URL(location.href);
+      url.searchParams.delete('login');
+      history.replaceState(null, '', url.pathname + url.search + url.hash);
+    } catch (e) { /* ignorer */ }
+    code = normLoginCode(code);
+    if (LOGIN_CODE_RE.test(code) && !authCallbackInUrl()) loginLink.code = code;
+  }
+  // Bærer adressen svaret fra en Supabase-lenke (implisitt flyt i hashen, PKCE
+  // eller e-postlenke i spørringen, eller en feil derfra)?
+  function authCallbackInUrl() {
+    const har = (params, navn) => navn.some((n) => params.has(n));
+    try {
+      const hash = new URLSearchParams(String(location.hash || '').replace(/^#/, ''));
+      const query = new URLSearchParams(location.search);
+      return har(hash, ['access_token', 'refresh_token', 'type', 'error', 'error_description', 'error_code'])
+        || har(query, ['code', 'token_hash', 'type', 'error', 'error_description', 'error_code']);
+    } catch (e) { return true; } // kan ikke lese adressen → regnes som en innloggingslenke
+  }
+  readLoginParam();
+  // Kalles én gang, når appen vet om fanen hadde en økt fra før.
+  function settleLoginLink(signedIn) {
+    if (loginLink.settled) return;
+    loginLink.settled = true;
+    if (signedIn || !loginLink.code) return;
+    loginLink.code = null;
+    loginLink.dropped = true;
+    if (!authScreen.hidden && authModeCur !== 'code') {
+      const n = authScreenNotice();
+      authMsg(n.text, n.ok);
+    }
+  }
+  let loginApproveBusy = false;
+  function flushLoginApproval() {
+    const code = loginLink.code;
+    if (!code || !loginLink.settled || !authUser || !lastMy) return;
+    loginLink.code = null;
+    closeTopLayer(false);
+    openAccount('profile');
+    accountApproveCode.value = formatLoginCode(code);
+    setApproveMsg(tr('account.approveFromLink'), true);
+    try { accountApproveForm.scrollIntoView({ block: 'nearest' }); } catch (e) { /* ignorer */ }
+  }
+  // `say(tekst, feil)` melder utfallet der brukeren startet (toast eller kontoskjemaet).
+  async function approveLogin(code, say) {
+    const client = acli();
+    if (!client || loginApproveBusy) return;
+    loginApproveBusy = true;
+    try {
+      const { data, error } = await client.rpc('login_request_info', { p_code: code });
+      if (error) throw error;
+      if (!data || data.status !== 'pending') { say(tr('approve.gone'), true); return; }
+      const sek = Math.max(0, Math.round(Number(data.ageSeconds) || 0));
+      const ok = await askConfirm({
+        title: tr('approve.title'),
+        message: tr('approve.message', {
+          device: data.device || tr('approve.unknownDevice'),
+          age: sek < 60 ? tr('approve.ageSec', { n: sek }) : tr('approve.ageMin', { n: Math.round(sek / 60) }),
+          code: formatLoginCode(data.code),
+        }),
+        okLabel: tr('approve.ok'),
+        danger: false,
+        focusCancel: true,
+      });
+      if (!ok) return;
+      const res = await client.rpc('login_request_approve', { p_code: code });
+      if (res.error) throw res.error;
+      say(tr(res.data ? 'approve.done' : 'approve.gone'), !res.data);
+    } catch (e) {
+      say(friendlyAuthError(e), true);
+    } finally {
+      loginApproveBusy = false;
+    }
   }
 
   /* ---------------- Rolle- og capability-metadata på state-objektene ----------------
@@ -29190,21 +29445,22 @@
   const accountNameInput = document.getElementById('account-name-input');
   const accountEmailForm = document.getElementById('account-email-form');
   const accountEmailInput = document.getElementById('account-email-input');
-  const accountPassForm = document.getElementById('account-pass-form');
-  const accountPassCurrent = document.getElementById('account-pass-current');
-  const accountPassNew = document.getElementById('account-pass-new');
   const accountMsgEl = document.getElementById('account-msg');
 
-  /* ---------------- Endre navn, e-post og passord ----------------
+  /* ---------------- Endre navn og e-post, passkeys ----------------
      Navnet (display_name) ligger i profiles-tabellen (RLS: kun egen rad) og
-     speiles i user_metadata (fallback i myOwnerInfo); e-post og passord endres
-     via Supabase Auth (`updateUser({ email })` — bekreftes via lenke på e-post,
-     mock-backenden oppdaterer direkte — og `updateUser({ password })`). */
-  function setAccountMsg(msg, isError) {
-    accountMsgEl.textContent = msg || '';
-    accountMsgEl.hidden = !msg;
-    accountMsgEl.classList.toggle('error', !!isError);
+     speiles i user_metadata (fallback i myOwnerInfo); e-posten endres via
+     Supabase Auth (`updateUser({ email })` — bekreftes via lenke på e-post,
+     mock-backenden oppdaterer direkte). Ingen passord: docs/innlogging.md. */
+  function setMsgEl(el, msg, isError) {
+    el.textContent = msg || '';
+    el.hidden = !msg;
+    el.classList.toggle('error', !!isError);
   }
+  const setAccountMsg = (msg, isError) => setMsgEl(accountMsgEl, msg, isError);
+  // «Logg inn på en annen enhet» melder ved sitt eget skjema: kontoens felles
+  // meldingslinje står nederst i skuffen, utenfor skjermen på en mobil.
+  const setApproveMsg = (msg, isError) => setMsgEl(accountApproveMsg, msg, isError);
   // Fyll feltene fra kontoen. Uten force røres ikke et felt brukeren står i
   // (en synk-runde skal ikke overskrive halvskrevet input).
   function paintAccountForms(force) {
@@ -29218,8 +29474,11 @@
     if (force || document.activeElement !== accountEmailInput) {
       accountEmailInput.value = authUser.email || '';
     }
-    // Passordfeltene fylles aldri fra kontoen — de tømmes hver gang modalen åpnes.
-    if (force) clearPassFields([accountPassCurrent, accountPassNew]);
+    if (force) {
+      accountApproveCode.value = '';
+      setApproveMsg('');
+      refreshPasskeys();
+    }
   }
   accountNameForm.addEventListener('submit', async (ev) => {
     ev.preventDefault();
@@ -29264,29 +29523,106 @@
       setAccountMsg(friendlyAuthError(e), true);
     }
   });
-  // Bytte passord: det nåværende passordet må skrives inn — vi bekrefter det med
-  // en ny innlogging (samme bruker, så onAuthStateChange lar appen stå) før
-  // Supabase Auth får det nye. Uten den sjekken kunne hvem som helst med en åpen
-  // fane overtatt kontoen.
-  accountPassForm.addEventListener('submit', async (ev) => {
-    ev.preventDefault();
-    if (!authUser) return;
-    const current = accountPassCurrent.value;
-    const next = accountPassNew.value;
-    if (!current) { setAccountMsg(tr('account.enterCurrentPassword'), true); return; }
-    if (next.length < 6) { setAccountMsg(tr('account.newPasswordTooShort'), true); return; }
-    if (next === current) { setAccountMsg(tr('error.passwordSameAsOld'), true); return; }
-    setAccountMsg('');
+  /* ---- Passkeys på kontoen ----
+     Listen hentes når konto-modalen åpnes (Supabase eier den; ingenting av
+     den ligger i appens egen tilstand). Bare der passkeys kan brukes. */
+  const accountPasskeys = document.getElementById('account-passkeys');
+  const passkeyList = document.getElementById('passkey-list');
+  const passkeyAddBtn = document.getElementById('passkey-add');
+  async function refreshPasskeys() {
+    accountPasskeys.hidden = !passkeysAvailable();
+    passkeyList.textContent = '';
+    if (accountPasskeys.hidden || !authUser) return;
+    let list = null;
     try {
-      const check = await acli().auth.signInWithPassword({ email: authUser.email, password: current });
-      if (check.error) { setAccountMsg(tr('account.wrongCurrentPassword'), true); return; }
-      const { error } = await acli().auth.updateUser({ password: next });
+      const { data, error } = await acli().auth.passkey.list();
+      if (!error) list = data || [];
+    } catch (e) { /* vises ikke — prøves igjen neste gang modalen åpnes */ }
+    if (!list || !authUser) return;
+    passkeyList.textContent = '';
+    if (!list.length) {
+      const li = document.createElement('li');
+      li.className = 'device-empty';
+      li.textContent = tr('account.passkeyNone');
+      passkeyList.appendChild(li);
+      return;
+    }
+    list.forEach((p) => {
+      const name = p.friendly_name || tr('account.passkeyUnnamed');
+      const li = document.createElement('li');
+      li.className = 'device-row';
+      const text = document.createElement('span');
+      text.className = 'device-text';
+      const title = document.createElement('span');
+      title.className = 'device-name';
+      title.textContent = name;
+      const meta = document.createElement('span');
+      meta.className = 'device-seen';
+      const when = noteWhenParts(Date.parse(p.created_at));
+      meta.textContent = when ? tr('account.passkeyAdded', { date: when.named || fmtDay(when.day) }) : '';
+      text.append(title, meta);
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'btn btn-ghost btn-small device-action';
+      del.textContent = tr('account.passkeyRemove');
+      del.setAttribute('aria-label', tr('account.passkeyRemoveAria', { name }));
+      del.addEventListener('click', () => removePasskey(p.id, name));
+      li.append(text, del);
+      passkeyList.appendChild(li);
+    });
+  }
+  async function removePasskey(id, name) {
+    const ok = await askConfirm({
+      title: tr('account.passkeyRemoveTitle'),
+      message: tr('account.passkeyRemoveMsg', { name }),
+      okLabel: tr('account.passkeyRemove'),
+    });
+    if (!ok) return;
+    try {
+      const { error } = await acli().auth.passkey.delete({ passkeyId: id });
       if (error) throw error;
-      clearPassFields([accountPassCurrent, accountPassNew]);
-      setAccountMsg(tr('account.passwordUpdated'));
+      setAccountMsg(tr('account.passkeyRemoved'));
     } catch (e) {
       setAccountMsg(friendlyAuthError(e), true);
     }
+    refreshPasskeys();
+  }
+  passkeyAddBtn.addEventListener('click', async () => {
+    if (!authUser) return;
+    setAccountMsg('');
+    passkeyAddBtn.disabled = true;
+    try {
+      const { data, error } = await acli().auth.registerPasskey();
+      if (error) throw error;
+      // Uten navn fra nettleseren får passkeyen navnet på denne enheten, så den
+      // kan kjennes igjen i listen («Chrome · macOS»).
+      const device = [clientBrowser(), clientPlatform()].filter(Boolean).join(' · ');
+      if (data && data.id && !data.friendly_name && device) {
+        try { await acli().auth.passkey.update({ passkeyId: data.id, friendlyName: device }); } catch (e) { /* bare et navn */ }
+      }
+      setAccountMsg(tr('account.passkeyCreated'));
+    } catch (e) {
+      if (!passkeyCancelled(e)) setAccountMsg(friendlyAuthError(e), true);
+    } finally {
+      passkeyAddBtn.disabled = false;
+    }
+    refreshPasskeys();
+  });
+
+  // Konto › «Logg inn på en annen enhet»: samme godkjenning som QR-lenken.
+  const accountApproveForm = document.getElementById('account-approve-form');
+  const accountApproveCode = document.getElementById('account-approve-code');
+  const accountApproveMsg = document.getElementById('account-approve-msg');
+  accountApproveForm.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    if (!authUser) return;
+    const code = normLoginCode(accountApproveCode.value);
+    if (!LOGIN_CODE_RE.test(code)) { setApproveMsg(tr('approve.badCode'), true); return; }
+    setApproveMsg('');
+    await approveLogin(code, (text, isError) => {
+      setApproveMsg(text, isError);
+      if (!isError) accountApproveCode.value = '';
+    });
   });
 
   /* ---------------- Språk ----------------
@@ -31208,10 +31544,10 @@
     adoptAccountLanguage();
     document.body.classList.remove('no-auth');
     authScreen.hidden = true;
-    // Passordet har gjort jobben sin. La det ikke bli stående i feltet — med
-    // «vis passordet» slått på ville det ellers ligget i klartekst på
-    // innloggingsskjermen neste gang den vises (etter utlogging).
-    clearPassFields([authPassword]);
+    // Koden har gjort jobben sin, og en QR-runde skal ikke spørre videre.
+    authCode.value = '';
+    authCodeFor = null;
+    stopQrLogin();
     if (cloudStartedFor !== authUser.id) {
       cloudStartedFor = authUser.id;
       // Nullstill FØRST, last så denne brukerens egen post: uten buffer starter
@@ -31330,9 +31666,11 @@
     accountBadge.hidden = true;
     accountEdit.hidden = true;
     setAccountMsg('');
-    // Profilbildet og et evt. skrevet passord tilhørte den utloggede kontoen.
+    // Profilbildet, passkey-listen og en halvskrevet kode tilhørte den utloggede kontoen.
     myAvatar = null; avatarPainted = null;
-    clearPassFields([accountPassCurrent, accountPassNew]);
+    passkeyList.textContent = '';
+    accountApproveCode.value = '';
+    setApproveMsg('');
     // Lukk evt. åpne modaler — de tilhørte den utloggede sesjonen. Demoen
     // avsluttes uten å lagre noe: den hører til kontoen som nettopp logget ut.
     resetTourState();
@@ -31766,8 +32104,8 @@
     setAuthMode('login');
     applySignupInvite();
     client.auth.onAuthStateChange((event, session) => {
-      if (event === 'PASSWORD_RECOVERY') { handleRecovery(); return; }
       const user = session && session.user;
+      if (event === 'INITIAL_SESSION') settleLoginLink(!!user);
       if (user) {
         if (authUser && authUser.id === user.id) return; // allerede i gang
         authUser = { id: user.id, email: user.email, meta: user.user_metadata || {} };
@@ -31788,8 +32126,9 @@
     try {
       const { data } = await client.auth.getSession();
       const user = data && data.session && data.session.user;
+      settleLoginLink(!!user);
       if (user && !authUser) { authUser = { id: user.id, email: user.email, meta: user.user_metadata || {} }; cloudStart(); }
-    } catch (e) { /* ingen sesjon */ }
+    } catch (e) { settleLoginLink(false); /* ingen sesjon */ }
   }
 
   /* ---------------- «Er det trygt å laste siden på nytt nå?» ----------------
@@ -31817,7 +32156,9 @@
     respSwitcherOverlay, timeSwitcherOverlay, tourEl];
   function authFormDirty() {
     if (authScreen.hidden) return false;
-    return [authEmail, authFirstName, authLastName, authPassword]
+    // Et QR-panel som venter på godkjenning er også «midt i noe».
+    if (qrLogin) return true;
+    return [authEmail, authFirstName, authLastName, authCode]
       .some((el) => el && !el.hidden && el.value.trim() !== '');
   }
   function updateSafety() {
@@ -33183,7 +33524,7 @@
     canonical, reconcile, emptyDoc, docFromMyState, contentDocFromMy, applyMyDoc, cloudCycle,
     isSchemaMismatch, isTombstoneReject, isNetworkError, tombIds,
     syncStatus, retrySyncNow,
-    canonicalAppUrl, authRedirectUrl,
+    canonicalAppUrl, authRedirectUrl, loginApproveUrl,
     get cloudBase() { return cloudBase; },
     openShare, openObjMenu, closeObjMenu, showToast, updateSafety, save,
     systemBack, // Androids tilbakeknapp — broen settes bare opp i native runtime

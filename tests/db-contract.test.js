@@ -173,8 +173,11 @@ check('alle grantede RPC-signaturer står i smoke-testen med samme signatur',
 
 // …og motsatt: smoke-testen skal ikke sjekke en signatur som ikke er grantet
 // (da ville den feile mot en riktig database).
+// RPC-ene som er åpne FØR innlogging (QR-innloggingen) er grantet hver for seg
+// til anon, ikke i løkken — de teller like fullt som grantet.
+const anonGrantet = [...sql.matchAll(/grant execute on function (public\.[a-z_]+\([^)]*\)) to anon/g)].map((m) => m[1]);
 const smokeSignaturer = [...rpcSeksjon.matchAll(/'(public\.[a-z_]+\([^)]*\))'/g)].map((m) => m[1]);
-const overflødige = smokeSignaturer.filter((s) => !grantet.includes(s));
+const overflødige = smokeSignaturer.filter((s) => !grantet.includes(s) && !anonGrantet.includes(s));
 check('smoke-testen sjekker ingen RPC som ikke er grantet',
   overflødige.length === 0,
   overflødige.length ? 'ukjente: ' + overflødige.join(', ') : smokeSignaturer.length + ' signaturer');
@@ -189,6 +192,28 @@ check('fant jobbene migreringen legger i kjøreplanen', planlagt.length >= 2, pl
 check('kjøreplan-sjekken i smoke-testen har nøyaktig de samme jobbene, kjøreplanene og kommandoene',
   planlagt.join('|') === sjekket.join('|'),
   'migreringen: ' + planlagt.join(', ') + ' / smoke-testen: ' + sjekket.join(', '));
+
+/* ---- 7. Enhetsnavnene i QR-innloggingen: serverens vokabular = appens ----
+   Godkjenningsdialogen viser bare navn serveren godtar (login_device_norm).
+   Får appen et nytt nettlesernavn uten at listen i SQL-en følger med, blir den
+   nye nettleseren «ukjent enhet» — og omvendt. */
+const navnI = (kilde, start) => {
+  const blokk = kilde.slice(kilde.indexOf(start));
+  return [...blokk.slice(0, blokk.indexOf('];')).matchAll(/navn: '([^']+)'/g)].map((m) => m[1]);
+};
+const sqlListe = (fn) => {
+  const m = sql.match(new RegExp('function public\\.' + fn + '\\(\\)[\\s\\S]*?array\\[([^\\]]*)\\]'));
+  return m ? [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]) : [];
+};
+const appNettlesere = navnI(app, 'const CLIENT_BROWSERS').concat(['Huskis']).sort();
+const appPlattformer = navnI(app, 'const CLIENT_PLATFORMS').sort();
+check('login_device_browsers() har nøyaktig appens nettlesernavn (+ «Huskis» for Android-appen)',
+  appNettlesere.length > 3 && appNettlesere.join('|') === sqlListe('login_device_browsers').sort().join('|'),
+  'app: ' + appNettlesere.join(', ') + ' / sql: ' + sqlListe('login_device_browsers').join(', '));
+check('login_device_platforms() har nøyaktig appens plattformnavn',
+  appPlattformer.length > 3 && appPlattformer.join('|') === sqlListe('login_device_platforms').sort().join('|'),
+  'app: ' + appPlattformer.join(', ') + ' / sql: ' + sqlListe('login_device_platforms').join(', '));
+check("appen kaller seg «Huskis» i Android-skallet", /if \(nativeShell\) return 'Huskis';/.test(app));
 
 console.log('\n==== ' + pass + '/' + (pass + fail) + ' PASS ====');
 process.exit(fail === 0 ? 0 : 1);

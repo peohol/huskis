@@ -106,7 +106,6 @@ function buildDB() {
         { id: uB, email: 'b@x.no', display_name: 'Bo Medlem', user_metadata: {} },
         { id: uC, email: 'c@x.no', display_name: 'Cato Utenfor', user_metadata: {} },
       ],
-      passwords: { 'a@x.no': 'x', 'b@x.no': 'x', 'c@x.no': 'x' },
       universes: [Object.assign(base({ id: UA, owner_id: uA, name: 'Området', kind: undefined }),
         { is_cat: false, cat_id: null })],
       groups: [], cards: [], items: [], ideas: [],

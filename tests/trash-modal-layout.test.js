@@ -108,7 +108,6 @@ function buildDB() {
       { id: uA, email: 'a@x.no', display_name: 'Alice Eier', user_metadata: {} },
       { id: uC, email: 'c@x.no', display_name: 'Cato Medlem', user_metadata: {} },
     ],
-    passwords: { 'a@x.no': 'x', 'c@x.no': 'x' },
     universes, groups, cards, items, memberships,
     share_invites: [], tombstones: [],
   } };

@@ -531,8 +531,10 @@ Innhold (ovenfra og ned):
      til `profiles.email` etter bekreftelse. **E-postvarsel-toggelen**
      (`#email-pref-toggle`, se `docs/accounts.md`) hører til adressen og står i
      samme seksjon.
-   - **Passord** (`#account-pass-form`): nåværende + nytt passord (begge med
-     «vis passordet»-knapp). Se `docs/accounts.md`.
+   - **Logg inn på en annen enhet** (`#account-approve-form`): koden en ny
+     enhet viser → godkjenning (samme som å skanne QR-koden).
+   - **Passkeys** (`#account-passkeys`, bare der passkeys kan brukes): listen,
+     «Legg til passkey» og «Fjern». Se `docs/innlogging.md`.
 3. **«Tips»** (`#acc-tips`): **«Demonstrasjon av Huskis»** (`#menu-tour`, med
    `#tour-restart` → «Vis på nytt» — demoen kjører i en simulering og rører aldri
    innholdet på kontoen, se `docs/introduksjon.md`) og **tastatursnarveiene**

@@ -73,7 +73,6 @@ function buildDB() {
         { id: uA, email: 'a@x.no', display_name: 'Alice Eier', user_metadata: {} },
         { id: me, email: 'meg@x.no', display_name: 'Mia Meg', user_metadata: {} },
       ],
-      passwords: { 'a@x.no': 'x', 'meg@x.no': 'x' },
       // Alle kortene UNNTATT det som skal ekstraheres fra står kollapset, slik
       // at hele kolonnen får plass i begge viewport — et kort som ligger under
       // folden kan ikke løftes med ekte pekerinput.

@@ -854,8 +854,6 @@ body {
    `.cat-cog` etter hvilken flate den står på, og er dermed allerede dekket.
 
    Unntak, med vilje:
-   • `.pass-toggle` ligger INNI tekstfeltet. En utvidet flate der ville stjålet
-     klikk fra selve feltet, som er et større og viktigere mål.
    • `.meta-chip` og `.item-text` er stablet med 3 px mellom seg inne i raden;
      de kan ikke vokse uten å overlappe hverandre. Begge er over AA-gulvet på
      24 px, og er tekstmål, ikke ikonknapper.
@@ -872,14 +870,14 @@ body {
 .item-check, .item-cog, .card-cog,
 .cat-cog, .done-restore, .done-delete, .cat-add-btn,
 .note-tool, .note-symbol, .note-back,
-.icon-btn:not(.pass-toggle) {
+.icon-btn {
   position: relative;
 }
 .item-check::after, .item-cog::after,
 .card-cog::after, .cat-cog::after,
 .done-restore::after, .done-delete::after, .cat-add-btn::after,
 .note-tool::after, .note-symbol::after, .note-back::after,
-.icon-btn:not(.pass-toggle)::after {
+.icon-btn::after {
   content: '';
   position: absolute;
   left: 50%;
@@ -3592,9 +3590,9 @@ body.tour-demo .trash-row button:not(.tour-live) { opacity: 0.35; }
    en knapp som driver dem videre — det er handlingen i appen som gjør det. */
 .tour-actions:empty, .tour-actions.is-empty { display: none; }
 .tour-nav { display: flex; align-items: center; gap: 8px; }
-/* To klasser, ikke én: `.icon-btn:not(.pass-toggle)` setter `position:
-   relative` med samme spesifisitet som en enkelt klasse ville hatt, og vant —
-   så ✕-en havnet i flyten nederst i kortet i stedet for i hjørnet. */
+/* To klasser, ikke én: `.icon-btn` setter `position: relative` med samme
+   spesifisitet som en enkelt klasse ville hatt, og vant — så ✕-en havnet i
+   flyten nederst i kortet i stedet for i hjørnet. */
 .tour-card .tour-close { position: absolute; top: 10px; right: 10px; }
 @media (prefers-reduced-motion: reduce) {
   .tour-progress-fill { transition: none; }
@@ -3739,7 +3737,7 @@ body.no-auth .corner-controls { display: none; }
 }
 .auth-box .lock-brand { justify-content: center; }
 
-.auth-form, .auth-sent {
+.auth-form, .auth-qr {
   display: flex;
   flex-direction: column;
   gap: 13px;
@@ -3748,7 +3746,7 @@ body.no-auth .corner-controls { display: none; }
   padding: 22px;
   box-shadow: var(--shadow-lg);
 }
-.auth-sent[hidden] { display: none; }
+.auth-qr[hidden] { display: none; }
 .auth-title {
   display: flex;
   align-items: center;
@@ -3794,30 +3792,6 @@ body.no-auth .corner-controls { display: none; }
   outline-offset: 2px;
   border-color: var(--primary);
 }
-/* Passordfelt med «vis passordet»-knapp: øyet ligger INNI feltet (høyre kant),
-   feltet får plass til det. Samme .icon-btn som ellers, litt dempet i hvile. */
-.pass-wrap {
-  position: relative;
-  display: flex;
-  flex: 1;
-  min-width: 0;
-}
-.pass-wrap .field {
-  flex: 1;
-  min-width: 0;
-  padding-right: 46px;
-}
-.pass-toggle {
-  position: absolute;
-  top: 50%;
-  right: 4px;
-  transform: translateY(-50%);
-  width: 34px;
-  height: 34px;
-  opacity: 0.65;
-}
-.pass-toggle:hover, .pass-toggle:focus-visible { opacity: 1; background: transparent; }
-.pass-toggle .icon { width: 22px; height: 22px; }
 .auth-msg {
   margin: 0;
   min-height: 22px;
@@ -3849,11 +3823,42 @@ body.no-auth .corner-controls { display: none; }
 }
 .auth-link:hover { text-decoration: underline; }
 
-.auth-sent { align-items: center; text-align: center; gap: 14px; }
-.auth-sent-icon { font-size: 55px; color: var(--primary); }
-.auth-sent-icon .icon { margin: 0 auto; }
-.auth-sent-msg { margin: 0; font-weight: 600; font-size: var(--fs-base); color: var(--ink); line-height: 1.5; }
-.auth-sent-msg strong { color: var(--primary-ink); }
+/* Kodetrinnet: hvem koden gikk til, og et felt som rommer sifrene luftig. */
+.auth-lead { margin: 0; text-align: center; font-size: var(--fs-base); color: var(--ink); line-height: 1.5; }
+.auth-lead[hidden] { display: none; }
+.auth-code-input { font-size: 24px; font-weight: 700; letter-spacing: 0.3em; text-align: center; }
+.auth-code-input::placeholder { font-size: var(--fs-base); font-weight: 500; letter-spacing: normal; }
+
+/* «eller» + de to andre veiene inn (passkey, mobilen). Knappene er vanlige
+   `.btn-ghost` med et motivikon foran, i full bredde under hovedknappen. */
+.auth-alt { display: flex; flex-direction: column; gap: 10px; }
+.auth-alt[hidden] { display: none; }
+.auth-or {
+  display: flex; align-items: center; gap: 10px;
+  margin: 2px 0 0;
+  font-size: var(--fs-sm); font-weight: 600; color: var(--ink-soft);
+}
+.auth-or::before, .auth-or::after { content: ''; flex: 1; border-top: 1px solid var(--line); }
+.auth-alt-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.auth-alt-btn[hidden] { display: none; }
+.auth-alt-icon { display: inline-flex; font-size: 22px; }
+
+/* Logg inn med mobilen: QR-koden er ALLTID mørk på hvitt — også i mørk drakt,
+   ellers leser ikke kameraet den. */
+.auth-qr { align-items: center; text-align: center; }
+.auth-qr .btn { align-self: stretch; }
+.auth-qr .btn[hidden] { display: none; }
+.auth-qr-code { width: min(240px, 70vw); aspect-ratio: 1; }
+.auth-qr-code:empty { display: none; }
+.auth-qr-code svg { display: block; width: 100%; height: 100%; border-radius: var(--radius-sm); }
+.auth-qr-bg { fill: #ffffff; }
+.auth-qr-dots { fill: #000000; }
+.auth-qr-help { margin: 0; font-size: var(--fs-sm); color: var(--ink-soft); font-weight: 500; line-height: 1.5; }
+.auth-qr-text {
+  display: block; margin-top: 6px;
+  font-size: 26px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink);
+}
+.auth-qr-text:empty { display: none; }
 
 /* ---------------- Konto-modal: profil + badge ---------------- */
 /* «Bilde»-seksjonen i kontoopplysnings-skuffen: samme etikett-over-innhold som
@@ -3883,6 +3888,9 @@ body.no-auth .corner-controls { display: none; }
   color: var(--ink-soft);
 }
 .account-form-row { display: flex; gap: 8px; }
+/* Passkey-blokken (skillelinje + skjema) står i skuffens egen kolonne. */
+.account-passkeys { display: contents; }
+.account-passkeys[hidden] { display: none; }
 .account-form-row .field { flex: 1; min-width: 0; }
 .account-msg {
   margin: 0;

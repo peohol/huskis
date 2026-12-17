@@ -22,8 +22,11 @@ Statisk vanilla-JS uten bundler eller rammeverk. Tre hoveddeler bak én bryter �
 - **Dra-og-slipp:** dnd-kit via Smett på alle nivåer; politikken er felles
   (`docs/drag-and-drop.md`).
 - **Server:** `supabase/users-and-sharing.sql`, push-senderen i
-  `supabase/functions/push-send/` og MCP-serveren for KI-assistenter i
-  `supabase/functions/mcp/` (`docs/mcp.md`); `sw.js` gjør KUN varsler. Tilstanden ligger
+  `supabase/functions/push-send/`, MCP-serveren for KI-assistenter i
+  `supabase/functions/mcp/` (`docs/mcp.md`) og QR-innloggingen i
+  `supabase/functions/login-qr/`; `sw.js` gjør KUN varsler.
+- **Innlogging:** ingen passord — kode på e-post, passkey eller QR
+  (`docs/innlogging.md`); Auth-oppsettet er kode i `supabase/auth/`. Tilstanden ligger
   i `localStorage` per konto og synkes mot Supabase. Ingen anonym modus.
 - **Mobil:** Capacitor-skallet i `android/` pakker den samme `dist/` som weben
   (`docs/mobilapp-plan.md`). `dist/` genereres av `node build.js`; aldri rediger den.

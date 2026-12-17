@@ -79,7 +79,6 @@ function buildDB() {
         { id: uA, email: 'a@x.no', display_name: 'Alice Eier', user_metadata: {} },
         { id: 'uB', email: 'b@x.no', display_name: 'Bo Annen', user_metadata: {} },
       ],
-      passwords: { 'a@x.no': 'x', 'b@x.no': 'x' },
       universes: [
         base({ id: UNI, owner_id: uA, name: 'Hjemme', pos: 0 }),
         base({ id: UNI2, owner_id: uA, name: 'Jobb', pos: 1 }),
@@ -556,7 +555,7 @@ async function run(label, viewport) {
   const touch = await page.evaluate(() => {
     const ICON = '.item-check, .item-cog, .card-cog,'
       + '.cat-cog, .done-restore, .done-delete, .cat-add-btn,'
-      + '.icon-btn:not(.pass-toggle)';
+      + '.icon-btn';
     // Kun det som FAKTISK tar imot en finger. `pointer-events` arves, så dette
     // luker samtidig bort etterkommere av slette-animasjonens `.fly-ghost` —
     // en ren visuell klone som krymper mens den flyr, og som ellers ville

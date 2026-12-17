@@ -17,8 +17,12 @@ create schema if not exists auth;
 create table if not exists auth.users (
   id                 uuid primary key default gen_random_uuid(),
   email              text unique,
-  raw_user_meta_data jsonb not null default '{}'::jsonb
+  raw_user_meta_data jsonb not null default '{}'::jsonb,
+  -- Passordet, som i GoTrue (nullbar). Seksjon 8i sørger for at det alltid
+  -- er tomt; kolonnen er med så den regelen kan testes.
+  encrypted_password varchar
 );
+alter table auth.users add column if not exists encrypted_password varchar;
 
 -- Minimal auth.sessions (kolonnene økt-RPC-ene våre leser). Supabase Auth
 -- eier tabellen i produksjon; her stubbes den så økt-testene kan kjøre uten

@@ -36,11 +36,8 @@ async function register(p) {
   await p.locator('#auth-first-name').fill('Test');
   await p.locator('#auth-last-name').fill('Bruker');
   await p.locator('#auth-email').fill(email);
-  await p.locator('#auth-password').fill('passord123');
   await p.locator('#auth-submit').click(); await p.waitForTimeout(700);
-  await p.getByText('Tilbake til innlogging').click(); await p.waitForTimeout(300);
-  await p.locator('#auth-email').fill(email);
-  await p.locator('#auth-password').fill('passord123');
+  await p.locator('#auth-code').fill(await p.evaluate((e) => window.HK_MOCK.otp(e), email));
   await p.locator('#auth-submit').click();
   // `lastMy` settes først når get_my_doc har svart — da er kontoen innlogget
   // og dokumentet hentet. (En fersk konto har null områder — board er tomt.)

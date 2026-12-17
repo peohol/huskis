@@ -283,8 +283,8 @@ gjør at den kan konsentrere seg om det bare en telefon kan svare på.
 
 | Område | Dekkes automatisk av |
 |---|---|
-| auth-flyten, returadresser, sesjon | `auth-redirect`, `nav-modal`, `account-password-avatar`, `delete-account` |
-| språk og kontoinnstillinger | `language`, `i18n`, `account-menu-accordion`, `account-password-avatar` |
+| auth-flyten, returadresser, sesjon | `auth-redirect`, `nav-modal`, `passwordless-login`, `account-avatar`, `delete-account` |
+| språk og kontoinnstillinger | `language`, `i18n`, `account-menu-accordion`, `passwordless-login`, `account-avatar` |
 | opprette/endre navn/flytte/omorganisere alle nivåer | `item-creation`, `nav-modal`, `group-move`, `object-menu`, `locked-group-creation` |
 | dra-og-slipp og trykk-og-hold, begge scope | `dnd-*` (11 filer, mobil-viewport med `hasTouch`) |
 | sletting, angre, gjenoppretting, tømming | `trash-modal-layout`, `dnd-trash`, `restore-all-done` |
@@ -701,9 +701,9 @@ uten kode.
 
 **Kartleggingen først.** Huskis sender fem e-poster med en lenke i. Hvilken app
 som svarer på telefonen avgjøres av verten i lenken brukeren faktisk trykker på,
-og den er ikke `huskis.no` i de tre som bærer en HANDLING: Supabase
-Auth-e-postene (bekreft registrering, tilbakestill passord, bekreft ny adresse)
-peker på prosjektets egen verify-adresse på `*.supabase.co`, og `huskis.no` er
+og den er ikke `huskis.no` i dem som bærer en HANDLING: Supabase
+Auth-e-postene med lenke (registreringens lenke for eldre klienter, bekreft ny
+adresse) peker på prosjektets egen verify-adresse på `*.supabase.co`, og `huskis.no` er
 bare der 303-en LANDER. De to som peker rett på det kanoniske originet —
 delingsinvitasjonen fra Resend, og fotnoten i varselet om endret adresse — er
 nettopp de to som ikke bærer noen sesjon. Hele tabellen, med hva som skjer i
@@ -711,9 +711,9 @@ hvert enkelt tilfelle:
 [`domains-and-urls.md`](domains-and-urls.md) («Auth-lenkene i e-post»).
 
 **Konsekvensen i dag:** lenken åpner browseren, og handlingen fullføres DER —
-kontoen blir bekreftet, passordet blir satt, adressen blir byttet. For
-registrering og passordgjenoppretting står appen igjen ulogget, og prisen er én
-ekstra innlogging; adressebyttet koster ikke engang det, siden det starter fra
+kontoen blir bekreftet, adressen blir byttet. For registreringslenken står
+appen igjen ulogget, og prisen er én ekstra innlogging (selve innloggingen
+bruker en KODE, som skrives inn i appen — `docs/innlogging.md`); adressebyttet koster ikke engang det, siden det starter fra
 en app som allerede er innlogget. Ingen av dem er en brutt flyt. At det
 ikke er verre henger på at klienten kjører supabase-js' standard `implicit`-flyt:
 tokenene kommer i fragmentet, ikke som en `?code=` som må byttes inn med en

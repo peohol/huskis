@@ -71,7 +71,6 @@ function buildDB() {
         { id: uC, email: 'c@x.no', display_name: 'Cato Medlem', user_metadata: {} },
         { id: uD, email: 'd@x.no', display_name: 'Dina Mappe', user_metadata: {} },
       ],
-      passwords: { 'a@x.no': 'x', 'b@x.no': 'x', 'c@x.no': 'x', 'd@x.no': 'x' },
       universes: [base({ id: UA, owner_id: uA, name: 'Felles område' })],
       groups: [
         base({ id: GA, owner_id: uA, universe_id: UA, name: 'Mappe A' }),

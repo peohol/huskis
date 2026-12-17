@@ -23,10 +23,11 @@
     3. window.HUSKIS_CONFIG navngir KUN det kanoniske domenet — verken de
        alternative domenene (de 308-redirectes, se tests/canonical-origin.test.js)
        eller det gamle.
-    4. Reell E2E-kobling: registrering (signUp), glemt passord
-       (resetPasswordForEmail) og e-postendring (updateUser({ email }))
-       sender FAKTISK authRedirectUrl() som emailRedirectTo/redirectTo — ikke
-       bare at hjelpefunksjonen i isolasjon regner riktig.
+    4. Reell E2E-kobling: registrering og innlogging med kode
+       (signInWithOtp) og e-postendring (updateUser({ email })) sender
+       FAKTISK authRedirectUrl() som emailRedirectTo — ikke bare at
+       hjelpefunksjonen i isolasjon regner riktig. QR-koden for «Logg inn med
+       mobilen» peker også dit (`?login=<kode>`).
 
   Ren logikk (ingen layout-avhengighet) → kjøres i én viewport, ikke
   desktop+mobil.
@@ -90,7 +91,7 @@ function check(name, cond, extra) {
   check('HUSKIS_CONFIG navngir INGEN andre domener enn det kanoniske',
     !!cfg && !/www\.huskis\.no|vercel\.app|huskekurv/i.test(JSON.stringify(cfg)), cfg);
 
-  // ---------- 4) Faktisk E2E: signUp / resetPasswordForEmail / updateUser({ email }) ----------
+  // ---------- 4) Faktisk E2E: signInWithOtp / updateUser({ email }) / QR ----------
   // Monkey-patch den mock-klientens auth-metoder for å fange de FAKTISKE
   // opsjonene appen sender — ikke bare hva den rene funksjonen regner ut i
   // isolasjon. Flere kall til updateUser skjer i bakgrunnen (nav-posisjon,
@@ -98,8 +99,8 @@ function check(name, cond, extra) {
   await page.waitForFunction(() => window.__huskis && window.__huskis.client && window.__huskis.client.auth);
   await page.evaluate(() => {
     const c = window.__huskis.client;
-    window.__captured = { signUp: [], resetPasswordForEmail: [], updateUser: [] };
-    ['signUp', 'resetPasswordForEmail', 'updateUser'].forEach((name) => {
+    window.__captured = { signInWithOtp: [], updateUser: [] };
+    ['signInWithOtp', 'updateUser'].forEach((name) => {
       const orig = c.auth[name].bind(c.auth);
       c.auth[name] = (...args) => { window.__captured[name].push(args); return orig(...args); };
     });
@@ -109,40 +110,33 @@ function check(name, cond, extra) {
   check('authRedirectUrl() uten argument beholder egen origin i lokal utvikling',
     expected === BASE.replace(/\/+$/, '') + '/', expected);
 
-  // -- Registrering (signUp) --
+  // -- QR-koden: lenken peker på den betrodde adressen --
+  await page.locator('#auth-qr').click();
+  await page.waitForFunction(() => document.getElementById('auth-qr-text').textContent.length === 9);
+  const qrUrl = await page.evaluate(() => window.__huskis.loginApproveUrl(
+    document.getElementById('auth-qr-text').textContent.replace('-', '')));
+  check('QR-lenken er authRedirectUrl() + ?login=<kode>',
+    /^[A-HJ-NP-Z2-9]{8}$/.test(qrUrl.slice(expected.length + '?login='.length)) && qrUrl.indexOf(expected + '?login=') === 0, qrUrl);
+  await page.locator('#auth-qr-back').click();
+
+  // -- Registrering (signInWithOtp, oppretter kontoen) --
   const email = 'u' + Math.floor(Math.random() * 1e9) + '@test.no';
   await page.getByText('Registrer deg').click();
   await page.locator('#auth-first-name').fill('Kari');
   await page.locator('#auth-last-name').fill('Nordmann');
   await page.locator('#auth-email').fill(email);
-  await page.locator('#auth-password').fill('passord123');
   await page.locator('#auth-submit').click();
-  await page.waitForTimeout(500);
-  const signUpCall = await page.evaluate(() => window.__captured.signUp[0]);
-  check('signUp: nøyaktig ett kall', signUpCall !== undefined);
-  check('signUp: options.emailRedirectTo === authRedirectUrl()',
-    !!signUpCall && signUpCall[0].options && signUpCall[0].options.emailRedirectTo === expected,
-    signUpCall && signUpCall[0].options);
-  check('signUp: emailRedirectTo er ALDRI det gamle domenet',
-    !!signUpCall && signUpCall[0].options.emailRedirectTo.indexOf('huskekurv') === -1);
-
-  // -- Glemt passord (resetPasswordForEmail) --
-  await page.locator('#auth-sent-back').click();
-  await page.waitForTimeout(200);
-  await page.locator('.auth-link[data-mode="forgot"]').click();
-  await page.locator('#auth-email').fill(email);
-  await page.locator('#auth-submit').click();
-  await page.waitForTimeout(500);
-  const resetCall = await page.evaluate(() => window.__captured.resetPasswordForEmail[0]);
-  check('resetPasswordForEmail: nøyaktig ett kall', resetCall !== undefined);
-  check('resetPasswordForEmail: redirectTo === authRedirectUrl()',
-    !!resetCall && resetCall[1] && resetCall[1].redirectTo === expected, resetCall && resetCall[1]);
+  await page.locator('#auth-code').waitFor({ state: 'visible' });
+  const regCall = await page.evaluate(() => window.__captured.signInWithOtp[0]);
+  check('registrering: nøyaktig ett kall', regCall !== undefined);
+  check('registrering: options.emailRedirectTo === authRedirectUrl()',
+    !!regCall && regCall[0].options && regCall[0].options.emailRedirectTo === expected,
+    regCall && regCall[0].options);
+  check('registrering: emailRedirectTo er ALDRI det gamle domenet',
+    !!regCall && regCall[0].options.emailRedirectTo.indexOf('huskekurv') === -1);
 
   // -- E-postendring (updateUser({ email })) --
-  await page.locator('#auth-sent-back').click();
-  await page.waitForTimeout(200);
-  await page.locator('#auth-email').fill(email);
-  await page.locator('#auth-password').fill('passord123');
+  await page.locator('#auth-code').fill(await page.evaluate((e) => window.HK_MOCK.otp(e), email));
   await page.locator('#auth-submit').click();
   // Stubbet klient: authUser er signalet her (ingen ekte doc-runde å vente på).
   await page.waitForFunction(() => window.__huskis && window.__huskis.authUser, null, { timeout: 10000 });
@@ -168,6 +162,19 @@ function check(name, cond, extra) {
   check('updateUser({ email }): options.emailRedirectTo === authRedirectUrl()',
     !!emailChangeCall && emailChangeCall[1] && emailChangeCall[1].emailRedirectTo === expected,
     emailChangeCall && emailChangeCall[1]);
+
+  // -- Innlogging (signInWithOtp, oppretter ALDRI en konto) --
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => window.__huskis.logout());
+  await page.waitForFunction(() => !window.__huskis.authUser
+    && !document.getElementById('auth-screen').hidden, null, { timeout: 8000 });
+  await page.locator('#auth-email').fill(newEmail);
+  await page.locator('#auth-submit').click();
+  await page.locator('#auth-code').waitFor({ state: 'visible' });
+  const loginCall = await page.evaluate(() => window.__captured.signInWithOtp[1]);
+  check('innlogging: options.emailRedirectTo === authRedirectUrl() og shouldCreateUser: false',
+    !!loginCall && loginCall[0].options.emailRedirectTo === expected && loginCall[0].options.shouldCreateUser === false,
+    loginCall && loginCall[0].options);
 
   check('ingen ukontrollerte JS-feil på siden', pageErrors.length === 0, pageErrors);
 

@@ -92,7 +92,6 @@ function buildDB(due, opts) {
   const db = {
     _rolesBackfilled: true,
     profiles: [{ id: uid, email: 'n@x.no', display_name: 'Native Testesen', user_metadata: {} }],
-    passwords: { 'n@x.no': 'x' },
     universes: [base({ id: id.UA, owner_id: uid, name: 'Varselområde' })],
     groups: [base({ id: id.GA, owner_id: uid, universe_id: id.UA, name: 'Mappe' })],
     cards: [base({ id: id.LA, owner_id: uid, group_id: id.GA, title: 'Tannlegetime',

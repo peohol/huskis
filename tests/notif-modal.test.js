@@ -245,7 +245,6 @@ function buildDB() {
       { id: uid, email: 'm@x.no', display_name: 'Modal', user_metadata: {} },
       { id: 'uB', email: 'b@x.no', display_name: 'Bytte', user_metadata: {} },
     ],
-    passwords: { 'm@x.no': 'x', 'b@x.no': 'x' },
     universes: [base({ id: id.UA, owner_id: uid, name: 'Arbeid' })],
     groups: [base({ id: id.GA, owner_id: uid, universe_id: id.UA, name: 'Klinikk' })],
     /* Objektene BÆRER tidene varslene handler om. Et varsel beskriver én
@@ -884,7 +883,11 @@ async function runKontobytte() {
     før.hidden === false && før.text === '2', JSON.stringify(før));
 
   // Bytt konto uten å logge ut: den nye brukerens pull er på vei, men treg.
-  await p.evaluate(() => window.__client.auth.signInWithPassword({ email: 'b@x.no', password: 'x' }));
+  await p.evaluate(async () => {
+    const a = window.__client.auth;
+    await a.signInWithOtp({ email: 'b@x.no', options: { shouldCreateUser: false } });
+    return a.verifyOtp({ email: 'b@x.no', token: window.HK_MOCK.otp('b@x.no'), type: 'email' });
+  });
   await p.waitForFunction(() => window.__huskis.authUser && window.__huskis.authUser.id === 'uB',
     null, { timeout: 8000, polling: 50 });
   const etter = await p.evaluate(() => ({

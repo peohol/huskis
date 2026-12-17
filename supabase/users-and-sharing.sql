@@ -4,8 +4,8 @@
 --
 -- Modell (se docs/rettigheter-og-deling.md for full design):
 --
---   * Supabase Auth (e-post + passord, bekreftelseslenke på e-post)
---     står for identitet. public.profiles speiler auth.users.
+--   * Supabase Auth (engangskode på e-post eller passkey — ingen faste
+--     passord, se seksjon 8i) står for identitet. public.profiles speiler auth.users.
 --   * Relasjonelle tabeller per nivå: universes > groups > cards
 --     («lister» i UI-et) > items. Hver rad har `owner_id`, som er
 --     OPPRETTEREN (created_by) — ren historikk, uten myndighet.
@@ -7270,6 +7270,199 @@ end;
 $$;
 
 -- ------------------------------------------------------------
+-- 8i. INNLOGGING UTEN PASSORD (docs/innlogging.md)
+--
+--    Appen tilbyr ingen faste passord. Man logger inn med en engangskode på
+--    e-post eller en passkey — begge i Supabase Auth — eller ved å skanne en
+--    QR-kode med en enhet som allerede er innlogget. Den siste lever her.
+--    (Passord fra før virker fortsatt for eldre apper til de fjernes i et
+--    eget steg, se docs/innlogging.md.)
+--
+--      login_request_start(hash, enhet)    — den NYE enheten (anon) får en kode
+--      login_request_status(kode, hemmel.) — den nye enheten spør om svaret
+--      login_request_info(kode)            — den INNLOGGEDE enheten ser hvem som spør
+--      login_request_approve(kode)         — den innloggede enheten godkjenner
+--      login_request_claim(kode, hemmel.)  — edge-funksjonen `login-qr`
+--                                            (service_role) løser inn
+--                                            godkjenningen, ÉN gang
+--
+--    Koden står i QR-en og på skjermen; den er ikke en hemmelighet. Det er
+--    HEMMELIGHETEN — som bare den nye enheten har, og som serveren bare kjenner
+--    som sha256 — som gjør at ingen andre enn enheten som spurte kan løse inn
+--    en godkjenning. Den som ser koden over skulderen kan altså godkjenne
+--    (og logge en fremmed enhet inn på SIN EGEN konto), men aldri hente noe.
+-- ------------------------------------------------------------
+
+create table if not exists public.login_requests (
+  code        text primary key check (code ~ '^[A-HJ-NP-Z2-9]{8}$'),
+  secret_hash text not null check (secret_hash ~ '^[0-9a-f]{64}$'),
+  device      text not null default '' check (length(device) <= 80),
+  created_at  timestamptz not null default now(),
+  expires_at  timestamptz not null,
+  approved_by uuid references auth.users (id) on delete cascade,
+  approved_at timestamptz,
+  claimed_at  timestamptz
+);
+create index if not exists login_requests_expires on public.login_requests (expires_at);
+alter table public.login_requests enable row level security;
+revoke all on public.login_requests from public, anon, authenticated;
+
+/* Levetidene står ett sted. En kode lever i tre minutter; en GODKJENT kode
+   får to minutter til å bli løst inn, regnet fra godkjenningen — den nye
+   enheten spør hvert annet sekund, så det er god margin. */
+create or replace function public.login_request_ttl()
+returns interval language sql immutable as $$ select interval '3 minutes' $$;
+create or replace function public.login_request_claim_ttl()
+returns interval language sql immutable as $$ select interval '2 minutes' $$;
+/* Taket på åpne koder i hele prosjektet. Startkallet er åpent for anon, så
+   uten et tak kunne hvem som helst fylt tabellen. */
+create or replace function public.login_request_max_open()
+returns integer language sql immutable as $$ select 1000 $$;
+
+/* Brukeren kan skrive koden med bindestrek, mellomrom og små bokstaver. */
+create or replace function public.login_code_norm(p_code text)
+returns text language sql immutable as $$
+  select upper(regexp_replace(coalesce(p_code, ''), '[^A-Za-z0-9]', '', 'g'))
+$$;
+create or replace function public.login_secret_hash(p_secret text)
+returns text language sql immutable as $$
+  select encode(sha256(convert_to(coalesce(p_secret, ''), 'UTF8')), 'hex')
+$$;
+
+/* Hva den nye enheten kan kalle seg. Startkallet er åpent for anon, og alt
+   det sender, vises for den som skal godkjenne — fri tekst ville latt hvem som
+   helst skrive «Huskis-sikkerhetssjekk – trykk Godkjenn» i dialogen. Serveren
+   godtar derfor bare navnene appen selv bruker (`CLIENT_BROWSERS` og
+   `CLIENT_PLATFORMS` i app.js, pluss «Huskis» for Android-appen); en test
+   holder listene like. Resten blir «ukjent enhet». */
+create or replace function public.login_device_browsers()
+returns text[] language sql immutable as $$
+  select array['Edge', 'Opera', 'Samsung Internet', 'Firefox', 'Chrome', 'Safari', 'Huskis']
+$$;
+create or replace function public.login_device_platforms()
+returns text[] language sql immutable as $$
+  select array['Android', 'iPadOS', 'iOS', 'Windows', 'ChromeOS', 'macOS', 'Linux']
+$$;
+-- «Nettleser · plattform», der hver del må stå i sin liste; ellers tom.
+create or replace function public.login_device_norm(p_device text)
+returns text language sql immutable as $$
+  select concat_ws(' · ',
+    (select d from unnest(string_to_array(coalesce(p_device, ''), ' · ')) d
+      where d = any(public.login_device_browsers()) limit 1),
+    (select d from unnest(string_to_array(coalesce(p_device, ''), ' · ')) d
+      where d = any(public.login_device_platforms()) limit 1))
+$$;
+
+create or replace function public.login_request_start(p_secret_hash text, p_device text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  -- 32 tegn uten I, O, 0 og 1: ingen å forveksle, og `& 31` er uten skjevhet.
+  abc  constant text := 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  b    bytea;
+  kode text;
+  utl  timestamptz := now() + public.login_request_ttl();
+  enh  text := public.login_device_norm(p_device);
+begin
+  if p_secret_hash is null or p_secret_hash !~ '^[0-9a-f]{64}$' then
+    raise exception 'ugyldig forespørsel' using errcode = '22023';
+  end if;
+  delete from public.login_requests where expires_at < now() - interval '1 hour';
+  if (select count(*) from public.login_requests where expires_at > now())
+     >= public.login_request_max_open() then
+    raise exception 'for mange innloggingsforespørsler akkurat nå' using errcode = '53400';
+  end if;
+  loop
+    b := extensions.gen_random_bytes(8);
+    kode := '';
+    for i in 0..7 loop
+      kode := kode || substr(abc, 1 + (get_byte(b, i) & 31), 1);
+    end loop;
+    begin
+      insert into public.login_requests (code, secret_hash, device, expires_at)
+      values (kode, p_secret_hash, enh, utl);
+      exit;
+    exception when unique_violation then
+      null; -- en av 10^12: trekk en ny
+    end;
+  end loop;
+  return jsonb_build_object('code', kode, 'expiresAt', utl);
+end;
+$$;
+
+/* Den nye enhetens spørsmål. Uten riktig hemmelighet er svaret `unknown` —
+   det samme som for en kode som ikke finnes. */
+create or replace function public.login_request_status(p_code text, p_secret text)
+returns text language sql stable security definer set search_path = public as $$
+  select coalesce((
+    select case
+             when r.claimed_at is not null then 'claimed'
+             when r.expires_at <= now() then 'expired'
+             when r.approved_by is not null then 'approved'
+             else 'pending'
+           end
+      from public.login_requests r
+     where r.code = public.login_code_norm(p_code)
+       and r.secret_hash = public.login_secret_hash(p_secret)
+  ), 'unknown')
+$$;
+
+/* Den innloggede enheten leser hvem som spør, før brukeren godkjenner:
+   enhetsnavnet (fra vokabularet over) og hvor gammel forespørselen er, regnet
+   på serveren så klokken på telefonen ikke spiller inn. */
+create or replace function public.login_request_info(p_code text)
+returns jsonb language plpgsql stable security definer set search_path = public as $$
+declare
+  uid uuid := auth.uid();
+  r   public.login_requests;
+begin
+  if uid is null then raise exception 'ikke innlogget' using errcode = '42501'; end if;
+  select * into r from public.login_requests where code = public.login_code_norm(p_code);
+  if not found or r.claimed_at is not null or r.expires_at <= now()
+     or (r.approved_by is not null and r.approved_by <> uid) then
+    return jsonb_build_object('status', 'gone');
+  end if;
+  return jsonb_build_object(
+    'status', case when r.approved_by is null then 'pending' else 'approved' end,
+    'code', r.code, 'device', r.device,
+    'ageSeconds', greatest(0, floor(extract(epoch from now() - r.created_at)))::int);
+end;
+$$;
+
+create or replace function public.login_request_approve(p_code text)
+returns boolean language plpgsql security definer set search_path = public as $$
+declare
+  uid uuid := auth.uid();
+begin
+  if uid is null then raise exception 'ikke innlogget' using errcode = '42501'; end if;
+  update public.login_requests
+     set approved_by = uid, approved_at = now(),
+         expires_at = now() + public.login_request_claim_ttl()
+   where code = public.login_code_norm(p_code)
+     and approved_by is null and claimed_at is null and expires_at > now();
+  return found;
+end;
+$$;
+
+/* Innløsningen. Bare edge-funksjonen kaller den (service_role), og bare ÉN
+   gang per kode: raden låses av UPDATE-en, så to samtidige kall kan ikke
+   begge få en bruker tilbake. Svarer brukerens id, eller null. */
+create or replace function public.login_request_claim(p_code text, p_secret text)
+returns uuid language plpgsql security definer set search_path = public as $$
+declare
+  uid uuid;
+begin
+  if not public.is_service_role() then raise exception 'kun service_role' using errcode = '42501'; end if;
+  update public.login_requests
+     set claimed_at = now()
+   where code = public.login_code_norm(p_code)
+     and secret_hash = public.login_secret_hash(p_secret)
+     and approved_by is not null and claimed_at is null and expires_at > now()
+  returning approved_by into uid;
+  return uid;
+end;
+$$;
+
+-- ------------------------------------------------------------
 -- 9. MEDLEMSLISTE — deduplisert, kategorisert og med capabilities
 --
 --    Kategori-presedens (en bruker vises ALDRI to ganger):
@@ -10515,7 +10708,9 @@ begin
     'public.mcp_prefs_get()',
     'public.mcp_prefs_set(jsonb)',
     'public.mcp_activity_list(integer, timestamptz)',
-    'public.native_fetch_key(text, text)'
+    'public.native_fetch_key(text, text)',
+    'public.login_request_info(text)',
+    'public.login_request_approve(text)'
   ] loop
     execute format('revoke execute on function %s from public, anon', fn);
     execute format('grant execute on function %s to authenticated', fn);
@@ -10629,6 +10824,23 @@ grant execute on function public.recipe_public_get(text) to anon, authenticated;
 revoke all on function public.native_fetch(text, text) from public;
 grant execute on function public.native_fetch(text, text) to anon, authenticated;
 revoke all on function public.native_fetch_hash(text) from public, anon, authenticated;
+-- … og den nye enhetens to kall ved innlogging med QR-kode (seksjon 8i): den
+-- har ingen økt ennå. Hemmeligheten er autorisasjonen, og funksjonene sjekker
+-- den selv. Innløsningen er bare for edge-funksjonen `login-qr`.
+revoke all on function public.login_request_start(text, text) from public;
+grant execute on function public.login_request_start(text, text) to anon, authenticated;
+revoke all on function public.login_request_status(text, text) from public;
+grant execute on function public.login_request_status(text, text) to anon, authenticated;
+revoke all on function public.login_request_claim(text, text) from public, anon, authenticated;
+do $$ begin
+  grant execute on function public.login_request_claim(text, text) to service_role;
+exception when undefined_object then null;  -- ingen service_role utenfor Supabase
+end $$;
+revoke all on function public.login_request_ttl() from public, anon, authenticated;
+revoke all on function public.login_request_claim_ttl() from public, anon, authenticated;
+revoke all on function public.login_request_max_open() from public, anon, authenticated;
+revoke all on function public.login_code_norm(text) from public, anon, authenticated;
+revoke all on function public.login_secret_hash(text) from public, anon, authenticated;
 revoke all on function public.native_fetch_off() from public, anon, authenticated;
 
 -- TRIGGERFUNKSJONENE er ikke RPC-er. Alle er `security definer` og gjør

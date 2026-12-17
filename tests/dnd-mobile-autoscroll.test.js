@@ -37,12 +37,9 @@ async function register(p) {
   await p.locator('#auth-first-name').fill('Test');
   await p.locator('#auth-last-name').fill('Bruker');
   await p.locator('#auth-email').fill(email);
-  await p.locator('#auth-password').fill('passord123');
   await p.locator('#auth-submit').click(); await p.waitForTimeout(700);
-  // Mock signUp gir ingen sesjon (simulerer e-postbekreftelse) → logg inn
-  await p.getByText('Tilbake til innlogging').click(); await p.waitForTimeout(300);
-  await p.locator('#auth-email').fill(email);
-  await p.locator('#auth-password').fill('passord123');
+  // Koden fra «e-posten» (HK_MOCK.otp) logger inn og oppretter kontoen
+  await p.locator('#auth-code').fill(await p.evaluate((e) => window.HK_MOCK.otp(e), email));
   await p.locator('#auth-submit').click();
   // `lastMy` settes først når get_my_doc har svart — da er kontoen innlogget
   // og dokumentet hentet. (En fersk konto har null områder — board er tomt.)

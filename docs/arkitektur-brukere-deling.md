@@ -8,7 +8,7 @@ i [`accounts.md`](accounts.md).
 ## Oversikt
 
 ```
-Supabase Auth (e-post + passord, bekreftelseslenke)
+Supabase Auth (kode på e-post, passkey, QR — ingen passord)
         │ 1:1 (trigger)
    profiles ──────────────┐
         │ owner_id = created_by (ren historikk, ingen rettigheter)
@@ -31,9 +31,10 @@ beskriver databasesiden.
 
 ## Identitet og registrering
 
-- **Supabase Auth** med e-post + passord (`supabase.auth.signUp`). Med
-  «Confirm email» PÅ (standard) sender Supabase bekreftelses-e-posten med
-  lenke automatisk, og brukeren kan ikke logge inn før e-posten er bekreftet.
+- **Supabase Auth** uten passord: engangskode på e-post, passkey eller
+  «Logg inn med mobilen» (`docs/innlogging.md`). En konto opprettes når den
+  første koden er bekreftet. Passord fra før fjernes i et eget steg
+  (`docs/innlogging.md`).
 - `public.profiles` speiler `auth.users` via trigger (`handle_new_user`):
   opprettes ved registrering, e-post holdes synkron (lowercase). `display_name`
   = «Fornavn Etternavn» (fanges fra `raw_user_meta_data->>'display_name'`).
@@ -578,7 +579,7 @@ Full modell: [`rettigheter-og-deling.md`](rettigheter-og-deling.md).
 
 | Kall | Rolle |
 |---|---|
-| `supabase.auth.signUp/signInWithPassword/…` | registrering/innlogging (bekreftelses-e-post håndteres av Supabase) |
+| `supabase.auth.signInWithOtp/verifyOtp`, passkeys, `login_request_*` + `login-qr` | registrering/innlogging (`docs/innlogging.md`) |
 | `get_my_doc()` | hele brukerens datasett som ETT flatt jsonb-doc: universes/groups/cards/items + noteProjects/noteFolders/notes — begge med `role`, `free`, `personalPos`, `shared` og `caps` (`ownerKey` kun på områder) — + idéer + koblinger + invitasjoner + varsler/varselvalg + påminnelser (`reminders`, og de planlagte påminnelsesradene under en egen nøkkel, `remind_notifications`) |
 | vanlige `insert/update/delete` på tabellene | CRUD med RLS + server-side LWW; klienten stempler `ts/org`-registrene som i dag |
 | `import_doc(doc)` | engangs-migrering av lokalt/legacy doc til egne data (deterministiske id-er per bruker, idempotent) |
