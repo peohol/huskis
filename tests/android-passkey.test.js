@@ -88,6 +88,15 @@ check('assetlinks.json godkjenner NØYAKTIG de samme nøklene for passkeys som c
   like,
   'config.js: ' + (liste.join(', ') || 'ingen') + ' | ' + STATEMENT + ': '
     + (fraStatement.map(String).join(', ') || (finnes(STATEMENT) ? 'ingen get_login_creds for ' + appId : 'fila finnes ikke')));
+/* Google Play-tjenestene validerer passkeyens RP ID mot `handle_all_urls`, ikke
+   bare `get_login_creds`: uten den avviser telefonen med «RP ID cannot be
+   validated», selv om Digital Asset Links-API-et svarer linked for
+   get_login_creds (målt på Peders telefon, 2026-12-17). Begge kreves derfor i
+   hver passkey-oppføring. */
+const HANDLE_ALL = 'delegate_permission/common.handle_all_urls';
+check('hver passkey-oppføring har både get_login_creds og handle_all_urls',
+  passkeyOppf.every((o) => o.relation.indexOf(HANDLE_ALL) > -1),
+  passkeyOppf.map((o) => o.relation.join('+')).join(' | ') || 'ingen');
 check('… med fingeravtrykket i formen Android leser (AA:BB:…, store bokstaver)',
   avtrykk.every((a) => /^[0-9A-F]{2}(:[0-9A-F]{2}){31}$/.test(a)), avtrykk.join(', ') || 'ingen');
 /* Fila må nå fram til huskis.no: build.js publiserer `.well-known/` som det
