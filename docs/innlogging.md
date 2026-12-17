@@ -1,6 +1,6 @@
 # Innlogging uten passord
 
-Autoritativt for hvordan man kommer inn i Huskis. Huskis har **ingen faste
+Autoritativt for hvordan man kommer inn i Huskis. Appen har **ingen faste
 passord**. Det finnes tre veier inn, og alle gir en vanlig Supabase-økt:
 
 | Vei | Hvor | Hvordan |
@@ -83,7 +83,10 @@ verifyOtp({ token_hash })  → økt for kontoen som godkjente
   `?login=` tas derfor ut av adressen med en gang og holdes bare i minnet:
   - var fanen ikke innlogget da lenken ble åpnet (`settleLoginLink`, ved
     første kjente økttilstand), forkastes koden, og skjermen sier hvor koden
-    kan tastes i stedet. Det kommer ingen godkjenning etter innloggingen;
+    kan tastes i stedet. Det kommer ingen godkjenning etter innloggingen.
+    Det samme gjelder en adresse som også er en innloggingslenke fra Supabase
+    (`authCallbackInUrl`: token eller feil i hash eller spørring), fordi økten
+    da kommer fra adressen selv;
   - var den innlogget, åpnes bare Konto › «Logg inn på en annen enhet» med
     koden utfylt og en advarsel. Dialogen kommer først når brukeren trykker
     «Fortsett».
@@ -102,19 +105,16 @@ verifyOtp({ token_hash })  → økt for kontoen som godkjente
 - Mens QR-panelet venter, regnes skjermen som «midt i noe»
   (`authFormDirty` → ingen automatisk reload, `docs/auto-update.md`).
 
-## Ingen passord — håndhevet i databasen
+## Passordene som fantes fra før
 
-Triggeren `users_no_password` på `auth.users` tømmer ethvert passord i det det
-skrives, og migreringen tømte dem som fantes. Supabase Auth har ingen egen
-bryter for passordinnlogging ved siden av e-postkodene, og API-et tar fortsatt
-imot `signUp({ password })`; uten triggeren kunne en eldre klient eller et
-direkte API-kall laget et passord som kunne gjettes. Smoke-testen sjekker at
-triggeren finnes og at ingen konto har et passord.
-
-Steget kom etter de nye innloggingsveiene, ikke samtidig: å tømme passordene
-kan ikke reverseres, og før kode på e-post, QR og passkey var bekreftet i drift
-og den nye Android-bundelen var ute, var passordet eneste vei inn for eldre
-apper.
+Appen har verken passordfelt eller passordkall, men passordene kontoene hadde
+fra før virker fortsatt mot Supabase Auth. Det er med vilje, i en overgang:
+Android-apper som ikke har fått den nye bundelen, og en web-release der de nye
+veiene ikke virker i drift, har bare passord. Å slette passordene er
+irreversibelt, så det skjer i et **eget, senere steg**: en trigger på
+`auth.users` som tømmer ethvert passord i det det skrives, og en oppdatering som
+tømmer dem som finnes. Det steget slås sammen først når kode på e-post, QR og
+passkey er bekreftet i drift og den nye OTA-bundelen er ute.
 
 ## Oppsettet i Supabase er kode
 

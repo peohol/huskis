@@ -11,8 +11,7 @@
 --   * en utløpt kode kan verken godkjennes eller løses inn;
 --   * innløsningen er bare for service_role (edge-funksjonen);
 --   * anon når ingen andre veier;
---   * godkjenneren ser bare enhetsnavn fra et fast vokabular, aldri fri tekst;
---   * ingen konto har et fast passord — heller ikke ett som skrives etterpå.
+--   * godkjenneren ser bare enhetsnavn fra et fast vokabular, aldri fri tekst.
 -- ============================================================
 
 \set ON_ERROR_STOP on
@@ -188,19 +187,5 @@ reset role;
 select public.t_check('startkallet lagrer ikke fri tekst',
   (select device = '' from public.login_requests where code = :'kode4'));
 delete from public.login_requests;
-
--- ---------- 9. ingen faste passord ----------
-insert into auth.users (id, email, encrypted_password)
-values ('cccc0030-0000-0000-0000-0000000000c1', 'qr-c@example.com', '$2a$10$hash');
-select public.t_check('et passord som skrives ved registrering tømmes',
-  (select encrypted_password = '' from auth.users where email = 'qr-c@example.com'));
-update auth.users set encrypted_password = '$2a$10$nytt' where email = 'qr-c@example.com';
-select public.t_check('… og et passord som settes etterpå',
-  (select encrypted_password = '' from auth.users where email = 'qr-c@example.com'));
-insert into auth.users (id, email) values ('cccc0030-0000-0000-0000-0000000000c2', 'qr-d@example.com');
-select public.t_check('en konto uten passord blir stående uten (null tåles)',
-  (select coalesce(encrypted_password, '') = '' from auth.users where email = 'qr-d@example.com'));
-select public.t_check('ingen konto har et passord',
-  not exists (select 1 from auth.users where coalesce(encrypted_password, '') <> ''));
 
 select 'ALLE INNLOGGINGSTESTER PASSERT' as resultat;

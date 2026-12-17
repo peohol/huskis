@@ -876,14 +876,6 @@ begin
       feil := array_append(feil, 'klienter KAN ' || t || ' på login_requests (skal kun gå via login_request_*)');
     end if;
   end loop;
-  -- Ingen faste passord: triggeren som tømmer dem, og ingen konto med ett.
-  if not exists (select 1 from pg_trigger
-                  where tgname = 'users_no_password' and tgrelid = 'auth.users'::regclass) then
-    feil := array_append(feil, 'trigger users_no_password mangler (faste passord er ikke sperret)');
-  end if;
-  if exists (select 1 from auth.users where coalesce(encrypted_password, '') <> '') then
-    feil := array_append(feil, 'det finnes kontoer med et fast passord');
-  end if;
   -- En avslått enhet mister hentenøkkelen i samme skriving.
   if not exists (select 1 from pg_trigger
                   where tgname = 'native_notif_devices_fetch_off'
