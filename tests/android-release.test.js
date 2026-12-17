@@ -414,10 +414,19 @@ check('artifactet lastes opp etter at det er bygget',
   iOpplasting > -1 && iOpplasting > iByggAab, 'opplasting: steg #' + iOpplasting);
 
 /* Riktig variant. `assembleRelease` gir en APK, som Play ikke tar imot for nye
-   apper; `bundleDebug` finnes ikke som butikkartifact i det hele tatt. */
-check('workflowen bygger RELEASE-bundelen (AAB), ikke en APK',
-  /gradlew[^\n]*bundleRelease/.test(wfKode)
-    && !/gradlew[^\n]*assembleRelease/.test(wfKode));
+   apper; `bundleDebug` finnes ikke som butikkartifact i det hele tatt. AAB-en er
+   derfor butikkartifactet. En signert APK lages i TILLEGG, for installasjon
+   utenom Play (den stabile identiteten passkeys i appen krever,
+   docs/innlogging.md): etter AAB-en, som eget artifact, og verifisert mot
+   AAB-ens sertifikat. */
+const iByggApk = steg(/run:[^\n]*gradlew[^\n]*assembleRelease\s*$/m);
+check('workflowen bygger RELEASE-bundelen (AAB) til butikken',
+  /gradlew[^\n]*bundleRelease/.test(wfKode));
+check('… og en APK bare i tillegg: etter AAB-en, eget artifact, samme sertifikat',
+  !/gradlew[^\n]*assembleRelease/.test(wfKode)
+    || (iByggApk > iByggAab && /name: huskis-release-apk/.test(wfKode)
+      && /apksigner" verify --print-certs/.test(wfKode) && /AAB_CERT_SHA256/.test(wfKode.slice(wfKode.indexOf('assembleRelease')))),
+  'bundleRelease: steg #' + iByggAab + ', assembleRelease: steg #' + iByggApk);
 check('artifactet er app-release.aab fra release-varianten',
   /path: android\/app\/build\/outputs\/bundle\/release\/app-release\.aab/.test(wfKode));
 check('workflowen feiler hvis AAB-en mangler (ingen tom artifact)',

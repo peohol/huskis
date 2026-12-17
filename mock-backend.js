@@ -4123,6 +4123,27 @@
     return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   }
   function randomBytes(n) { var b = new Uint8Array(n); crypto.getRandomValues(b); return b; }
+  /* Utfordringene ligger i minnet, som hos Supabase: én bruk, og bare for
+     seremonien (og kontoen) de ble laget for. */
+  var passkeyChallenges = {};
+  function passkeyChallenge(type, userId) {
+    var id = newUuid();
+    var challenge = b64url(randomBytes(32));
+    passkeyChallenges[id] = { type: type, challenge: challenge, user_id: userId };
+    return { challenge_id: id, options: { challenge: challenge } };
+  }
+  function passkeyVerify(o, type, userId) {
+    var c = o && passkeyChallenges[o.challengeId];
+    if (o) delete passkeyChallenges[o.challengeId];
+    var bad = { message: 'WebAuthn verification failed', code: 'webauthn_verification_failed', status: 400 };
+    if (!c || c.type !== type || c.user_id !== userId || !o.credential || !o.credential.response) return bad;
+    var data = null;
+    try {
+      var s = o.credential.response.clientDataJSON.replace(/-/g, '+').replace(/_/g, '/');
+      data = JSON.parse(atob(s + '==='.slice((s.length + 3) % 4)));
+    } catch (e) { return bad; }
+    return data && data.type === type && data.challenge === c.challenge ? null : bad;
+  }
   function passkeyRow(x) {
     return { id: x.id, friendly_name: x.friendly_name || undefined, created_at: x.created_at, last_used_at: x.last_used_at || undefined };
   }
@@ -4216,41 +4237,83 @@
             });
           }).then(signedIn);
         },
-        /* Passkeys: nettleserens ekte seremoni, mockens egen liste. */
+        /* Passkeys som i supabase-js: `registerPasskey`/`signInWithPasskey`
+           er nettleserens seremoni mellom to serverkall (`passkey.start…` og
+           `passkey.verify…`). Android-appen kaller de fire selv og lar
+           Credential Manager signere (docs/innlogging.md). Mocken sjekker
+           utfordringen og typen i `clientDataJSON` — en gammel eller fremmed
+           signatur blir ikke en innlogging. */
         registerPasskey: function () {
-          var u = getSess();
-          if (!u) return Promise.resolve({ data: null, error: { message: 'ikke innlogget' } });
-          return navigator.credentials.create({ publicKey: {
-            rp: { name: 'Huskis', id: location.hostname },
-            user: { id: new TextEncoder().encode(u.id), name: u.email, displayName: u.email },
-            challenge: randomBytes(32),
-            pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
-            authenticatorSelection: { residentKey: 'required', userVerification: 'preferred' },
-          } }).then(function (cred) {
-            return transact(function (db) {
-              var row = { id: newUuid(), user_id: u.id, credential_id: b64url(cred.rawId),
-                friendly_name: null, created_at: new Date().toISOString(), last_used_at: null };
-              loginDb(db).passkeys.push(row);
-              return { data: { id: row.id, created_at: row.created_at }, error: null };
-            });
-          }, function (e) { return { data: null, error: webauthnError(e) }; });
+          var api = this.passkey;
+          return api.startRegistration().then(function (start) {
+            if (start.error || !start.data) return { data: null, error: start.error };
+            return navigator.credentials.create({ publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(start.data.options) })
+              .then(function (cred) {
+                return api.verifyRegistration({ challengeId: start.data.challenge_id, credential: cred.toJSON() });
+              }, function (e) { return { data: null, error: webauthnError(e) }; });
+          });
         },
         signInWithPasskey: function () {
-          return navigator.credentials.get({ publicKey: {
-            challenge: randomBytes(32), rpId: location.hostname, userVerification: 'preferred',
-          } }).then(function (cred) {
-            return transact(function (db) {
-              var id = b64url(cred.rawId);
-              var row = loginDb(db).passkeys.find(function (x) { return x.credential_id === id; });
-              var p = row && db.profiles.find(function (x) { return x.id === row.user_id; });
-              if (!p) return { data: null, error: { message: 'Passkey not found', code: 'webauthn_credential_not_found', status: 404 } };
-              row.last_used_at = new Date().toISOString();
-              var user = signInProfile(db, p);
-              return { data: { user: user, session: { user: user } }, error: null };
-            }).then(signedIn);
-          }, function (e) { return { data: null, error: webauthnError(e) }; });
+          var api = this.passkey;
+          return api.startAuthentication().then(function (start) {
+            if (start.error || !start.data) return { data: null, error: start.error };
+            return navigator.credentials.get({ publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(start.data.options) })
+              .then(function (cred) {
+                return api.verifyAuthentication({ challengeId: start.data.challenge_id, credential: cred.toJSON() });
+              }, function (e) { return { data: null, error: webauthnError(e) }; });
+          });
         },
         passkey: {
+          startRegistration: function () {
+            return serverCall(function () {
+              var u = getSess();
+              if (!u) return { data: null, error: { message: 'ikke innlogget' } };
+              var start = passkeyChallenge('webauthn.create', u.id);
+              start.options = {
+                rp: { name: 'Huskis', id: location.hostname },
+                user: { id: b64url(new TextEncoder().encode(u.id)), name: u.email, displayName: u.email },
+                challenge: start.options.challenge,
+                pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+                authenticatorSelection: { residentKey: 'required', userVerification: 'preferred' },
+              };
+              return { data: start, error: null };
+            });
+          },
+          verifyRegistration: function (o) {
+            return serverCall(function () {
+              var u = getSess();
+              var feil = passkeyVerify(o, 'webauthn.create', u && u.id);
+              if (feil) return { data: null, error: feil };
+              return transact(function (db) {
+                var row = { id: newUuid(), user_id: u.id, credential_id: o.credential.id,
+                  friendly_name: null, created_at: new Date().toISOString(), last_used_at: null };
+                loginDb(db).passkeys.push(row);
+                return { data: { id: row.id, created_at: row.created_at }, error: null };
+              });
+            });
+          },
+          startAuthentication: function () {
+            return serverCall(function () {
+              var start = passkeyChallenge('webauthn.get', null);
+              start.options.rpId = location.hostname;
+              start.options.userVerification = 'preferred';
+              return { data: start, error: null };
+            });
+          },
+          verifyAuthentication: function (o) {
+            return serverCall(function () {
+              var feil = passkeyVerify(o, 'webauthn.get', null);
+              if (feil) return { data: null, error: feil };
+              return transact(function (db) {
+                var row = loginDb(db).passkeys.find(function (x) { return x.credential_id === o.credential.id; });
+                var p = row && db.profiles.find(function (x) { return x.id === row.user_id; });
+                if (!p) return { data: null, error: { message: 'Passkey not found', code: 'webauthn_credential_not_found', status: 404 } };
+                row.last_used_at = new Date().toISOString();
+                var user = signInProfile(db, p);
+                return { data: { user: user, session: { user: user } }, error: null };
+              });
+            }).then(signedIn);
+          },
           list: function () {
             return serverCall(function () {
               var u = getSess();

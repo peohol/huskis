@@ -31,6 +31,8 @@ public class MainActivity extends BridgeActivity {
         // Appens egen bro til bakgrunnshentingen av påminnelser (docs/varsler.md).
         // Lokale plugins må registreres FØR broen startes i super.onCreate.
         registerPlugin(HuskisBackgroundPlugin.class);
+        // Passkeys gjennom Androids Credential Manager (docs/innlogging.md).
+        registerPlugin(HuskisPasskeyPlugin.class);
         super.onCreate(savedInstanceState);
 
         final OnBackPressedCallback callback = new OnBackPressedCallback(true) {

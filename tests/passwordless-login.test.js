@@ -24,6 +24,12 @@
        gir «Lag en ny kode».
     E) Ingen passordfelt noe sted, og innloggingsskjermen + QR-panelet får
        plass uten sideveis rulling.
+    F) Passkey i Android-appen (et falskt skall med en falsk HuskisPasskey-bro
+       som lar den virtuelle autentikatoren spille Credential Manager): ingen
+       knapp når appens origin ikke er godkjent i config.js eller skallet er
+       for gammelt til å ha broen; med godkjent origin går både «Legg til
+       passkey» og innloggingen gjennom BROEN og Supabase-kallene i to steg;
+       avbrudd gir ingen melding, og en enhet uten passkey får beskjed om det.
 
   Kjøres på BÅDE desktop- og mobil-viewport.
 
@@ -313,9 +319,122 @@ async function run(label, vp, mobile) {
   await b.close();
 }
 
+/* ================= F) Passkey i Android-appen =================
+   Et falskt skall: `window.Capacitor` sier at vi er native, og broen
+   `HuskisPasskey` gjør det Credential Manager gjør — tar Supabase-JSON-en,
+   kjører seremonien (her mot den virtuelle autentikatoren) og svarer med JSON.
+   `__bro` teller kallene og styrer avbrudd/«ingen passkey». */
+const APP_ORIGIN = 'android:apk-key-hash:ungWv48Bz-pBQUDeXa4iI7ADYaOWF3qctBD_YfIAFa0';
+async function appSide(b, { godkjent, medBro }) {
+  const ctx = await b.newContext({ viewport: { width: 390, height: 780 }, isMobile: true, hasTouch: true });
+  await ctx.addInitScript(({ origin, medBro }) => {
+    window.__bro = { create: 0, get: 0, mode: 'ok' };
+    const feil = (code) => Object.assign(new Error('Credential Manager: ' + code), { code });
+    const plugins = {};
+    if (medBro) {
+      plugins.HuskisPasskey = {
+        info: async () => ({ supported: true, origin }),
+        create: async ({ request }) => {
+          window.__bro.create++;
+          if (window.__bro.mode === 'cancel') throw feil('cancelled');
+          const c = await navigator.credentials.create({ publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(JSON.parse(request)) });
+          return { response: JSON.stringify(c.toJSON()) };
+        },
+        get: async ({ request }) => {
+          window.__bro.get++;
+          if (window.__bro.mode === 'cancel') throw feil('cancelled');
+          if (window.__bro.mode === 'none') throw feil('no_credential');
+          const c = await navigator.credentials.get({ publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(JSON.parse(request)) });
+          return { response: JSON.stringify(c.toJSON()) };
+        },
+      };
+    }
+    window.Capacitor = { isNativePlatform: () => true, Plugins: plugins };
+  }, { origin: APP_ORIGIN, medBro });
+  if (godkjent) {
+    await ctx.route('**/config.js*', async (route) => {
+      const svar = await route.fetch();
+      const kropp = (await svar.text()) + '\nwindow.HUSKIS_CONFIG.androidPasskeyOrigins = [' + JSON.stringify(APP_ORIGIN) + '];\n';
+      await route.fulfill({ response: svar, body: kropp });
+    });
+  }
+  const p = await ctx.newPage();
+  const errs = [];
+  p.on('pageerror', (e) => errs.push(e.message));
+  return { ctx, p, errs };
+}
+async function runApp() {
+  const label = 'app';
+  console.log('\n== ' + label + ' (Android-skallet) ==');
+  const b = await chromium.launch();
+
+  // Ukjent app-nøkkel: knappen skal ikke vises (feiler lukket).
+  {
+    const { p, errs } = await appSide(b, { godkjent: false, medBro: true });
+    await fresh(p);
+    await p.waitForTimeout(300);   // fraværsbevis: info() fra broen har svart
+    log(label + ' F: ukjent app-nøkkel → ingen passkey-knapp', !(await p.locator('#auth-passkey').isVisible()));
+    await codeLogin(p, KARI.email);
+    await p.evaluate(() => window.__huskis.tour.skipAll());
+    await openAccount(p);
+    log(label + ' F: … og ingen passkey-del i Konto', !(await p.locator('#passkey-add').isVisible()));
+    log(label + ' F: ukjent nøkkel: ingen JS-feil', errs.length === 0, errs.join(' | '));
+  }
+  // Et eldre skall uten broen: heller ingen knapp, selv med godkjent nøkkel.
+  {
+    const { p, errs } = await appSide(b, { godkjent: true, medBro: false });
+    await fresh(p);
+    await p.waitForTimeout(300);   // fraværsbevis
+    log(label + ' F: skall uten broen → ingen passkey-knapp', !(await p.locator('#auth-passkey').isVisible()));
+    log(label + ' F: uten broen: ingen JS-feil', errs.length === 0, errs.join(' | '));
+  }
+  // Godkjent nøkkel: hele løpet går gjennom broen.
+  const { ctx, p, errs } = await appSide(b, { godkjent: true, medBro: true });
+  const cdp = await ctx.newCDPSession(p);
+  await cdp.send('WebAuthn.enable');
+  await cdp.send('WebAuthn.addVirtualAuthenticator', { options: {
+    protocol: 'ctap2', transport: 'internal', hasResidentKey: true,
+    hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true,
+  } });
+  await fresh(p);
+  await p.locator('#auth-passkey').waitFor({ state: 'visible', timeout: 5000 });
+  log(label + ' F: godkjent app-nøkkel → passkey-knappen vises', true);
+  await p.evaluate(() => { window.__bro.mode = 'none'; });
+  await p.locator('#auth-passkey').click();
+  await p.waitForFunction(() => !!document.getElementById('auth-msg').textContent, null, { timeout: 8000 });
+  log(label + ' F: ingen passkey på enheten → sier det, og foreslår kode + Konto',
+    /Fant ingen passkey/.test(await msg(p)) && !(await authUser(p)), await msg(p));
+  await codeLogin(p, KARI.email);
+  await p.evaluate(() => window.__huskis.tour.skipAll());
+  await openAccount(p);
+  await p.evaluate(() => { window.__bro.mode = 'cancel'; });
+  await p.locator('#passkey-add').click();
+  await p.waitForFunction(() => window.__bro.create === 1);
+  await p.waitForTimeout(300);   // fraværsbevis: ingen melding etter avbruddet
+  log(label + ' F: avbrutt «Legg til passkey» gir ingen melding og ingen passkey',
+    !(await p.locator('#account-msg').textContent()) && !(await p.locator('#passkey-list .device-row').count()),
+    await p.locator('#account-msg').textContent());
+  await p.evaluate(() => { window.__bro.mode = 'ok'; });
+  await p.locator('#passkey-add').click();
+  await p.waitForFunction(() => document.querySelectorAll('#passkey-list .device-row').length === 1,
+    null, { timeout: 8000, polling: 100 });
+  const rad = await p.locator('#passkey-list .device-name').textContent();
+  log(label + ' F: «Legg til passkey» går gjennom broen, og passkeyen får appens navn',
+    (await p.evaluate(() => window.__bro.create)) === 2 && /Huskis/.test(rad), rad);
+  await p.keyboard.press('Escape');
+  await logout(p);
+  await p.locator('#auth-passkey').click();
+  await loggedIn(p);
+  log(label + ' F: innlogget med passkey gjennom broen',
+    (await authUser(p)) === KARI.email && (await p.evaluate(() => window.__bro.get)) === 2);
+  log(label + ' F: ingen JS-feil', errs.length === 0, errs.join(' | '));
+  await b.close();
+}
+
 (async () => {
   await run('desktop', { width: 1200, height: 900 }, false);
   await run('mobil', { width: 390, height: 780 }, true);
+  await runApp();
   const failed = results.filter((r) => !r).length;
   console.log('\n==== ' + (results.length - failed) + '/' + results.length + ' PASS ====');
   process.exit(failed ? 1 : 0);

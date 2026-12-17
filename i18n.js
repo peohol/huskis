@@ -1314,6 +1314,8 @@
                                     'This passkey does not belong to a Huskis account. Sign in with a code by email instead.'],
     'error.passkeyFailed':         ['Passkeyen virket ikke. Prøv igjen, eller bruk kode på e-post.',
                                     'The passkey did not work. Try again, or use a code by email.'],
+    'error.passkeyNone':           ['Fant ingen passkey for Huskis på denne enheten. Logg inn med kode på e-post, og legg til en passkey under Konto.',
+                                    'No Huskis passkey on this device. Sign in with a code by email, then add one under Account.'],
     'error.emailTaken':            ['Denne e-posten er allerede registrert.',
                                     'This email is already registered.'],
     'approve.title':      ['Logge inn på en annen enhet?', 'Sign in on another device?'],
