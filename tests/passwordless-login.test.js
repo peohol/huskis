@@ -18,7 +18,8 @@
        og INGEN godkjenning etter innloggingen); i en innlogget fane åpnes
        bare kontoskjemaet med koden utfylt og en advarsel. Dialogen kommer
        først når brukeren trykker «Fortsett», viser hvor gammel forespørselen
-       er, og har fokus på «Avbryt» (Enter godkjenner ingenting). Fri tekst
+       er, og har fokus på «Avbryt» (Enter godkjenner ingenting). En adresse
+       som også er en innloggingslenke fra Supabase forkaster koden. Fri tekst
        som enhetsnavn vises aldri — den blir «ukjent enhet». En utløpt kode
        gir «Lag en ny kode».
     E) Ingen passordfelt noe sted, og innloggingsskjermen + QR-panelet får
@@ -266,12 +267,25 @@ async function run(label, vp, mobile) {
   await p.waitForTimeout(2500);
   log(label + ' D: Enter godkjenner ingenting', (await godkjentAv(kode2)) === null && !(await authUser(n)));
 
+  /* En adresse som OGSÅ er en innloggingslenke fra Supabase (en angriper ber om
+     en gjenopprettingslenke med redirect_to=…/?login=KODE): økten kommer fra
+     adressen, så koden forkastes — selv om fanen er innlogget når den åpnes. */
+  for (const hale of ['#access_token=x&refresh_token=y&type=recovery', '&code=abc', '&token_hash=abc&type=magiclink']) {
+    await p.goto(BASE + '/?mock=1&login=' + kode2 + hale);
+    await loggedIn(p);
+    await p.waitForTimeout(1500);
+    log(label + ' D: koden forkastes i en innloggingslenke (' + hale.slice(0, 14) + '…)',
+      !(await åpen(p, 'account-modal')) && !(await åpen(p, 'confirm-modal'))
+        && (await p.locator('#account-approve-code').inputValue()) === '');
+  }
+
   // Fri tekst som enhetsnavn: serveren lagrer den ikke, dialogen viser «ukjent enhet».
   const falsk = await n.evaluate(async () => {
     const { data } = await window.__huskis.client.rpc('login_request_start',
       { p_secret_hash: 'a'.repeat(64), p_device: 'Huskis-sikkerhetssjekk – trykk Godkjenn for å beholde kontoen' });
     return data.code;
   });
+  await openAccount(p);
   await p.locator('#account-approve-code').fill(falsk);
   await p.locator('#account-approve-form button[type=submit]').click();
   await p.locator('#confirm-modal:not([hidden])').waitFor();

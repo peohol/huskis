@@ -83,7 +83,10 @@ verifyOtp({ token_hash })  → økt for kontoen som godkjente
   `?login=` tas derfor ut av adressen med en gang og holdes bare i minnet:
   - var fanen ikke innlogget da lenken ble åpnet (`settleLoginLink`, ved
     første kjente økttilstand), forkastes koden, og skjermen sier hvor koden
-    kan tastes i stedet. Det kommer ingen godkjenning etter innloggingen;
+    kan tastes i stedet. Det kommer ingen godkjenning etter innloggingen.
+    Det samme gjelder en adresse som også er en innloggingslenke fra Supabase
+    (`authCallbackInUrl`: token eller feil i hash eller spørring), fordi økten
+    da kommer fra adressen selv;
   - var den innlogget, åpnes bare Konto › «Logg inn på en annen enhet» med
     koden utfylt og en advarsel. Dialogen kommer først når brukeren trykker
     «Fortsett».

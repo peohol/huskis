@@ -192,10 +192,13 @@ for (const f of FUNKSJONER) {
     check('… og hopper stille over når secretene ikke er satt',
       /SUPABASE_ACCESS_TOKEN/.test(kode) && /exit 0/.test(kode));
   }
+  // Linjer som fortsetter med «\» leses som én kommando; «|| :» kan stå sist.
+  const kommandoer = kode.replace(/\\\n\s*/g, ' ').split('\n');
+  const stille = /\|\|\s*(true|:)(\s|;|$)/;
   check('… og ingen kommando i publiseringen får lov å feile stille (set -e, ingen «|| true»)',
     /set -euo pipefail/.test(kode) &&
-    !kode.split('\n').some((l) => /(functions deploy|config\.mjs|drift-stempel)/.test(l) && /\|\|\s*(true|:)\b/.test(l)),
-    (kode.split('\n').find((l) => /\|\|\s*(true|:)\b/.test(l)) || '—').trim());
+    !kommandoer.some((l) => /(functions deploy|config\.mjs|drift-stempel)/.test(l) && stille.test(l)),
+    (kommandoer.find((l) => stille.test(l)) || '—').trim());
   check(`… stemples som «${f.komponent || f.navn}» bare etter en faktisk publisering, med planens fingeravtrykk`,
     new RegExp(`if:\\s*steps\\.${f.steg}\\.outputs\\.publisert == 'true'`).test(relJobs[f.jobb] || '') &&
     new RegExp(`komponent=${f.komponent || f.navn}\\s`).test(kode) &&

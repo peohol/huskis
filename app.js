@@ -27324,7 +27324,10 @@
      laget for å få offeret til å logge DERES enhet inn på offerets konto. Derfor:
        • lenken virker bare i en fane som ALLEREDE var innlogget da den ble
          åpnet; ellers forkastes koden (ingen «logg inn først, så godkjenn»,
-         som ville sett ut som en del av innloggingen);
+         som ville sett ut som en del av innloggingen). Det gjelder også en
+         adresse som SAMTIDIG er en innloggingslenke fra Supabase (en
+         `redirect_to` med `?login=` i en ekte e-post): der kommer økten fra
+         selve adressen, så fanen var ikke innlogget fra før;
        • den åpner aldri godkjenningen selv, bare kontoskjemaet med koden
          utfylt og en advarsel, og brukeren må selv trykke «Fortsett»;
        • dialogen viser bare enhetsnavn fra et fast vokabular (serveren
@@ -27341,7 +27344,18 @@
       history.replaceState(null, '', url.pathname + url.search + url.hash);
     } catch (e) { /* ignorer */ }
     code = normLoginCode(code);
-    if (LOGIN_CODE_RE.test(code)) loginLink.code = code;
+    if (LOGIN_CODE_RE.test(code) && !authCallbackInUrl()) loginLink.code = code;
+  }
+  // Bærer adressen svaret fra en Supabase-lenke (implisitt flyt i hashen, PKCE
+  // eller e-postlenke i spørringen, eller en feil derfra)?
+  function authCallbackInUrl() {
+    const har = (params, navn) => navn.some((n) => params.has(n));
+    try {
+      const hash = new URLSearchParams(String(location.hash || '').replace(/^#/, ''));
+      const query = new URLSearchParams(location.search);
+      return har(hash, ['access_token', 'refresh_token', 'type', 'error', 'error_description', 'error_code'])
+        || har(query, ['code', 'token_hash', 'type', 'error', 'error_description', 'error_code']);
+    } catch (e) { return true; } // kan ikke lese adressen → regnes som en innloggingslenke
   }
   readLoginParam();
   // Kalles én gang, når appen vet om fanen hadde en økt fra før.
@@ -27359,7 +27373,7 @@
   let loginApproveBusy = false;
   function flushLoginApproval() {
     const code = loginLink.code;
-    if (!code || !authUser || !lastMy) return;
+    if (!code || !loginLink.settled || !authUser || !lastMy) return;
     loginLink.code = null;
     closeTopLayer(false);
     openAccount('profile');
