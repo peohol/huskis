@@ -54,10 +54,15 @@ Serveren er sin egen autorisasjonsserver. Utsteder (`iss`) er
   `/.well-known/oauth-authorization-server` (RFC 8414). 401-svar har
   `WWW-Authenticate: Bearer resource_metadata=…`.
 - **Klienter:** CIMD (klient-id er en https-adresse til et metadatadokument;
-  hentes med tidsavbrudd og størrelsesgrense, caches 24 t, brukes inntil 7 døgn
-  gammel) og DCR (`/oauth/register`, takstbegrenset per IP og totalt).
+  caches 24 t, brukes inntil 7 døgn gammel) og DCR (`/oauth/register`,
+  takstbegrenset per adresse og totalt). CIMD hentes av `lib/net.ts`
+  (`pinnedGet`): navnet slås opp med Denos resolver, ALLE svarene må være
+  offentlige adresser, og forbindelsen går til nøyaktig den adressen som ble
+  sjekket (TLS mot vertsnavnet), så DNS-rebinding ikke når interne tjenester.
+  Ingen omdirigeringer, 5 s, høyst 20 kB uansett hva hodene sier. Hentingen
+  skjer utenfor databasetransaksjonen (oppslag → henting → lagring).
   Redirect-adresser må være https, http til egen maskin eller en app-adresse
-  (eget skjema); `javascript:`, `data:` o.l. avvises. CIMD-adresser må være
+  (eget skjema); `javascript:`, `data:`, `intent:`, `content:` o.l. avvises. CIMD-adresser må være
   https med et vanlig vertsnavn (ingen IP-er, porter eller interne navn).
   Alle klienter er offentlige (`none` + PKCE): et CIMD-dokument godtas når
   metoden er `none` eller `token_endpoint_auth_methods_supported` har `none`
@@ -75,7 +80,11 @@ Serveren er sin egen autorisasjonsserver. Utsteder (`iss`) er
   ikke servere HTML (den vises som ren tekst).
 - **Tokener:** ugjennomsiktige (`hka_…` tilgang, 1 time; `hkr_…` fornyelse,
   90 døgn, roteres ved bruk med gjenbruksdeteksjon og 60 s nåde for et tapt
-  svar). Bare SHA-256 lagres. Tokenet slås opp ved HVERT kall, så frakobling
+  svar: innenfor nåden gis et nytt par bare så lenge ingenting fra det
+  forrige nye paret er brukt — ellers `invalid_grant` uten at familien
+  trekkes; etter nåden trekkes familien. Første bruk av et tilgangstoken
+  merkes `used_at`). Et oppgitt `client_id`
+  må være klientens. Bare SHA-256 lagres. Tokenet slås opp ved HVERT kall, så frakobling
   og endrede fullmakter virker på neste kall. Tokenet er bundet til ressursen
   (`…/mcp`), og et fornyelsestoken er aldri et tilgangstoken eller omvendt.
   Det er ikke et Supabase-JWT og gir aldri tilgang til PostgREST eller andre
@@ -267,7 +276,20 @@ veiledningen.
   bokføringen (tokenoppslag, takt, logg); selve verktøyet kjører i et
   savepoint som `authenticated` med brukerens id.
 - **Takt:** 120 kall per minutt per tilkobling, 5000 endringer per døgn;
-  OAuth-endepunktene har egne grenser per IP (`mcp_rate`).
+  OAuth-endepunktene har egne grenser (`LIMITS` i `lib/oauth.ts`, telt i
+  `mcp_rate`) på to adresser (`ipKeys`): den Vercel videresender (riktig via
+  huskis.no, men kan forfalskes av den som kaller funksjonen direkte) og
+  forbindelsen slik Supabases kant ser den (`cf-connecting-ip`, kan ikke
+  forfalskes, men deles av Vercels utgående trafikk) — en stram og en
+  romsligere grense, og for autorisasjon og registrering også en samlet.
+  Bøttene har hvert sitt navnerom (`-ip`, `-peer`, `-all`), og bare
+  adresseformede verdier telles som påstått adresse, så ingen avsender kan
+  fylle den samlede grensen alene.
+  Over grensen: 429 med `Retry-After`.
+- **Kroppen** leses med en fast byte-grense (`readCapped`) uansett
+  Content-Length: 1 MB for `/mcp`, 20 kB for OAuth, 10 kB for appens angring.
+- **Logger** har aldri innhold: uventede databasefeil logges med kode, rutine
+  og tabell (`logError`), ikke meldingen, som kan bære brukerens tekst.
 - **Ingen lekkasje:** feil for objekter utenfor fullmaktene er identiske med
   «finnes ikke», og en feilmelding nevner aldri navn eller id på noe
   tilkoblingen ikke ser (for eksempel en slettet forelder ved gjenoppretting,
@@ -302,6 +324,14 @@ innlogging; å lukke den er å avslå. Mock-backenden speiler RPC-ene og angring
   `supabase/tests/test-mcp.sql` (RPC-ene og låsene), `tests/ai-assistants.test.js`
   (UI og samtykke, desktop + mobil). Testene bruker egne testkontoer — aldri
   ekte brukerdata.
+- **CIMD i produksjon:** nettet nås ikke fra testene, så den ekte hentingen
+  (navneoppslag og tilkobling i edge-runtime) prøves av releasen rett etter
+  `functions deploy mcp` («Sjekk at klientmetadata kan hentes»):
+  testklienten `test/cimd-sjekk.json` merkes som utdatert i bufferen (slik at
+  den må hentes og ingen reserve brukes), og `/oauth/authorize` må sende videre
+  til `?mcp_auth=`; ellers er releasen rød. Steget rører bare den klienten,
+  sletter aldri klienter eller tilkoblinger, og rydder sine ventende
+  forespørsler også ved feil (`tests/release-pipeline.test.js`).
 
 ## Når du lager en ny innholdsfunksjon
 

@@ -5,6 +5,7 @@
 import { tx } from './db.ts';
 import { undoActivity } from './activity.ts';
 import { isUuid, json, ToolError } from './util.ts';
+import { bodyText, TooLarge } from './net.ts';
 
 async function userFromJwt(req: Request): Promise<string | null> {
   const m = /^Bearer\s+(\S+)$/i.exec(req.headers.get('authorization') || '');
@@ -28,11 +29,14 @@ export async function handleAppApi(req: Request, path: string): Promise<Response
   if (req.method !== 'POST') return json({ error: 'method not allowed' }, 405);
   const uid = await userFromJwt(req);
   if (!uid) return json({ error: 'unauthorized' }, 401);
-  const body = await req.json().catch(() => ({}));
+  let body: Record<string, unknown> = {};
+  try { body = JSON.parse(await bodyText(req, 10_000)) || {}; } catch (e) {
+    if (e instanceof TooLarge) return json({ error: 'too_large' }, 413);
+  }
   if (path === 'undo') {
     if (!isUuid(body.activity_id)) return json({ error: 'invalid', message: 'activity_id mangler' }, 400);
     try {
-      const out = await tx((t) => undoActivity(t, uid, body.activity_id, { partial: !!body.partial, allowPurge: body.confirm_purge === true }));
+      const out = await tx((t) => undoActivity(t, uid, body.activity_id as string, { partial: !!body.partial, allowPurge: body.confirm_purge === true }));
       return json(out);
     } catch (e) {
       if (e instanceof ToolError) return json({ error: e.code, message: e.message, details: e.details ?? null }, 409);

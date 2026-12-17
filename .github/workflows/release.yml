@@ -502,6 +502,34 @@ jobs:
           done
           echo "$meta" | node -e 'const m=JSON.parse(require("fs").readFileSync(0,"utf8")); if (m.issuer!=="https://huskis.no") { console.error("feil utsteder: "+m.issuer); process.exit(1); } console.log("utsteder "+m.issuer+" OK");'
 
+      # Klientmetadata (CIMD) hentes med eget navneoppslag og tilkobling til
+      # den sjekkede adressen (lib/net.ts). Om det virker i den hostede
+      # edge-runtime, kan bare prøves her: en fast testklient (dokumentet
+      # ligger i repoet på main) merkes som utdatert i bufferen, og
+      # /oauth/authorize må da hente den på nytt og sende videre til samtykket
+      # (?mcp_auth=).
+      - name: Sjekk at klientmetadata kan hentes
+        if: steps.mcp.outputs.publisert == 'true'
+        env:
+          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          KLIENT="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/supabase/functions/mcp/test/cimd-sjekk.json"
+          db() { psql "$SUPABASE_DB_URL" -X -q -v ON_ERROR_STOP=1 -v k="$KLIENT"; }
+          # Bare den faste testklienten røres, og aldri en tilkobling til den:
+          # bufferen gjøres utdatert (tvinger ny henting, ingen reserve), og
+          # sjekkens egne ventende forespørsler ryddes — også om noe feiler.
+          rydd() { echo "delete from public.mcp_auth_requests where client_id = :'k' and status = 'pending';" | db; }
+          trap rydd EXIT
+          echo "update public.mcp_clients set fetched_at = null where id = :'k';" | db
+          q=$(node -e 'const p=new URLSearchParams({response_type:"code",client_id:process.argv[1],redirect_uri:"https://huskis.no/",code_challenge:"x".repeat(43),code_challenge_method:"S256",resource:"https://huskis.no/mcp"});console.log(p.toString())' "$KLIENT")
+          loc=$(curl -sS -o /dev/null -w '%{redirect_url}' --max-time 30 "https://${SUPABASE_PROJECT_REF}.supabase.co/functions/v1/mcp/oauth/authorize?${q}")
+          case "$loc" in
+            *mcp_auth=*) echo "CIMD-henting OK" ;;
+            *) echo "::error::CIMD-hentingen virker ikke i edge-runtime (Location: ${loc:-ingen})"; exit 1 ;;
+          esac
+
       - name: Registrer den publiserte funksjonen
         if: steps.mcp.outputs.publisert == 'true'
         env:

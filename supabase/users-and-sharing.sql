@@ -9710,7 +9710,7 @@ create table if not exists public.mcp_tokens (
   family     uuid not null,                   -- rotasjonsfamilie (én per autorisasjon)
   resource   text not null default '',
   expires_at timestamptz not null,
-  used_at    timestamptz,                     -- refresh: rotert (brukt) — gjenbruk = tyveri
+  used_at    timestamptz,                     -- refresh: rotert; access: første bruk (avgjør gjenbruk vs. tapt svar)
   created_at timestamptz not null default now()
 );
 create index if not exists mcp_tokens_grant_idx on public.mcp_tokens (grant_id);
