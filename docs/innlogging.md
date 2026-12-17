@@ -59,6 +59,11 @@ knappen og kontodelen vises ikke der. `?mock=1` slipper sjekken (mocken bruker
 supabase-js 2.111 krever `auth: { experimental: { passkey: true } }` i
 `createClient` (`ensureClient`).
 
+`Permissions-Policy` i `vercel.json` må ikke nevne `publickey-credentials-get`
+eller `-create`: da avviser nettleseren WebAuthn uten dialog, og knappen ser
+død ut (`tests/security-headers.test.js` holder dem ute). Den lokale serveren
+sender ikke headerne, så nettlesertestene fanger ikke dette.
+
 ## Logg inn med mobilen (QR)
 
 ```
