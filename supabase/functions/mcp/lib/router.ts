@@ -7,7 +7,7 @@
 import { authorize, authServerMetadata, issuer, protectedResourceMetadata, register, revoke, token } from './oauth.ts';
 import { handleMcp } from './mcp.ts';
 import { handleAppApi } from './appapi.ts';
-import { CORS, json } from './util.ts';
+import { CORS, json, logError } from './util.ts';
 import './tools/index.ts';
 
 function route(path: string): string {
@@ -35,7 +35,7 @@ export async function handler(req: Request): Promise<Response> {
     if (p.startsWith('/api/')) return await handleAppApi(req, p.slice('/api/'.length));
     return json({ error: 'not_found' }, 404);
   } catch (e) {
-    console.error('mcp: uventet feil', p, e);
+    logError('mcp: uventet feil ' + p, e);
     return json({ error: 'server_error', error_description: 'Noe gikk galt på serveren.' }, 500);
   }
 }

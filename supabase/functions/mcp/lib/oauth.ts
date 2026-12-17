@@ -12,8 +12,9 @@
 //  * `resource` (RFC 8707) må være MCP-adressen; tokenet er bundet til den.
 import { tx, type Sql } from './db.ts';
 import {
-  b64url, clientIp, json, randomToken, redirect, sha256, sha256Hex,
+  b64url, ipKeys, json, randomToken, redirect, sha256, sha256Hex,
 } from './util.ts';
+import { bodyText, pinnedGet, TooLarge } from './net.ts';
 
 export const ACCESS_TTL_S = 3600;
 export const REFRESH_TTL_S = 90 * 24 * 3600;
@@ -84,6 +85,23 @@ export async function rateHit(t: Sql, key: string, limit: number, windowS: numbe
   return Number(rows[0].count) <= limit;
 }
 
+/** Grenser per adresse (påstått og faktisk, se ipKeys) og eventuelt for alle samlet. */
+type Limit = { claimed: number; peer: number; all?: number; windowS: number };
+export const LIMITS: Record<'reg' | 'auth' | 'tok', Limit> = {
+  reg: { claimed: 30, peer: 100, all: 500, windowS: 3600 },
+  auth: { claimed: 60, peer: 600, all: 3000, windowS: 600 },
+  tok: { claimed: 120, peer: 1200, windowS: 600 },
+};
+
+async function withinLimits(t: Sql, req: Request, kind: keyof typeof LIMITS): Promise<boolean> {
+  const l = LIMITS[kind];
+  const ip = ipKeys(req);
+  if (!await rateHit(t, `${kind}:${ip.claimed}`, l.claimed, l.windowS)) return false;
+  if (!await rateHit(t, `${kind}-peer:${ip.peer}`, l.peer, l.windowS)) return false;
+  if (l.all && !await rateHit(t, `${kind}:*`, l.all, l.windowS)) return false;
+  return true;
+}
+
 const tooMany = () => json({ error: 'slow_down', error_description: 'For mange forespørsler. Prøv igjen om litt.' },
   429, { 'Retry-After': '60' });
 
@@ -91,7 +109,9 @@ const tooMany = () => json({ error: 'slow_down', error_description: 'For mange f
 
 type Client = { id: string; kind: 'dcr' | 'cimd'; name: string; client_uri: string | null; redirect_uris: string[] };
 
-const FORBIDDEN_SCHEMES = new Set(['javascript:', 'data:', 'file:', 'vbscript:', 'blob:', 'about:', 'filesystem:', 'ws:', 'wss:', 'ftp:']);
+// intent: og content: åpner vilkårlige Android-aktiviteter og -filer; jar:/view-source: pakker inn andre adresser.
+const FORBIDDEN_SCHEMES = new Set(['javascript:', 'data:', 'file:', 'vbscript:', 'blob:', 'about:', 'filesystem:', 'ws:', 'wss:', 'ftp:',
+  'intent:', 'content:', 'jar:', 'view-source:', 'chrome:', 'resource:']);
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 /** Er dette en akseptabel redirect? https, http til egen maskin, eller en app-adresse. */
@@ -132,26 +152,11 @@ function cimdUrlOk(id: string): boolean {
   return true;
 }
 
+/** Hentingen av CIMD-dokumenter (testene bytter den ut; nettet nås ikke derfra). */
+export const cimdSource = { get: (url: string, max: number): Promise<Uint8Array> => pinnedGet(url, max) };
+
 async function fetchCimd(id: string): Promise<Omit<Client, 'kind'>> {
-  const res = await fetch(id, {
-    redirect: 'error',
-    headers: { Accept: 'application/json' },
-    signal: AbortSignal.timeout(5000),
-  });
-  if (!res.ok) throw new Error(`metadata svarte ${res.status}`);
-  const reader = res.body?.getReader();
-  let size = 0; const parts: Uint8Array[] = [];
-  if (reader) {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.length;
-      if (size > 20_000) { await reader.cancel(); throw new Error('metadata for stor'); }
-      parts.push(value);
-    }
-  }
-  const buf = new Uint8Array(size); let o = 0;
-  for (const p of parts) { buf.set(p, o); o += p.length; }
+  const buf = await cimdSource.get(id, CIMD_MAX_BYTES);
   const doc = JSON.parse(new TextDecoder().decode(buf));
   if (!doc || doc.client_id !== id) throw new Error('client_id i dokumentet stemmer ikke');
   const uris = Array.isArray(doc.redirect_uris) ? doc.redirect_uris.filter((x: unknown) => typeof x === 'string') : [];
@@ -172,34 +177,52 @@ async function fetchCimd(id: string): Promise<Omit<Client, 'kind'>> {
   };
 }
 
-/** Slår opp (og for CIMD: henter eller fornyer) klienten. null = ukjent/ugyldig. */
-export async function resolveClient(t: Sql, clientId: string): Promise<Client | null> {
-  if (typeof clientId !== 'string' || !clientId || clientId.length > 500) return null;
+const CIMD_MAX_BYTES = 20_000;
+
+type Lookup = { client: Client | null; fetch: boolean; stale: Client | null };
+
+/** Slår opp klienten i databasen. `fetch`: CIMD-dokumentet må hentes (på nytt). */
+async function lookupClient(t: Sql, clientId: string): Promise<Lookup> {
+  const none = { client: null, fetch: false, stale: null };
+  if (typeof clientId !== 'string' || !clientId || clientId.length > 500) return none;
   const rows = await t`select id, kind, name, client_uri, redirect_uris, fetched_at
                          from public.mcp_clients where id = ${clientId}`;
   const row = rows[0];
-  if (!clientId.startsWith('https://')) return row && row.kind === 'dcr' ? row : null;
-  if (!cimdUrlOk(clientId)) return null;
+  if (!clientId.startsWith('https://')) return { ...none, client: row && row.kind === 'dcr' ? row : null };
+  if (!cimdUrlOk(clientId)) return none;
   const age = row?.fetched_at ? Date.now() - new Date(row.fetched_at).getTime() : Infinity;
-  if (row && age < CIMD_FRESH_MS) return row;
-  try {
-    const c = await fetchCimd(clientId);
-    await t`insert into public.mcp_clients (id, kind, name, client_uri, redirect_uris, fetched_at)
-            values (${c.id}, 'cimd', ${c.name}, ${c.client_uri}, ${c.redirect_uris}, now())
-            on conflict (id) do update set name = excluded.name, client_uri = excluded.client_uri,
-              redirect_uris = excluded.redirect_uris, fetched_at = now()`;
-    return { ...c, kind: 'cimd' };
-  } catch (e) {
-    console.warn('CIMD-henting feilet', clientId, String(e));
-    return row && age < CIMD_STALE_MS ? row : null;
+  if (row && age < CIMD_FRESH_MS) return { ...none, client: row };
+  return { client: null, fetch: true, stale: row && age < CIMD_STALE_MS ? row : null };
+}
+
+/**
+ * Henter et CIMD-dokument UTENFOR enhver databasetransaksjon (nettverket kan
+ * bruke sekunder). null = kunne ikke hentes eller er ugyldig.
+ */
+async function fetchClient(clientId: string): Promise<Omit<Client, 'kind'> | null> {
+  try { return await fetchCimd(clientId); } catch (e) {
+    console.warn('CIMD-henting feilet', clientId, e instanceof TooLarge ? 'for stor' : String((e as Error)?.message || e).slice(0, 120));
+    return null;
   }
+}
+
+async function storeCimd(t: Sql, c: Omit<Client, 'kind'>): Promise<Client> {
+  await t`insert into public.mcp_clients (id, kind, name, client_uri, redirect_uris, fetched_at)
+          values (${c.id}, 'cimd', ${c.name}, ${c.client_uri}, ${c.redirect_uris}, now())
+          on conflict (id) do update set name = excluded.name, client_uri = excluded.client_uri,
+            redirect_uris = excluded.redirect_uris, fetched_at = now()`;
+  return { ...c, kind: 'cimd' };
 }
 
 // ---------------------------------------------------------------- registrering (RFC 7591)
 
 export async function register(req: Request): Promise<Response> {
   let body: Record<string, unknown>;
-  try { body = await req.json(); } catch { return json({ error: 'invalid_client_metadata', error_description: 'JSON forventet' }, 400); }
+  try { body = JSON.parse(await bodyText(req, 20_000)); } catch (e) {
+    if (e instanceof TooLarge) return json({ error: 'invalid_client_metadata', error_description: 'for stor' }, 413);
+    return json({ error: 'invalid_client_metadata', error_description: 'JSON forventet' }, 400);
+  }
+  if (!body || typeof body !== 'object') return json({ error: 'invalid_client_metadata', error_description: 'JSON forventet' }, 400);
   const uris = Array.isArray(body.redirect_uris) ? body.redirect_uris : [];
   if (!uris.length || uris.length > 20 || !uris.every((u) => typeof u === 'string' && redirectAllowed(u))) {
     return json({ error: 'invalid_redirect_uri', error_description: 'redirect_uris må være https, http til egen maskin eller en app-adresse' }, 400);
@@ -212,10 +235,8 @@ export async function register(req: Request): Promise<Response> {
   const name = String(body.client_name || 'KI-assistent').replace(/[\u0000-\u001f]/g, '').slice(0, 80);
   const clientUri = typeof body.client_uri === 'string' && body.client_uri.startsWith('https://') ? body.client_uri.slice(0, 300) : null;
   const id = randomToken('hkc_');
-  const ip = clientIp(req);
   const out = await tx(async (t) => {
-    if (!await rateHit(t, 'reg:' + ip, 30, 3600)) return null;
-    if (!await rateHit(t, 'reg:*', 500, 3600)) return null;
+    if (!await withinLimits(t, req, 'reg')) return null;
     await t`insert into public.mcp_clients (id, kind, name, client_uri, redirect_uris)
             values (${id}, 'dcr', ${name}, ${clientUri}, ${uris as string[]})`;
     return true;
@@ -251,10 +272,17 @@ export async function authorize(req: Request): Promise<Response> {
   const iss = await issuer();
   const q = new URL(req.url).searchParams;
   const clientId = q.get('client_id') || '';
-  const ip = clientIp(req);
+  // 1) Takt og oppslag. 2) En eventuell henting av klientmetadata — utenfor
+  // transaksjonen. 3) Lagring av klienten og forespørselen.
+  const first = await tx(async (t) => {
+    if (!await withinLimits(t, req, 'auth')) return 'limited' as const;
+    return await lookupClient(t, clientId);
+  });
+  if (first === 'limited') return tooMany();
+  let fetched: Omit<Client, 'kind'> | null = null;
+  if (first.fetch) fetched = await fetchClient(clientId);
   return await tx(async (t) => {
-    if (!await rateHit(t, 'auth:' + ip, 60, 600)) return tooMany();
-    const client = await resolveClient(t, clientId);
+    const client = fetched ? await storeCimd(t, fetched) : first.client || first.stale;
     if (!client) return appError(iss, 'client');
     let redirectUri = q.get('redirect_uri') || '';
     if (!redirectUri && client.redirect_uris.length === 1) redirectUri = client.redirect_uris[0];
@@ -290,15 +318,17 @@ function resourceOk(r: string, iss: string): boolean {
 const tokenError = (error: string, desc: string, status = 400) =>
   json({ error, error_description: desc }, status);
 
+/** Skjemaet i token- og tilbakekallingskallene, høyst 20 kB (kaster TooLarge). */
 async function readForm(req: Request): Promise<Record<string, string>> {
   const ct = req.headers.get('content-type') || '';
   const out: Record<string, string> = {};
+  const text = await bodyText(req, 20_000);
   if (ct.includes('application/json')) {
-    const b = await req.json().catch(() => ({}));
-    for (const [k, v] of Object.entries(b || {})) if (typeof v === 'string') out[k] = v;
+    let b: unknown = {};
+    try { b = JSON.parse(text); } catch { /* tomt skjema */ }
+    for (const [k, v] of Object.entries((b && typeof b === 'object') ? b : {})) if (typeof v === 'string') out[k] = v;
   } else {
-    const p = new URLSearchParams(await req.text());
-    p.forEach((v, k) => { out[k] = v; });
+    new URLSearchParams(text).forEach((v, k) => { out[k] = v; });
   }
   // client_secret_basic: client_id kan komme i Authorization-hodet.
   const auth = req.headers.get('authorization') || '';
@@ -320,12 +350,14 @@ async function issuePair(t: Sql, grantId: string, family: string, resource: stri
   };
 }
 
+const formTooLarge = () => tokenError('invalid_request', 'forespørselen er for stor', 413);
+
 export async function token(req: Request): Promise<Response> {
   const iss = await issuer();
-  const f = await readForm(req);
-  const ip = clientIp(req);
+  let f: Record<string, string>;
+  try { f = await readForm(req); } catch (e) { if (e instanceof TooLarge) return formTooLarge(); throw e; }
   return await tx(async (t) => {
-    if (!await rateHit(t, 'tok:' + ip, 120, 600)) return tooMany();
+    if (!await withinLimits(t, req, 'tok')) return tooMany();
     if (f.resource && !resourceOk(f.resource, iss)) return tokenError('invalid_target', 'resource må være ' + resourceUrl(iss));
     // Bare «none» annonseres; en klientpåstand vi ikke verifiserer, avvises.
     if (f.client_assertion || f.client_assertion_type) {
@@ -376,7 +408,15 @@ export async function token(req: Request): Promise<Response> {
           return tokenError('invalid_grant', 'fornyelsestokenet er allerede brukt');
         }
         // Klienten mistet svaret på forrige fornyelse og prøver igjen: det
-        // paret ble aldri mottatt, så det trekkes, og et nytt utstedes.
+        // paret ble aldri mottatt, så det trekkes, og et nytt utstedes. Er
+        // noe fra det nye paret alt brukt, har noen fått svaret — da er dette
+        // et gjenbruk, og familien trekkes.
+        const newer = await t`select bool_or(used_at is not null) as used from public.mcp_tokens
+                               where family = ${k.family} and hash <> ${k.hash} and created_at >= ${k.used_at}`;
+        if (newer[0]?.used) {
+          await t`delete from public.mcp_tokens where family = ${k.family}`;
+          return tokenError('invalid_grant', 'fornyelsestokenet er allerede brukt');
+        }
         await t`delete from public.mcp_tokens where family = ${k.family} and hash <> ${k.hash}
                   and created_at >= ${k.used_at}`;
       } else {
@@ -391,7 +431,8 @@ export async function token(req: Request): Promise<Response> {
 // ---------------------------------------------------------------- tilbakekalling (RFC 7009)
 
 export async function revoke(req: Request): Promise<Response> {
-  const f = await readForm(req);
+  let f: Record<string, string>;
+  try { f = await readForm(req); } catch (e) { if (e instanceof TooLarge) return formTooLarge(); throw e; }
   if (f.token) {
     await tx(async (t) => {
       const rows = await t`select kind, family from public.mcp_tokens where hash = ${await sha256Hex(f.token)}`;

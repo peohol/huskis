@@ -5,11 +5,13 @@ import { asUser, tx, type Sql } from './db.ts';
 import { issuer, prmUrl } from './oauth.ts';
 import { type Grant, loadModel, type Model, type Row } from './model.ts';
 import { Writer } from './write.ts';
-import { clip, json, sha256Hex, stableJson, ToolError } from './util.ts';
+import { clip, json, logError, sha256Hex, stableJson, ToolError } from './util.ts';
+import { bodyText, TooLarge } from './net.ts';
 
 export const SERVER_VERSION = '1.0.0';
 export const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'];
 
+const MAX_BODY = 1_000_000;   // byte i én MCP-forespørsel
 const RATE_PER_MIN = 120;
 const RATE_DAY = 5000;
 const AUTO_DEDUPE_S = 60;
@@ -96,16 +98,26 @@ export async function handleMcp(req: Request): Promise<Response> {
   const m = /^Bearer\s+(\S+)$/i.exec(auth);
   if (!m) return unauthorized(iss);
   const tokenHash = await sha256Hex(m[1]);
-  const len = Number(req.headers.get('content-length') || 0);
-  if (len > 1_000_000) return json(rpcError(null, -32600, 'Forespørselen er for stor'), 413);
+  // Grensen gjelder det som faktisk kommer, uansett hva Content-Length sier.
+  let text: string;
+  try { text = await bodyText(req, MAX_BODY); } catch (e) {
+    if (e instanceof TooLarge) return json(rpcError(null, -32600, 'Forespørselen er for stor'), 413);
+    throw e;
+  }
   let msg: Row;
-  try { msg = await req.json(); } catch { return json(rpcError(null, -32700, 'Ugyldig JSON')); }
+  try { msg = JSON.parse(text); } catch { return json(rpcError(null, -32700, 'Ugyldig JSON')); }
   const batch = Array.isArray(msg);
   const msgs: Row[] = batch ? msg as Row[] : [msg];
   if (!msgs.length || msgs.length > 20) return json(rpcError(null, -32600, 'Ugyldig forespørsel'));
 
   // Tokenet sjekkes FØR noe annet, så en ugyldig/tilbakekalt tilkobling får 401.
-  const ok = await tx((t) => grantFor(t, tokenHash, false));
+  const ok = await tx(async (t) => {
+    const g = await grantFor(t, tokenHash, false);
+    // Første bruk av et tilgangstoken merkes: en fornyelse som prøves på nytt
+    // etter at det nye paret faktisk er tatt i bruk, er et gjenbruk (oauth.ts).
+    if (g) await t`update public.mcp_tokens set used_at = now() where hash = ${tokenHash} and used_at is null`;
+    return g;
+  });
   if (!ok) return unauthorized(iss, 'Tokenet er ugyldig, utløpt eller tilbakekalt');
 
   const out: Row[] = [];
@@ -267,7 +279,7 @@ export async function callTool(def: ToolDef, args: Row, tokenHash: string, iss: 
       return toolResult(body);
     }, 30000);
   } catch (e) {
-    console.error('verktøykall feilet', def.name, e);
+    if (!(e instanceof ToolError)) logError('verktøykall feilet ' + def.name, e);
     return toolResult({ error: errorBody(e) }, true);
   }
 }
@@ -350,6 +362,6 @@ function errorBody(e: unknown): Row {
   if (code === '55P03' || code === '40P01' || code === '40001') {
     return { code: 'busy', message: 'Noen andre endret det samme akkurat nå. Ingenting ble lagret; prøv igjen.' };
   }
-  console.error('uventet feil', e);
+  logError('uventet feil', e);
   return { code: 'internal', message: 'Noe gikk galt på serveren. Ingenting ble lagret.' };
 }

@@ -2,6 +2,8 @@
 // gjenbruksdeteksjon og tilbakekalling (docs/mcp.md, «Innlogging»).
 import { asUser, assert, call, connect, eq, form, ISS, sql, tool, user } from './hjelp.ts';
 import { handler } from '../lib/router.ts';
+import { cimdSource, LIMITS } from '../lib/oauth.ts';
+import { isPublicIp, parseHttp, pinnedGet, readCapped, TooLarge } from '../lib/net.ts';
 import { b64url, sha256, sha256Hex } from '../lib/util.ts';
 import { closeDb } from '../lib/db.ts';
 
@@ -156,12 +158,12 @@ const chatgptDoc = (over: Record<string, unknown> = {}) => ({
   token_endpoint_auth_signing_alg: 'RS256', jwks_uri: 'https://chatgpt.com/oauth/jwks.json', ...over,
 });
 async function medDokument<T>(docs: Record<string, unknown>, fn: () => Promise<T>): Promise<T> {
-  const ekte = globalThis.fetch;
-  globalThis.fetch = ((u: string | URL | Request) => {
-    const doc = docs[String(u instanceof Request ? u.url : u)];
-    return Promise.resolve(doc ? new Response(JSON.stringify(doc), { headers: { 'content-type': 'application/json' } }) : new Response('nei', { status: 404 }));
-  }) as typeof fetch;
-  try { return await fn(); } finally { globalThis.fetch = ekte; }
+  const ekte = cimdSource.get;
+  cimdSource.get = (u: string) => {
+    const doc = docs[u];
+    return doc ? Promise.resolve(new TextEncoder().encode(JSON.stringify(doc))) : Promise.reject(new Error('metadata svarte 404'));
+  };
+  try { return await fn(); } finally { cimdSource.get = ekte; }
 }
 
 Deno.test('CIMD: ChatGPT (private_key_jwt, men også none) kobler til som offentlig klient', opts, async () => {
@@ -200,6 +202,141 @@ Deno.test('CIMD: et dokument uten none, og en ukjent klient, gir appens feilmeld
   eq([kun.status, kun.headers.get('location')], [302, ISS + '/?mcp_auth_error=client'], 'bare private_key_jwt avvist');
   const ukjent = await handler(new Request(`http://x/mcp/oauth/authorize?${q('hkc_finnesikke')}`, { headers: ip }));
   eq(ukjent.headers.get('location'), ISS + '/?mcp_auth_error=client', 'ukjent klient');
+});
+
+Deno.test('takt: 429 per adresse — forfalskede videresendingshoder gir ikke fri takt', opts, async () => {
+  const ekte = { ...LIMITS.auth };
+  LIMITS.auth = { claimed: 3, peer: 5, all: 10_000, windowS: 600 };
+  try {
+    const peer = '10.66.' + Math.floor(Math.random() * 250) + '.1';
+    const hit = (h: Record<string, string>) => handler(new Request('http://x/mcp/oauth/authorize?client_id=hkc_finnesikke', { headers: h }));
+    // Samme påståtte adresse: stopp etter 3.
+    const fast = { 'cf-connecting-ip': peer + '0', 'x-vercel-forwarded-for': '203.0.113.9' };
+    const a: number[] = [];
+    for (let i = 0; i < 4; i++) a.push((await hit(fast)).status);
+    eq(a, [302, 302, 302, 429], 'påstått adresse');
+    // Ny påstått adresse hver gang, samme forbindelse: stopp etter 5 på forbindelsen.
+    const b: number[] = [];
+    for (let i = 0; i < 6; i++) b.push((await hit({ 'cf-connecting-ip': peer, 'x-vercel-forwarded-for': `198.51.100.${i}` })).status);
+    eq(b, [302, 302, 302, 302, 302, 429], 'forbindelsen');
+    const r = await hit({ 'cf-connecting-ip': peer, 'x-vercel-forwarded-for': '198.51.100.200' });
+    eq(r.headers.get('retry-after'), '60', 'Retry-After');
+  } finally { LIMITS.auth = ekte; }
+  // Token-endepunktet og registreringen har de samme grensene.
+  const tok = { ...LIMITS.tok };
+  LIMITS.tok = { claimed: 1, peer: 100, windowS: 600 };
+  try {
+    const h = { 'x-real-ip': '10.67.' + Math.floor(Math.random() * 250) + '.1' };
+    await form('/mcp/oauth/token', { grant_type: 'refresh_token', refresh_token: 'hkr_x' }, h);
+    eq((await form('/mcp/oauth/token', { grant_type: 'refresh_token', refresh_token: 'hkr_x' }, h)).status, 429, 'token');
+  } finally { LIMITS.tok = tok; }
+});
+
+Deno.test('refresh: klientpåstand gir 401 invalid_client; et annet client_id avvises', opts, async () => {
+  const c = await connect(await user('påstand'));
+  const p = await form('/mcp/oauth/token', { grant_type: 'refresh_token', refresh_token: c.refresh, client_id: c.clientId,
+    client_assertion_type: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer', client_assertion: 'a.b.c' });
+  eq([p.status, p.body.error], [401, 'invalid_client'], 'påstand');
+  const annen = await form('/mcp/oauth/token', { grant_type: 'refresh_token', refresh_token: c.refresh, client_id: 'hkc_annen' });
+  eq(annen.body.error, 'invalid_grant', 'annen klient');
+  const ok = await form('/mcp/oauth/token', { grant_type: 'refresh_token', refresh_token: c.refresh, client_id: c.clientId });
+  eq(ok.status, 200, 'tokenet er ikke brent av forsøkene');
+});
+
+Deno.test('refresh: et nytt forsøk etter tapt svar virker — men ikke når det nye paret alt er tatt i bruk', opts, async () => {
+  const c = await connect(await user('nåde'));
+  const r1 = await form('/mcp/oauth/token', { grant_type: 'refresh_token', refresh_token: c.refresh, client_id: c.clientId });
+  eq(r1.status, 200, 'første');
+  // Svaret kom aldri fram: samme token igjen innen nådetiden gir et nytt par, og det forrige trekkes.
+  const r2 = await form('/mcp/oauth/token', { grant_type: 'refresh_token', refresh_token: c.refresh, client_id: c.clientId });
+  eq(r2.status, 200, 'nytt forsøk');
+  eq((await tool(r1.body.access_token, 'get_overview')).http, 401, 'det tapte paret er trukket');
+  // Det nye paret tas i bruk …
+  assert(!(await tool(r2.body.access_token, 'get_overview')).isError, 'r2 virker');
+  // … så et nytt forsøk med det gamle tokenet nå er et gjenbruk: hele familien trekkes.
+  const r3 = await form('/mcp/oauth/token', { grant_type: 'refresh_token', refresh_token: c.refresh, client_id: c.clientId });
+  eq(r3.body.error, 'invalid_grant', 'gjenbruk');
+  eq((await tool(r2.body.access_token, 'get_overview')).http, 401, 'familien er trukket');
+});
+
+Deno.test('CIMD: hentingen skjer utenfor databasetransaksjonen', opts, async () => {
+  const id = 'https://utenfor.example/client.json';
+  await sql`delete from public.mcp_clients where id = ${id}`;
+  let åpne = -1;
+  const ekte = cimdSource.get;
+  cimdSource.get = async () => {
+    åpne = (await sql`select count(*)::int as n from pg_stat_activity
+                       where datname = current_database() and state like 'idle in transaction%'`)[0].n;
+    return new TextEncoder().encode(JSON.stringify(chatgptDoc({ client_id: id })));
+  };
+  try {
+    const q = new URLSearchParams({ response_type: 'code', client_id: id, redirect_uri: CHATGPT_CB,
+      code_challenge: 'x'.repeat(43), code_challenge_method: 'S256', resource: ISS + '/mcp' });
+    const r = await handler(new Request(`http://x/mcp/oauth/authorize?${q}`, { headers: { 'x-real-ip': '10.9.0.3' } }));
+    assert((r.headers.get('location') || '').includes('mcp_auth='), 'godtatt: ' + r.headers.get('location'));
+  } finally { cimdSource.get = ekte; }
+  eq(åpne, 0, 'ingen åpen transaksjon under hentingen');
+});
+
+Deno.test('SSRF: bare offentlige adresser, alle svar sjekkes, og vi kobler til den sjekkede adressen', opts, async () => {
+  for (const ip of ['10.0.0.1', '127.0.0.1', '169.254.169.254', '172.16.5.4', '192.168.1.1', '100.64.0.1', '0.0.0.0',
+    '224.0.0.1', '::1', '::', 'fe80::1', 'fc00::1', 'fd12::1', '::ffff:127.0.0.1', '::ffff:10.0.0.1', '64:ff9b::a00:1',
+    '2001:db8::1', 'ff02::1', 'ikke-en-adresse']) {
+    eq(isPublicIp(ip), false, ip);
+  }
+  for (const ip of ['1.1.1.1', '140.82.112.3', '2606:4700::6810:84e5', '::ffff:1.1.1.1']) eq(isPublicIp(ip), true, ip);
+  // Navnet peker (også bare delvis) på noe internt: ingen tilkobling i det hele tatt.
+  let koblet = false;
+  const ektConnect = Deno.connect;
+  (Deno as any).connect = () => { koblet = true; throw new Error('skulle ikke koble til'); };
+  try {
+    for (const svar of [['10.0.0.5'], ['1.1.1.1', '169.254.169.254'], []]) {
+      let feil = '';
+      try { await pinnedGet('https://rebind.example/c.json', 1000, 2000, () => Promise.resolve(svar)); } catch (e) { feil = String(e); }
+      assert(/offentlig|finnes ikke/.test(feil), 'avvist: ' + svar + ' ' + feil);
+    }
+    eq(koblet, false, 'ingen tilkobling til en intern adresse');
+    // En offentlig adresse: tilkoblingen går til nøyaktig den.
+    let til = '';
+    (Deno as any).connect = (o: { hostname: string }) => { til = o.hostname; throw new Error('stopp'); };
+    await pinnedGet('https://ok.example/c.json', 1000, 2000, () => Promise.resolve(['93.184.216.34'])).catch(() => {});
+    eq(til, '93.184.216.34', 'den sjekkede adressen');
+  } finally { (Deno as any).connect = ektConnect; }
+  // Ingen omdirigering, og grensen gjelder også når hodene lyver.
+  const enc = (s: string) => new TextEncoder().encode(s);
+  eq(parseHttp(enc('HTTP/1.1 302 Found\r\nLocation: http://10.0.0.1/\r\n\r\n'), 100).status, 302, 'omdirigering er bare en status');
+  eq(new TextDecoder().decode(parseHttp(enc('HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n'), 100).body), 'abcde', 'chunked');
+  let stor = false;
+  try { parseHttp(enc('HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n80\r\n' + 'x'.repeat(128) + '\r\n0\r\n\r\n'), 100); } catch (e) { stor = e instanceof TooLarge; }
+  assert(stor, 'chunked over grensen');
+  stor = false;
+  try { parseHttp(enc('HTTP/1.1 200 OK\r\n\r\n' + 'x'.repeat(200)), 100); } catch (e) { stor = e instanceof TooLarge; }
+  assert(stor, 'uten lengde over grensen');
+  stor = false;
+  try { await readCapped(new Blob(['x'.repeat(5000)]).stream(), 1000); } catch (e) { stor = e instanceof TooLarge; }
+  assert(stor, 'strømmen kuttes');
+});
+
+Deno.test('kroppen: grensen gjelder det som faktisk kommer, ikke Content-Length', opts, async () => {
+  const c = await connect(await user('stor'));
+  const stort = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping', params: { x: 'x'.repeat(1_100_000) } });
+  const strøm = () => new Blob([stort]).stream();
+  const r = await handler(new Request('http://x/mcp', { method: 'POST', body: strøm(),
+    headers: { authorization: 'Bearer ' + c.access, 'content-type': 'application/json', 'content-length': '10' } }));
+  eq(r.status, 413, 'MCP');
+  const reg = await handler(new Request('http://x/mcp/oauth/register', { method: 'POST', body: strøm(), headers: { 'content-type': 'application/json' } }));
+  eq(reg.status, 413, 'registrering');
+  const tok = await handler(new Request('http://x/mcp/oauth/token', { method: 'POST', body: strøm(), headers: { 'content-type': 'application/x-www-form-urlencoded' } }));
+  eq(tok.status, 413, 'token');
+});
+
+Deno.test('redirect: intent: og content: godtas ikke', opts, async () => {
+  for (const uri of ['intent://x#Intent;scheme=https;end', 'content://com.example/fil', 'jar:https://x/a!/b']) {
+    const r = await call('POST', '/mcp/oauth/register', { redirect_uris: [uri] }, { 'x-real-ip': '10.9.1.' + Math.floor(Math.random() * 250) });
+    eq(r.status, 400, uri);
+  }
+  const ok = await call('POST', '/mcp/oauth/register', { redirect_uris: ['com.example.app:/cb'] }, { 'x-real-ip': '10.9.2.' + Math.floor(Math.random() * 250) });
+  eq(ok.status, 201, 'en vanlig app-adresse godtas');
 });
 
 Deno.test({ name: 'rydd', ...opts, fn: async () => { await sql.end(); await closeDb(); } });
