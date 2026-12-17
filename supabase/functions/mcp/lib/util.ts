@@ -99,8 +99,10 @@ export function clip(s: string, n: number): string {
 export function ipKeys(req: Request): { claimed: string; peer: string } {
   const h = req.headers;
   const first = (v: string | null) => (v || '').split(',')[0].trim();
-  const peer = first(h.get('cf-connecting-ip')) || first(h.get('x-real-ip')) || 'ukjent';
-  const claimed = first(h.get('x-vercel-forwarded-for')) || first(h.get('x-forwarded-for')) || peer;
+  // Bare noe som ser ut som en adresse telles; alt annet («*», tekst) er peer.
+  const ip = (v: string) => /^[0-9.]{7,15}$/.test(v) || /^(?=.*:)[0-9a-f:]{2,39}$/i.test(v) ? v : '';
+  const peer = ip(first(h.get('cf-connecting-ip'))) || ip(first(h.get('x-real-ip'))) || 'ukjent';
+  const claimed = ip(first(h.get('x-vercel-forwarded-for'))) || ip(first(h.get('x-forwarded-for'))) || peer;
   return { claimed, peer };
 }
 
@@ -118,6 +120,8 @@ export function logError(where: string, e: unknown): void {
     return;
   }
   const name = e instanceof Error ? e.name : typeof e;
-  const stack = e instanceof Error && e.stack ? e.stack.split('\n').slice(1, 6).join(' | ') : '';
+  // Bare rammelinjene: en flerlinjet melding (med mulig brukertekst) står før dem.
+  const stack = e instanceof Error && e.stack
+    ? e.stack.split('\n').filter((l) => l.startsWith('    at ')).slice(0, 5).join(' | ') : '';
   console.error(where, name, stack);
 }

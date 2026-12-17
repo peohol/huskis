@@ -3,7 +3,8 @@
 import { asUser, assert, call, connect, eq, form, ISS, sql, tool, user } from './hjelp.ts';
 import { handler } from '../lib/router.ts';
 import { cimdSource, LIMITS } from '../lib/oauth.ts';
-import { isPublicIp, parseHttp, pinnedGet, readCapped, TooLarge } from '../lib/net.ts';
+import { httpComplete, isPublicIp, parseHttp, pinnedGet, readCapped, TooLarge } from '../lib/net.ts';
+import { logError } from '../lib/util.ts';
 import { b64url, sha256, sha256Hex } from '../lib/util.ts';
 import { closeDb } from '../lib/db.ts';
 
@@ -243,7 +244,7 @@ Deno.test('refresh: klientpåstand gir 401 invalid_client; et annet client_id av
   eq(ok.status, 200, 'tokenet er ikke brent av forsøkene');
 });
 
-Deno.test('refresh: et nytt forsøk etter tapt svar virker — men ikke når det nye paret alt er tatt i bruk', opts, async () => {
+Deno.test('refresh: et nytt forsøk etter tapt svar virker — men gir ingenting når det nye paret alt er tatt i bruk', opts, async () => {
   const c = await connect(await user('nåde'));
   const r1 = await form('/mcp/oauth/token', { grant_type: 'refresh_token', refresh_token: c.refresh, client_id: c.clientId });
   eq(r1.status, 200, 'første');
@@ -253,9 +254,15 @@ Deno.test('refresh: et nytt forsøk etter tapt svar virker — men ikke når det
   eq((await tool(r1.body.access_token, 'get_overview')).http, 401, 'det tapte paret er trukket');
   // Det nye paret tas i bruk …
   assert(!(await tool(r2.body.access_token, 'get_overview')).isError, 'r2 virker');
-  // … så et nytt forsøk med det gamle tokenet nå er et gjenbruk: hele familien trekkes.
+  // … så et nytt forsøk med det gamle tokenet gir ingen nye tokener. Innenfor
+  // nådetiden kan det være klientens egen samtidige fornyelse: familien står.
   const r3 = await form('/mcp/oauth/token', { grant_type: 'refresh_token', refresh_token: c.refresh, client_id: c.clientId });
-  eq(r3.body.error, 'invalid_grant', 'gjenbruk');
+  eq(r3.body.error, 'invalid_grant', 'ingen nye tokener');
+  assert(!(await tool(r2.body.access_token, 'get_overview')).isError, 'det brukte paret virker fortsatt');
+  // Etter nådetiden er det gjenbruk: hele familien trekkes.
+  await sql`update public.mcp_tokens set used_at = now() - interval '5 minutes' where hash = ${await sha256Hex(c.refresh)}`;
+  const r4 = await form('/mcp/oauth/token', { grant_type: 'refresh_token', refresh_token: c.refresh, client_id: c.clientId });
+  eq(r4.body.error, 'invalid_grant', 'gjenbruk');
   eq((await tool(r2.body.access_token, 'get_overview')).http, 401, 'familien er trukket');
 });
 
@@ -354,6 +361,54 @@ Deno.test('CIMD: én frist for hele hentingen — også tregt navneoppslag og tr
     await sakte(900, null);
     eq(lukket, true, 'en tilkobling som blir ferdig etter fristen, lukkes');
   } finally { (Deno as any).connect = ekte; }
+});
+
+
+Deno.test('takt: den samlede grensen virker, og ingen avsenderverdi («*», tekst) treffer den', opts, async () => {
+  const ekte = { ...LIMITS.auth };
+  const n = async () => (await sql`select coalesce(max(count), 0)::int as n from public.mcp_rate where key = ${await sha256Hex('mcp-rate:auth-all')}`)[0].n;
+  await sql`delete from public.mcp_rate where key = ${await sha256Hex('mcp-rate:auth-all')}`;
+  LIMITS.auth = { claimed: 2, peer: 3, all: 6, windowS: 600 };
+  try {
+    const hit = (h: Record<string, string>) => handler(new Request('http://x/mcp/oauth/authorize?client_id=hkc_finnesikke', { headers: h }));
+    const r = Math.floor(Math.random() * 200);
+    // Én avsender med «*» og tekst som påstått adresse: teller som forbindelsen, stoppes der, og fyller ikke den samlede.
+    const ut: number[] = [];
+    for (const v of ['*', '*', 'auth-all', '*', '*']) ut.push((await hit({ 'cf-connecting-ip': `10.70.${r}.1`, 'x-vercel-forwarded-for': v })).status);
+    eq(ut, [302, 302, 429, 429, 429], 'stoppet på forbindelsen (som da også er den påståtte)');
+    assert(await n() <= 2, 'den samlede er ikke fylt av én avsender: ' + await n());
+    // Mange ulike avsendere: den samlede grensen slår inn for alle.
+    const alle: number[] = [];
+    for (let i = 0; i < 6; i++) alle.push((await hit({ 'cf-connecting-ip': `10.71.${r}.${i}` })).status);
+    eq(alle.filter((x) => x === 429).length >= 1, true, 'samlet grense: ' + alle);
+    eq((await hit({ 'cf-connecting-ip': `10.72.${r}.1` })).status, 429, 'også en ny avsender stoppes når den samlede er full');
+  } finally {
+    LIMITS.auth = ekte;
+    await sql`delete from public.mcp_rate where key = ${await sha256Hex('mcp-rate:auth-all')}`;
+  }
+});
+
+Deno.test('henting: et komplett svar leses ferdig selv om serveren holder forbindelsen åpen', opts, async () => {
+  const enc = new TextEncoder();
+  const åpen = (s: string) => new ReadableStream<Uint8Array>({ start(c) { c.enqueue(enc.encode(s)); } });   // lukkes aldri
+  const lest = await readCapped(åpen('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}'), 1000, httpComplete);
+  eq(new TextDecoder().decode(parseHttp(lest, 100).body), '{}', 'Content-Length');
+  const chunk = await readCapped(åpen('HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\n\r\n'), 1000, httpComplete);
+  eq(new TextDecoder().decode(parseHttp(chunk, 100).body), '{}', 'chunked');
+  eq(httpComplete(enc.encode('HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nab')), false, 'ikke ferdig');
+});
+
+Deno.test('logger: en uventet feil logges uten meldingen', opts, () => {
+  const linjer: string[] = [];
+  const ekte = console.error;
+  console.error = (...a: unknown[]) => { linjer.push(a.map(String).join(' ')); };
+  try {
+    logError('test', new Error('hemmelig brukertekst\nlinje to med mer tekst'));
+    logError('test', Object.assign(new Error('verdi «privat» brøt regelen'), { code: '23505', table_name: 'items', detail: 'Key (text)=(privat)' }));
+  } finally { console.error = ekte; }
+  const alt = linjer.join('\n');
+  assert(!/hemmelig|linje to|privat/.test(alt), 'ingen meldingstekst: ' + alt);
+  assert(/23505/.test(alt) && /items/.test(alt), 'koden og tabellen logges: ' + alt);
 });
 
 Deno.test({ name: 'rydd', ...opts, fn: async () => { await sql.end(); await closeDb(); } });

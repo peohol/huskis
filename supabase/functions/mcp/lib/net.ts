@@ -8,8 +8,13 @@
 // ikke nok: fetch slår opp på nytt og kan få et annet svar (DNS-rebinding).
 // Ingen omdirigeringer følges.
 
-/** Leser en strøm, men aldri mer enn `max` byte — uansett hva Content-Length sier. */
-export async function readCapped(stream: ReadableStream<Uint8Array> | null, max: number): Promise<Uint8Array> {
+/**
+ * Leser en strøm, men aldri mer enn `max` byte — uansett hva Content-Length
+ * sier. `complete` kan avslutte lesingen før strømmen lukkes (et HTTP-svar
+ * som er mottatt i sin helhet, fra en server som holder forbindelsen åpen).
+ */
+export async function readCapped(stream: ReadableStream<Uint8Array> | null, max: number,
+  complete?: (sofar: Uint8Array) => boolean): Promise<Uint8Array> {
   if (!stream) return new Uint8Array(0);
   const reader = stream.getReader();
   const parts: Uint8Array[] = [];
@@ -20,6 +25,10 @@ export async function readCapped(stream: ReadableStream<Uint8Array> | null, max:
     size += value.length;
     if (size > max) { await reader.cancel().catch(() => {}); throw new TooLarge(); }
     parts.push(value);
+    if (complete) {
+      const sofar = concat(parts, size);
+      if (complete(sofar)) { await reader.cancel().catch(() => {}); return sofar; }
+    }
   }
   return concat(parts, size);
 }
@@ -100,11 +109,13 @@ export function isPublicIp(ip: string): boolean {
 
 export type Resolver = (host: string) => Promise<string[]>;
 
-/** Navneoppslag med Denos egen resolver (A og AAAA). */
+/** Navneoppslag med Denos egen resolver (A og AAAA). Andre feil enn «finnes ikke» logges med klassen. */
 export const denoResolve: Resolver = async (host) => {
   const all: string[] = [];
   for (const type of ['A', 'AAAA'] as const) {
-    try { all.push(...await Deno.resolveDns(host, type)); } catch { /* ingen poster av typen */ }
+    try { all.push(...await Deno.resolveDns(host, type)); } catch (e) {
+      if (!(e instanceof Deno.errors.NotFound)) console.warn('navneoppslag feilet', type, (e as Error)?.name || typeof e);
+    }
   }
   return all;
 };
@@ -119,12 +130,30 @@ export async function publicAddress(host: string, resolve: Resolver = denoResolv
 
 // ---------------------------------------------------------------- henting
 
+function headerEnd(raw: Uint8Array): number {
+  for (let i = 0; i + 3 < raw.length; i++) {
+    if (raw[i] === 13 && raw[i + 1] === 10 && raw[i + 2] === 13 && raw[i + 3] === 10) return i;
+  }
+  return -1;
+}
+
+/** Er HTTP-svaret mottatt i sin helhet (Content-Length nådd, eller den avsluttende 0-biten)? */
+export function httpComplete(raw: Uint8Array): boolean {
+  const end = headerEnd(raw);
+  if (end < 0) return false;
+  const head = new TextDecoder().decode(raw.subarray(0, end)).toLowerCase();
+  const body = raw.length - (end + 4);
+  if (/\r\ntransfer-encoding:[^\r]*chunked/.test(head)) {
+    const tail = new TextDecoder().decode(raw.subarray(Math.max(end + 4, raw.length - 7)));
+    return tail.endsWith('\r\n0\r\n\r\n') || (body === 5 && tail.endsWith('0\r\n\r\n'));
+  }
+  const cl = /\r\ncontent-length:\s*(\d+)/.exec(head);
+  return cl ? body >= Number(cl[1]) : false;
+}
+
 /** Tolker et HTTP/1.1-svar (hele bytestrømmen). Følger ingen omdirigeringer. */
 export function parseHttp(raw: Uint8Array, max: number): { status: number; body: Uint8Array } {
-  let end = -1;
-  for (let i = 0; i + 3 < raw.length; i++) {
-    if (raw[i] === 13 && raw[i + 1] === 10 && raw[i + 2] === 13 && raw[i + 3] === 10) { end = i; break; }
-  }
+  const end = headerEnd(raw);
   if (end < 0) throw new Error('ufullstendig svar');
   const head = new TextDecoder().decode(raw.subarray(0, end)).split('\r\n');
   const m = /^HTTP\/1\.[01] (\d{3})/.exec(head[0] || '');
@@ -179,7 +208,7 @@ export async function pinnedGet(url: string, max: number, timeoutMs = 5000, reso
     return c;
   };
   const closeAll = () => { for (const c of open) { try { c.close(); } catch { /* lukket */ } } open.clear(); };
-  let timer: number | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_, reject) => {
     timer = setTimeout(() => { expired = true; closeAll(); reject(new Error('tidsavbrudd')); }, timeoutMs);
   });
@@ -192,7 +221,7 @@ export async function pinnedGet(url: string, max: number, timeoutMs = 5000, reso
       + `Accept-Encoding: identity\r\nUser-Agent: Huskis-MCP\r\nConnection: close\r\n\r\n`;
     await conn.write(new TextEncoder().encode(req));
     // Hodene får litt plass i tillegg til selve dokumentet.
-    const raw = await readCapped(conn.readable, max + 16_384).catch((e) => {
+    const raw = await readCapped(conn.readable, max + 16_384, httpComplete).catch((e) => {
       if (e instanceof TooLarge) throw e;
       throw new Error('tilkoblingen ble brutt');
     });

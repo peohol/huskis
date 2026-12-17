@@ -80,8 +80,10 @@ Serveren er sin egen autorisasjonsserver. Utsteder (`iss`) er
   ikke servere HTML (den vises som ren tekst).
 - **Tokener:** ugjennomsiktige (`hka_…` tilgang, 1 time; `hkr_…` fornyelse,
   90 døgn, roteres ved bruk med gjenbruksdeteksjon og 60 s nåde for et tapt
-  svar — nåden gjelder bare så lenge ingenting fra det nye paret er brukt;
-  første bruk av et tilgangstoken merkes `used_at`). Et oppgitt `client_id`
+  svar: innenfor nåden gis et nytt par bare så lenge ingenting fra det
+  forrige nye paret er brukt — ellers `invalid_grant` uten at familien
+  trekkes; etter nåden trekkes familien. Første bruk av et tilgangstoken
+  merkes `used_at`). Et oppgitt `client_id`
   må være klientens. Bare SHA-256 lagres. Tokenet slås opp ved HVERT kall, så frakobling
   og endrede fullmakter virker på neste kall. Tokenet er bundet til ressursen
   (`…/mcp`), og et fornyelsestoken er aldri et tilgangstoken eller omvendt.
@@ -246,6 +248,9 @@ veiledningen.
   forbindelsen slik Supabases kant ser den (`cf-connecting-ip`, kan ikke
   forfalskes, men deles av Vercels utgående trafikk) — en stram og en
   romsligere grense, og for autorisasjon og registrering også en samlet.
+  Bøttene har hvert sitt navnerom (`-ip`, `-peer`, `-all`), og bare
+  adresseformede verdier telles som påstått adresse, så ingen avsender kan
+  fylle den samlede grensen alene.
   Over grensen: 429 med `Retry-After`.
 - **Kroppen** leses med en fast byte-grense (`readCapped`) uansett
   Content-Length: 1 MB for `/mcp`, 20 kB for OAuth, 10 kB for appens angring.
@@ -284,9 +289,10 @@ innlogging; å lukke den er å avslå. Mock-backenden speiler RPC-ene og angring
   (UI og samtykke, desktop + mobil). Testene bruker egne testkontoer — aldri
   ekte brukerdata.
 - **CIMD i produksjon:** nettet nås ikke fra testene, så den ekte hentingen
-  (navneoppslag og tilkobling i edge-runtime) prøves etter utrulling med
-  `test/cimd-sjekk.json` som klient-id: `/oauth/authorize` med den adressen
-  skal svare med en omdirigering til `?mcp_auth=`, ikke `?mcp_auth_error=client`.
+  (navneoppslag og tilkobling i edge-runtime) prøves av releasen rett etter
+  `functions deploy mcp` («Sjekk at klientmetadata kan hentes»):
+  testklienten `test/cimd-sjekk.json` slettes fra bufferen, og
+  `/oauth/authorize` må sende videre til `?mcp_auth=`; ellers er releasen rød.
 
 ## Når du lager en ny innholdsfunksjon
 

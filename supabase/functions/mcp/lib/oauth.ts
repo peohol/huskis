@@ -96,9 +96,16 @@ export const LIMITS: Record<'reg' | 'auth' | 'tok', Limit> = {
 async function withinLimits(t: Sql, req: Request, kind: keyof typeof LIMITS): Promise<boolean> {
   const l = LIMITS[kind];
   const ip = ipKeys(req);
-  if (!await rateHit(t, `${kind}:${ip.claimed}`, l.claimed, l.windowS)) return false;
-  if (!await rateHit(t, `${kind}-peer:${ip.peer}`, l.peer, l.windowS)) return false;
-  if (l.all && !await rateHit(t, `${kind}:*`, l.all, l.windowS)) return false;
+  // Tre adskilte navnerom, så ingen avsenderverdi kan treffe en annen bøtte.
+  if (!await rateHit(t, `${kind}-ip:${ip.claimed}`, l.claimed, l.windowS)) return false;
+  if (!await rateHit(t, `${kind}-peer:${ip.peer}`, l.peer, l.windowS)) {
+    console.warn('takt: forbindelsesgrensen nådd', kind);
+    return false;
+  }
+  if (l.all && !await rateHit(t, `${kind}-all`, l.all, l.windowS)) {
+    console.warn('takt: samlet grense nådd', kind);
+    return false;
+  }
   return true;
 }
 
@@ -409,12 +416,14 @@ export async function token(req: Request): Promise<Response> {
         }
         // Klienten mistet svaret på forrige fornyelse og prøver igjen: det
         // paret ble aldri mottatt, så det trekkes, og et nytt utstedes. Er
-        // noe fra det nye paret alt brukt, har noen fått svaret — da er dette
-        // et gjenbruk, og familien trekkes.
+        // noe fra det nye paret alt brukt, har noen fått svaret — da gis
+        // ingenting nytt.
         const newer = await t`select bool_or(used_at is not null) as used from public.mcp_tokens
                                where family = ${k.family} and hash <> ${k.hash} and created_at >= ${k.used_at}`;
         if (newer[0]?.used) {
-          await t`delete from public.mcp_tokens where family = ${k.family}`;
+          // Innenfor nådetiden kan det være klientens egen samtidige fornyelse:
+          // ingen nye tokener, men familien trekkes ikke (det gjør gjenbruk
+          // etter nådetiden, over).
           return tokenError('invalid_grant', 'fornyelsestokenet er allerede brukt');
         }
         await t`delete from public.mcp_tokens where family = ${k.family} and hash <> ${k.hash}
