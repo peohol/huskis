@@ -1296,10 +1296,10 @@ body.no-auth .menu-toggle, body.note-editing .menu-toggle { display: none; }
   .autohide-menu .main-tab { padding-inline: 6px; }
   .autohide-menu .main-tab > .icon { display: none; }
 }
+@media (max-width: 480px) { .autohide-menu .main-tab { padding-inline: 2px; } }
 /* Og her rekker den ikke en gang ved siden av ✕ uten at «Oppskrifter» kappes:
    da får bryteren linjen under for seg selv. */
-@media (max-width: 370px) {
-  .autohide-menu .main-tab { padding-inline: 2px; }
+@media (max-width: 385px) {
   .autohide-menu .topbar-row-tabs { padding-inline: 0; min-height: 0; margin-top: calc(var(--menu-btn) + var(--topbar-gap)); }
 }
 @media (prefers-reduced-motion: reduce) {

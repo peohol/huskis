@@ -46,7 +46,10 @@
     return DEFAULT_SCALE;
   }
 
-  var scale = normalizeScale(read(SCALE_KEY));
+  // En nettleser uten `zoom` ville fått koordinatene omregnet uten at noe var
+  // skalert. Der er appen alltid 100 %.
+  var canScale = !!(window.CSS && CSS.supports && CSS.supports('zoom', '0.5'));
+  var scale = canScale ? normalizeScale(read(SCALE_KEY)) : DEFAULT_SCALE;
   var autoHide = read(AUTOHIDE_KEY) === '1';
 
   /* ---------- Koordinatlaget ----------
@@ -79,14 +82,16 @@
       return z === 1 ? native.apply(this, arguments) : wrap.call(this, native, arguments);
     };
   }
-  function toApp(v) { return v / z; }
-  /* Rektangler rundes til 1/1024 px. Nettleserens egne er brøker med toer-potens
-     i nevneren, så `x + width` og arealer er eksakte, og dnd-kit sammenligner dem
-     med `===`. En delt verdi med full desimalhale ville aldri vært lik. */
-  function snap(v) { return Math.round(v / rectZ * 1024) / 1024; }
-  function rectToApp(r) {
-    return rectZ === 1 ? r : new DOMRect(snap(r.x), snap(r.y), snap(r.width), snap(r.height));
+  /* Alt rundes til 1/1024 px. Nettleserens egne mål er brøker med toer-potens i
+     nevneren, så summer og arealer er eksakte, og dnd-kit sammenligner dem med
+     `===`. En delt verdi med full desimalhale ville aldri vært lik. Rektangler
+     rundes i KANTENE, så to som deler kant (raden og vinduet) fortsatt gjør det. */
+  function toApp(v, by) { return Math.round(v / (by || z) * 1024) / 1024; }
+  function rectBy(r, by) {
+    var x = toApp(r.left, by), y = toApp(r.top, by);
+    return new DOMRect(x, y, toApp(r.right, by) - x, toApp(r.bottom, by) - y);
   }
+  function rectToApp(r) { return rectZ === 1 ? r : rectBy(r, rectZ); }
   function pointToScreen(native, args) {
     return native.call(this, args[0] * z, args[1] * z);
   }
@@ -117,7 +122,12 @@
     ['innerWidth', 'innerHeight', 'scrollX', 'scrollY', 'pageXOffset', 'pageYOffset'].forEach(function (n) {
       patchGetter(window, n, toApp);
     });
-    ['scrollTo', 'scroll', 'scrollBy'].forEach(function (n) { patchMethod(window, n, scrollToScreen); });
+    ['scrollTo', 'scroll', 'scrollBy'].forEach(function (n) {
+      patchMethod(window, n, scrollToScreen);
+      patchMethod(Element.prototype, n, function (native, args) {
+        return this === root ? scrollToScreen.call(this, native, args) : native.apply(this, args);
+      });
+    });
     /* Rot-elementet er siden selv: dets egne mål er skjermens. Alle andre
        elementer svarer allerede i appens piksler. */
     ['clientWidth', 'clientHeight', 'scrollWidth', 'scrollHeight', 'scrollTop', 'scrollLeft'].forEach(function (n) {
@@ -158,7 +168,7 @@
         patchGetter(IntersectionObserverEntry.prototype, n, rectToApp);
       });
       patchGetter(IntersectionObserverEntry.prototype, 'rootBounds', function (r) {
-        return r && new DOMRect(toApp(r.x), toApp(r.y), toApp(r.width), toApp(r.height));
+        return r && rectBy(r, z);
       });
     }
   }
@@ -229,7 +239,7 @@
      appen, og `resize` er signalet alt som måler allerede lytter på — det er
      også det nettleserens egen sidezoom sender. */
   function setScale(v) {
-    var next = normalizeScale(v);
+    var next = canScale ? normalizeScale(v) : DEFAULT_SCALE;
     if (next === scale) return true;
     var y = window.scrollY;
     scale = next;
@@ -256,6 +266,7 @@
     DEFAULT_SCALE: DEFAULT_SCALE,
     SCALE_KEY: SCALE_KEY,
     AUTOHIDE_KEY: AUTOHIDE_KEY,
+    canScale: canScale,
     scale: function () { return scale; },
     setScale: setScale,
     // Trinnet over/under dagens, eller null ved grensen.

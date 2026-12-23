@@ -195,7 +195,19 @@ async function desktop(b) {
     }));
     log(`8: ${s} %: IntersectionObserver svarer i samme koordinater som DOM-en`,
       io[0] === io[1] && io[0] === io[2] && io[3] === io[4], io);
-    await p.evaluate(() => window.scrollTo(0, 0));
+    // Autorullingen i dnd-kit spør siden hva som ligger under pekeren.
+    const [treff, rull] = await p.evaluate(() => {
+      const el = document.querySelector('#board .item[data-id="I0-2"]');
+      const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.bottom - 3;
+      const inni = (e) => !!e && el.contains(e);
+      const ut = [inni(document.elementFromPoint(x, y)) && inni(document.elementsFromPoint(x, y)[0])];
+      document.documentElement.scrollTo(0, 60);
+      ut.push(Math.round(window.scrollY));
+      window.scrollTo(0, 0);
+      return ut;
+    });
+    log(`8: ${s} %: elementFromPoint treffer det som står der`, treff);
+    log(`8: ${s} %: rulling på <html> er i samme mål som på vinduet`, rull === 60, rull);
     const knapp = await F.box(p, '#board .card[data-id="L0"] .item[data-id="I0-2"] .item-cog');
     await p.locator('#board .item[data-id="I0-2"] .item-cog').click();
     await p.waitForTimeout(150);
@@ -248,6 +260,16 @@ async function desktop(b) {
 
 /* 11 */
 async function trangest(b) {
+  // Uten støtte for `zoom` skal INGENTING regnes om, og valget er borte.
+  const u = await F.open(b, { viewport: { width: 390, height: 780 }, mobile: true, settings: { 'huskis-scale': '80' },
+    init: () => { const n = CSS.supports; CSS.supports = (...a) => a[0] !== 'zoom' && n.apply(CSS, a); } });
+  await F.openAppearance(u);
+  log('11: uten støtte for skalering er appen 100 %, uendret og uten valget', await u.evaluate(() =>
+    HUSKIS_DISPLAY.scale() === 100 && innerWidth === 390 && !document.documentElement.style.zoom &&
+    /native code/.test(document.elementFromPoint)) && !(await u.locator('#scale-setting').isVisible()) &&
+    await u.locator('#autohide-toggle').isVisible());
+  await u.context().close();
+
   const p = await F.open(b, { viewport: { width: 320, height: 640 }, mobile: true, settings: { 'huskis-scale': '130' } });
   await p.locator('#board .item[data-id="I0-3"] .item-cog').click();
   const meny = await F.box(p, '#obj-menu-panel');

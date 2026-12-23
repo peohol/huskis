@@ -36,13 +36,20 @@ const MOBILE = { width: 390, height: 780 };
 const ON = { 'huskis-autohide-menu': '1' };
 const ANIM = 260;                       // 180 ms overgang + margin (animasjonsfysikk)
 
+// Overgangen ferdig: varigheten, og så til nettleseren selv sier at ingenting
+// beveger seg — på en travel maskin kan den siste rammen komme senere.
+const ro = async (p) => {
+  await p.waitForTimeout(ANIM);
+  await p.waitForFunction(() => ['topbar', 'corner-controls'].every((id) =>
+    !document.getElementById(id).getAnimations().length), null, { polling: 30 });
+};
 const shown = (p) => p.evaluate(() => {
   const cs = getComputedStyle(document.getElementById('topbar'));
   return cs.visibility === 'visible' && cs.display !== 'none';
 });
 const isOpen = (p) => p.evaluate(() => document.getElementById('menu-toggle').getAttribute('aria-expanded') === 'true');
 const toggle = (p) => p.locator('#menu-toggle');
-const openMenu = async (p) => { await toggle(p).click(); await p.waitForTimeout(ANIM); };
+const openMenu = async (p) => { await toggle(p).click(); await ro(p); };
 const scrollY = (p) => p.evaluate(() => window.scrollY);
 const overlap = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 
@@ -57,7 +64,7 @@ async function basics(b) {
   /* 9: slås på fra modalen */
   await F.openAppearance(p);
   await p.locator('#autohide-toggle').click();
-  await p.waitForTimeout(ANIM);
+  await ro(p);
   log('9: skjulingen virker med en gang, og modalen står åpen',
     !(await shown(p)) && await p.locator('#account-modal').isVisible());
   log('9: størrelsen er urørt', await p.evaluate(() => HUSKIS_DISPLAY.scale()) === 100);
@@ -98,7 +105,7 @@ async function basics(b) {
   await openMenu(p);
   const punkt = await F.at(p, '#board .item[data-id="I1-1"] .item-check');
   await p.touchscreen.tap(punkt.x, punkt.y);
-  await p.waitForTimeout(ANIM);
+  await ro(p);
   const gjort = () => p.evaluate(() => !!__huskis.state.universes[0].groups[0].cards.find((c) => c.id === 'L1').items.find((i) => i.id === 'I1-1').done);
   log('4: trykk utenfor lukker uten å krysse av det under', !(await shown(p)) && !(await gjort()));
   const punkt2 = await F.at(p, '#board .item[data-id="I1-1"] .item-check');
@@ -108,10 +115,10 @@ async function basics(b) {
   await G.touchStart(p, 180, 600);
   for (let y = 580; y > 460; y -= 20) await G.touchMove(p, 180, y);
   await G.touchEnd(p);
-  await p.waitForTimeout(ANIM);
+  await ro(p);
   log('4: rulling lukker', !(await shown(p)));
   await p.evaluate(() => window.scrollTo(0, 0));
-  await p.waitForTimeout(ANIM);               // fraværsbevis
+  await ro(p);               // fraværsbevis
   log('4: rulling oppover åpner den ikke', !(await shown(p)));
   await openMenu(p);
   await p.keyboard.press('Escape');
@@ -132,27 +139,64 @@ async function basics(b) {
   for (const tab of ['notes', 'recipes', 'lists']) {
     await openMenu(p);
     await p.locator('#tab-' + tab).click();
-    await p.waitForTimeout(ANIM);
+    await ro(p);
     log(`4: bytte til ${tab} lukker`, !(await shown(p)) && await p.evaluate((t) => localStorage.getItem('huskis-tab') === t, tab));
   }
   await openMenu(p);
   await p.locator('#add-card-btn').click();
-  await p.waitForTimeout(ANIM);
+  await ro(p);
   const felt = await p.evaluate(() => { const a = document.activeElement; return { edit: a.classList.contains('edit-input'), y: a.getBoundingClientRect().top }; });
   log('4: «＋ Liste» lukker og gir navnefeltet fokus', !(await shown(p)) && felt.edit, felt);
 
   /* 6 */
   await p.locator('#board .edit-input').fill('Halvskrevet navn');
-  await p.evaluate(() => { document.documentElement.classList.contains('menu-open') || document.getElementById('menu-toggle').click(); });
-  await p.evaluate(() => document.getElementById('menu-toggle').click());
+  // Ekte trykk: et `click()` fra skriptet flytter aldri fokus, og beviser ingenting.
+  await toggle(p).tap();
+  await ro(p);
+  const redigerer = await p.evaluate(() => document.activeElement.classList.contains('edit-input'));
+  log('6: et trykk på ≡ åpner menyen uten å avslutte redigeringen', redigerer && await isOpen(p));
+  await toggle(p).tap();
+  await ro(p);
   log('6: feltet og teksten står etter åpning og lukking',
     await p.evaluate(() => { const a = document.activeElement; return a.classList.contains('edit-input') && a.value; }) === 'Halvskrevet navn');
   await p.keyboard.press('Enter');
   log('6: navnet er lagret', await p.evaluate(() => __huskis.state.universes[0].groups[0].cards.some((c) => c.title === 'Halvskrevet navn')));
 
+  /* 4: piltastene bytter fane uten noe klikk — og fra toppen heller ingen rulling. */
+  await p.evaluate(() => window.scrollTo(0, 0));
+  await ro(p);
+  await openMenu(p);
+  await p.locator('#tab-lists').focus();
+  await p.keyboard.press('ArrowRight');
+  await ro(p);
+  log('4: fanebytte med piltast lukker', !(await isOpen(p)) && await p.evaluate(() => localStorage.getItem('huskis-tab')) === 'notes');
+  await p.evaluate(() => document.getElementById('tab-lists').click());
+
+  /* 5: et mål i den skjulte menyen kan ikke ta fokus — da får ≡ det. */
+  await p.evaluate(() => __huskis.navigateToObject({ type: 'group', id: 'GRP0' }));
+  await ro(p);
+  log('5: navigering til en mappe setter fokus på ≡', await p.evaluate(() => document.activeElement.id) === 'menu-toggle');
+
+  /* 3: fanenes navn står helt ut, også den aktive (som er fetere). */
+  const kuttet = [];
+  for (const [bredde, skala] of [[320, 100], [360, 100], [375, 100], [384, 100], [390, 100], [412, 100], [412, 110], [430, 110], [360, 80]]) {
+    await p.setViewportSize({ width: bredde, height: 780 });
+    await p.evaluate((v) => HUSKIS_DISPLAY.setScale(v), skala);
+    kuttet.push(...await p.evaluate((navn) => [...document.querySelectorAll('.main-tab')].flatMap((t) => {
+      const var_ = t.classList.contains('is-active');
+      const e = t.querySelector('span');
+      const ut = [false, true].filter((on) => { t.classList.toggle('is-active', on); return e.scrollWidth > e.clientWidth; });
+      t.classList.toggle('is-active', var_);
+      return ut.map((on) => [navn, e.textContent, on].join(' '));
+    }), bredde + '@' + skala));
+  }
+  log('3: ingen fane kuttes på vanlige telefonbredder', kuttet.length === 0, kuttet);
+  await p.setViewportSize(MOBILE);
+  await p.evaluate(() => HUSKIS_DISPLAY.setScale(100));
+
   /* 7 */
   const prikk = () => p.locator('.menu-toggle-dot').isVisible();
-  await p.waitForTimeout(ANIM);
+  await ro(p);
   log('7: ingen prikk uten noe nytt', !(await prikk()));
   // Merkene males også av appens egen synk, så tilstanden settes og måles i
   // samme runde — ellers kan en bakgrunnsrunde slukke merket imellom.
@@ -173,10 +217,10 @@ async function basics(b) {
 
   /* 10 */
   await p.evaluate(() => __huskis.tour.start());
-  await p.waitForTimeout(ANIM);
+  await ro(p);
   log('10: demonstrasjonen har menyen fast framme', await shown(p) && !(await toggle(p).isVisible()));
   await p.evaluate(() => __huskis.tour.skipAll());
-  await p.waitForTimeout(ANIM);
+  await ro(p);
   log('10: … og den skjules igjen etterpå', !(await shown(p)) && await toggle(p).isVisible());
   await p.reload();
   await p.waitForFunction(() => window.__huskis && __huskis.authUser && __huskis.lastMy, null, { polling: 100 });
@@ -208,16 +252,26 @@ async function drag(b, touch, scale) {
   const slutt = async () => {
     await G.drop(p, undefined, touch);
     await p.waitForFunction(() => !document.querySelector('[data-dnd-dragging]'));
-    await p.waitForTimeout(ANIM);
+    await ro(p);
   };
 
   // Lista holdes øverst → menyen → slipp på navigasjonsknappen.
   await loft('#board .card[data-id="L1"] .card-title');
   log(`8: ${navn}: løftet alene åpner ikke menyen`, !(await shown(p)));
+  // Pausen måles i siden selv: fra pekeren er øverst til menyen åpner seg.
+  await p.evaluate(() => {
+    const reach = document.getElementById('menu-toggle').getBoundingClientRect().bottom;
+    window.addEventListener('pointermove', (e) => { if (e.clientY <= reach && !window.__topp) window.__topp = performance.now(); }, true);
+    new MutationObserver(() => {
+      if (document.documentElement.classList.contains('menu-open') && !window.__apen) window.__apen = performance.now();
+    }).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+  });
   await G.travel(p, async () => ({ x: 150, y: 20 }), touch);
   await p.waitForFunction(() => document.documentElement.classList.contains('menu-open'), null, { timeout: 3000, polling: 50 }).catch(() => {});
   log(`8: ${navn}: lista holdt øverst åpner menyen, og draget lever`,
     await shown(p) && await p.locator('[data-dnd-dragging]').count() === 1);
+  const pause = await p.evaluate(() => window.__apen - window.__topp);
+  log(`8: ${navn}: … først etter en pause, så den som farer forbi ikke åpner den`, pause >= 150, Math.round(pause));
   await G.travel(p, () => F.at(p, '#nav-crumb'), touch);
   await p.waitForTimeout(100);
   log(`8: ${navn}: navigasjonsknappen markeres`, await p.evaluate(() => document.getElementById('nav-crumb').classList.contains('drop-target')));
@@ -258,10 +312,12 @@ async function drag(b, touch, scale) {
   await p.evaluate(() => { __huskis.state.universes[0].groups.length = 1; });
   await korte();
   await loft('#board .card[data-id="L1"] .card-title');
+  await G.travel(p, { x: 150, y: 20 }, touch);
+  await p.waitForTimeout(400);                 // fraværsbevis: her åpnes den ellers
+  const lukket = !(await shown(p));
   await G.travel(p, () => F.at(p, '#nav-crumb'), touch);
-  await p.waitForTimeout(400);                 // fraværsbevis
   log(`8: ${navn}: uten en annen mappe åpnes den ikke, og det skjulte målet er dødt`,
-    !(await shown(p)) && !(await p.evaluate(() => document.getElementById('nav-crumb').classList.contains('drop-target'))));
+    lukket && !(await shown(p)) && !(await p.evaluate(() => document.getElementById('nav-crumb').classList.contains('drop-target'))));
   await slutt();
   const orden = await p.evaluate(() => __huskis.state.universes[0].groups[0].cards.slice().sort((x, y) => x.pos - y.pos).map((c) => c.id));
   log(`8: ${navn}: slippet øverst er et vanlig slipp (lista ble den første)`, orden[0] === 'L1', orden);
@@ -285,10 +341,10 @@ async function safeArea(b) {
   await p.locator('#tab-notes').click();
   await p.evaluate(() => { __huskis.addNoteProject(); __huskis.addNote(); });
   await p.locator('#note-editor').waitFor({ state: 'visible' });
-  await p.waitForTimeout(ANIM);
+  await ro(p);
   log('10: ingen ≡ over fullskjermsredigeringen', !(await toggle(p).isVisible()) && !(await shown(p)));
   await p.evaluate(() => __huskis.closeNoteEditor());
-  await p.waitForTimeout(ANIM);
+  await ro(p);
   log('10: … og den er tilbake når notatet lukkes', await toggle(p).isVisible() && !(await shown(p)));
   log('ingen JS-feil (sikker sone)', p.errs.length === 0, p.errs);
   await p.context().close();

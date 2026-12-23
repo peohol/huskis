@@ -43,6 +43,8 @@ kode over, også dnd-kit i `vendor/`, ser ett system.
   annen, så standardbrukeren kjører på nettleserens egne funksjoner.
 - **Et bytte sender `resize`**, som nettleserens zoom gjør. Det som må måles på nytt
   når vinduet endrer seg, måles dermed på nytt her også.
+- **Uten støtte for `zoom` i nettleseren** er appen alltid 100 %, og valget vises ikke
+  (`canScale`).
 - Eldre motorer deler selv `getBoundingClientRect` på zoomen. Det MÅLES med et
   prøveelement, ikke gjettes av nettlesernavnet.
 

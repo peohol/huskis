@@ -23,12 +23,13 @@ function finish() {
   process.exit(ok === results.length ? 0 : 1);
 }
 
-async function open(browser, { viewport, mobile = false, settings = {}, context = {} }) {
+async function open(browser, { viewport, mobile = false, settings = {}, context = {}, init }) {
   const ctx = await browser.newContext(Object.assign(
     { viewport, isMobile: mobile, hasTouch: mobile, reducedMotion: 'no-preference' }, context));
   await ctx.addInitScript((s) => {
     for (const k in s) if (localStorage.getItem(k) === null) localStorage.setItem(k, s[k]);
   }, settings);
+  if (init) await ctx.addInitScript(init);
   const p = await ctx.newPage();
   p.errs = [];
   p.on('pageerror', (e) => p.errs.push(e.message));
@@ -76,7 +77,16 @@ async function seed(p) {
 }
 
 // Boksen i skjermpiksler, og midtpunktet av den.
-const box = (p, sel) => p.locator(sel).first().boundingBox();
+// En bakgrunnssynk kan bygge brettet på nytt mellom oppslaget og målingen; da er
+// noden borte (null), og den nye måles i stedet.
+async function box(p, sel) {
+  for (let i = 0; i < 40; i++) {
+    const b = await p.locator(sel).first().boundingBox();
+    if (b) return b;
+    await p.waitForTimeout(50);
+  }
+  throw new Error('fant ikke noe synlig å måle: ' + sel);
+}
 async function at(p, sel) {
   const b = await box(p, sel);
   return { x: b.x + b.width / 2, y: b.y + b.height / 2 };

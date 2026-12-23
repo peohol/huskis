@@ -1056,7 +1056,7 @@
     try { el = document.querySelector(focusIntent); } catch (e) { focusIntent = null; return; }
     if (!el) return;
     focusIntent = null;
-    try { el.focus(); } catch (e) { /* noden kan ha rukket å forsvinne */ }
+    try { reachable(el).focus(); } catch (e) { /* noden kan ha rukket å forsvinne */ }
   }
   // En selektor som finner IGJEN det fokuserte elementet etter at board-et eller
   // nav-modalen er bygget på nytt. Ikke bare tastaturflyttinger river ned DOM-en:
@@ -1170,9 +1170,7 @@
       if (!back) return false;
       let el = back.el && back.el.isConnected ? back.el : null;
       if (!el && back.sel) { try { el = document.querySelector(back.sel); } catch (e) { el = null; } }
-      // Knappen som åpnet laget kan ligge i den skjulte toppmenyen: da er ≡
-      // stedet man kom fra.
-      if (el && inTopMenu(el) && !topMenuShown()) el = menuToggleBtn;
+      el = reachable(el);     // knappen som åpnet laget kan ligge i den skjulte menyen
       if (!el || !isRendered(el)) return false;
       try { el.focus(); } catch (e) { return false; }
       return true;
@@ -6889,6 +6887,9 @@
   // Står toppmenyen på skjermen — fast, eller foldet ut?
   function topMenuShown() { return !DISPLAY.autoHideActive() || menuIsOpen(); }
   const inTopMenu = (el) => !!el && (topbarEl.contains(el) || cornerControls.contains(el));
+  // Stedet fokus kan stå: en knapp i den skjulte menyen kan ikke få det, så da
+  // er ≡ — veien til den — svaret.
+  const reachable = (el) => (inTopMenu(el) && !topMenuShown() ? menuToggleBtn : el);
 
   let menuOpenedAtY = 0;
   function setMenuOpen(open) {
@@ -6910,6 +6911,12 @@
     menuToggleBtn.title = label;
   }
   menuToggleBtn.addEventListener('click', () => setMenuOpen(!menuIsOpen()));
+  // Et trykk flytter ellers fokus hit, og et felt som mister fokus er ferdig
+  // redigert. Å se i menyen skal ikke avslutte det man skriver.
+  menuToggleBtn.addEventListener('mousedown', (ev) => {
+    const a = document.activeElement;
+    if (a && a.matches('input, textarea, [contenteditable="true"]')) ev.preventDefault();
+  });
   /* Et gjennomført valg i menyen lukker den. Lytteren står på dokumentet i
      boblefasen, altså ETTER knappens egen: det den åpnet (en modal, et
      navnefelt) er alt på plass, og menyen er bare veien dit. */
@@ -10684,7 +10691,7 @@
     if (!selector) return;
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
-        const el = document.querySelector(selector);
+        const el = reachable(document.querySelector(selector));
         if (!el) return;
         // preventScroll: rullingen under bestemmer selv hvor målet havner.
         try { el.focus({ preventScroll: true }); } catch (e) { /* ikke fokuserbart */ }
@@ -30015,6 +30022,9 @@
   const scaleUpBtn = document.getElementById('scale-up');
   const scaleValueBtn = document.getElementById('scale-value');
   const autoHideToggle = document.getElementById('autohide-toggle');
+  // Uten støtte for skalering i nettleseren er valget en knapp som ikke gjør noe.
+  document.getElementById('scale-setting').hidden = !DISPLAY.canScale;
+  document.getElementById('scale-hint').hidden = !DISPLAY.canScale;
   function paintDisplay() {
     const n = DISPLAY.scale();
     scaleValueBtn.textContent = tr('display.scaleValue', { n });
