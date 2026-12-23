@@ -103,6 +103,10 @@
        app.js, rekker skjermen å blinke hvitt før den blir mørk. Fila er noen
        få hundre byte fra samme opphav. Se docs/mork-drakt.md. -->
   <script src="theme.js"></script>
+  <!-- VISNINGSSTØRRELSE OG SKJULT TOPPMENY — samme grunn, samme plass: begge
+       avgjør layouten. Må stå ETTER stilarket (den skalerer mediespørringene i
+       det) og før alt som måler. Se docs/visning.md. -->
+  <script src="display.js"></script>
 </head>
 <!-- `no-auth` STÅR HER, FRA FØRSTE MALING — ikke først når app.js har kjørt.
      Klassen skjuler alt app-innhold (regelen i styles.css: .topbar, .app-main,
@@ -117,6 +121,18 @@
      bruker: gaten feiler LUKKET om noe skulle gå galt underveis.
      Se docs/accounts.md, «Den låste oppstarten». -->
 <body class="locked no-auth">
+  <!-- ≡/✕: åpner og lukker toppmenyen når den skjules automatisk (Konto →
+       Utseende). Den er ÉN knapp på ETT sted i begge tilstander, så den som
+       åpnet menyen har lukkeknappen under fingeren. Finnes ikke i layouten når
+       innstillingen er av. Se docs/menus.md («Automatisk skjult toppmeny»). -->
+  <button class="corner-btn menu-toggle" id="menu-toggle" type="button"
+          data-i18n-title="topmenu.name" data-i18n-aria-label="topmenu.name"
+          aria-expanded="false" aria-controls="topbar corner-controls">
+    <svg class="icon menu-toggle-open" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 7h15"></path><path d="M4.5 12h15"></path><path d="M4.5 17h15"></path></svg>
+    <svg class="icon menu-toggle-close" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 6.5 17.5 17.5"></path><path d="M17.5 6.5 6.5 17.5"></path></svg>
+    <span class="menu-toggle-dot" aria-hidden="true"></span>
+  </button>
+
   <!-- Toppkontrollene: ÉN responsiv gruppe fast i øvre høyre hjørne av
        VIEWPORTET, utenfor toppmenyens flyt. Knappene ligger i DOM-rekkefølge
        venstre → høyre og får plassen sin av flex — ingen av dem kjenner
@@ -464,7 +480,7 @@
           <hr class="menu-divider" />
         </section>
 
-        <!-- Trekkspillet: tre skuffer, kun ÉN åpen om gangen (app.js →
+        <!-- Trekkspillet: skuffer, kun ÉN åpen om gangen (app.js →
              «Konto-modalens trekkspill»). Vinklene speiler ICONS.chevron. -->
         <div class="menu-acc" id="account-acc">
           <!-- 1. Kontoopplysningene: bilde, navn, e-post (med varselvalget) og
@@ -558,7 +574,39 @@
             </div>
           </section>
 
-          <!-- 2. Tips: demonstrasjonen og tastatursnarveiene — det man går hit
+          <!-- 2. Utseende: valgene som gjelder DENNE enheten (docs/visning.md). -->
+          <section class="menu-acc-group">
+            <button class="menu-acc-head" id="acc-display-head" type="button"
+                    aria-expanded="false" aria-controls="acc-display" data-acc-head="display">
+              <span class="menu-acc-icon" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5" fill="#ffffff"></rect><path d="M3 9V6.5A2.5 2.5 0 0 1 5.5 4h13A2.5 2.5 0 0 1 21 6.5V9Z" fill="#9db3d9"></path><path d="M6.5 13h11"></path><path d="M6.5 16.5h7"></path></svg></span>
+              <span class="menu-acc-label" data-i18n="display.section">Utseende</span>
+              <span class="menu-acc-chev" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 5.5 16 12l-6.5 6.5"></path></svg></span>
+            </button>
+            <div class="menu-acc-sub is-closed" id="acc-display" data-acc="display"
+                 role="region" aria-labelledby="acc-display-head" inert>
+              <div class="menu-acc-body">
+                <p class="device-lead" data-i18n="display.lead">Gjelder bare på denne enheten.</p>
+                <div class="menu-setting menu-setting-wrap">
+                  <span class="menu-setting-label" id="scale-label" data-i18n="display.scale">Visningsstørrelse</span>
+                  <div class="stepper" role="group" aria-labelledby="scale-label">
+                    <button type="button" id="scale-down" data-i18n-title="display.smaller" data-i18n-aria-label="display.smaller"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 12h15"></path></svg></button>
+                    <button type="button" class="stepper-value" id="scale-value">100 %</button>
+                    <button type="button" id="scale-up" data-i18n-title="display.larger" data-i18n-aria-label="display.larger"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4.5v15"></path><path d="M4.5 12h15"></path></svg></button>
+                  </div>
+                </div>
+                <p class="device-lead" data-i18n="display.scaleHint">Trykk på prosenten for å gå tilbake til 100 %.</p>
+                <div class="menu-setting">
+                  <span class="menu-setting-label" id="autohide-label" data-i18n="display.autoHide">Skjul toppmenyen automatisk</span>
+                  <button class="toggle-switch" id="autohide-toggle" type="button" role="switch" aria-checked="false" aria-labelledby="autohide-label" aria-describedby="autohide-hint">
+                    <span class="toggle-knob" aria-hidden="true"></span>
+                  </button>
+                </div>
+                <p class="device-lead" id="autohide-hint" data-i18n="display.autoHideHint">Åpne menyen med ≡ øverst til høyre.</p>
+              </div>
+            </div>
+          </section>
+
+          <!-- 3. Tips: demonstrasjonen og tastatursnarveiene — det man går hit
                for å LÆRE, ikke for å endre. -->
           <section class="menu-acc-group">
             <button class="menu-acc-head" id="acc-tips-head" type="button"
@@ -606,7 +654,7 @@
             </div>
           </section>
 
-          <!-- 3. Enheter og økter: hvor kontoen er innlogget, og hvilke
+          <!-- 4. Enheter og økter: hvor kontoen er innlogget, og hvilke
                nettlesere som mottar varsler. To seksjoner, fordi det er to
                ulike ting — se docs/accounts.md. Listene fylles av app.js når
                skuffen åpnes. -->
@@ -652,7 +700,7 @@
             </div>
           </section>
 
-          <!-- 4. KI-assistenter: ChatGPT, Claude og andre som er koblet til
+          <!-- 5. KI-assistenter: ChatGPT, Claude og andre som er koblet til
                Huskis over MCP (docs/mcp.md). Adressen å lime inn, tilkoblingene
                med fullmakter og avgrensning, standardplasseringene og det
                assistentene har gjort — med angring. Fylles av app.js når
@@ -730,7 +778,7 @@
             </div>
           </section>
 
-          <!-- 5. Å forlate kontoen: utlogging (gul: reversibel) og kontosletting
+          <!-- 6. Å forlate kontoen: utlogging (gul: reversibel) og kontosletting
                (rød: endelig) i hver sin ende av samme rad — like lette å finne,
                umulige å forveksle. Bak en lukket skuff treffes ingen av dem ved
                et uhell på vei til noe annet. -->

@@ -78,7 +78,7 @@ To ting relayouten IKKE gjør:
 
 ## Luft
 
-**Ett tall, `--board-gap` (`clamp(12px, 4vw, 40px)`), styrer ALL luft i board-et**
+**Ett tall, `--board-gap` (`clamp(12px, 4 * var(--vw), 40px)`), styrer ALL luft i board-et**
 — venstre/høyre-padding på `.app-main`, kolonne-gap (`.board`s `gap`), og
 kort-til-kort-avstand (`.card`s `margin-bottom`). Samme variabel overalt → luften
 er alltid identisk, uansett viewport-bredde (verdien er responsiv, men leses fra
@@ -127,7 +127,12 @@ At det MÅLES er det som gjør at klaringen tåler at chromet selv vokser med de
 sikre sonen (`--safe-top`, se [`design-system.md`](design-system.md)) eller med
 en knapp til i hjørnet: det er ett tall, og det er alltid det faktiske.
 
-`--board-pad-top` er samtidig sidens `scroll-padding-top`. En rulling som skal
+**Skjules toppmenyen automatisk** ([`menus.md`](menus.md)), er klaringen bare den
+sikre sonen + `--board-gap`, enten menyen er foldet ut eller ikke. Rulling som skal
+ta noe fram må likevel gå klar av ≡, så `scroll-padding-top` har da sitt eget tall
+(`--scroll-pad-top`). Kolonnebudsjettet regner med den frigjorte høyden.
+
+`--board-pad-top` er ellers samtidig sidens `scroll-padding-top`. En rulling som skal
 «ta noe fram» — nettleserens egen rulling når et navnefelt får fokus, og den
 skjermtastaturet utløser når det krymper viewportet — vet ellers ikke at det
 faste panelet dekker toppen, og kan legge feltet rett under det. Paddingen må

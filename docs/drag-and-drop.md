@@ -1683,6 +1683,15 @@ rekkefølgen på board-et, som draget kan ha rukket å endre på veien opp.
 `moveCardToGroup` slår opp det LEVENDE kortet på id — en synk-rebuild kan ha
 byttet ut objektet mens velgeren sto åpen.
 
+**Skjules toppmenyen automatisk** ([`menus.md`](menus.md)), foldes den ut når lista
+holdes øverst på skjermen (ned til underkanten av ≡) i 180 ms, og inn igjen når
+pekeren trekkes 48 px under panelet eller lista slippes. Pausen skiller den som sikter
+på menyen fra den som ruller oppover. Mens menyen er skjult er sonen avskrudd
+(`disabled` på droppable-en), så et slipp øverst er et vanlig slipp. Har området
+ingen annen mappe, åpnes den ikke. Posisjonen leses av `event.to`:
+`position.current` skrives først ETTER `dragmove`, og en finger i ro sender ingen
+ny hendelse. `tests/autohide-menu.test.js` (8).
+
 Velgeren viser mappene i det AKTIVE området der man faktisk kan opprette lister
 (`cap(g, 'createList')`; mappekategorier er overskrifter og listes ikke). Vil man
 flytte lista lenger — til en mappe i et annet område — flytter man i stedet MAPPEN

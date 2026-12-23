@@ -23,6 +23,7 @@ kontrollen, sammenslåingen og når eieren må spørres — står i
 | [sprak.md](sprak.md) | språkvalget (norsk/engelsk): hvor det lagres, hvem som vinner, ordboken i `i18n.js`, hvordan en tekst kommer inn i UI-et, og hvilket språk e-postene får | **ja** — språkmodellen |
 | [design-system.md](design-system.md) | `styles.css`, nye knapper/kontroller, delte klasser, toast, modaler, animasjon | **ja** — designsystemet |
 | [mork-drakt.md](mork-drakt.md) | lys/mørk drakt: hvor valget lagres, `theme.js` i `<head>`, de to token-familiene, ikonfargene, og hvordan palettens L-sett speiles | **ja** — draktmodellen |
+| [visning.md](visning.md) | Konto → Utseende: visningsstørrelsen (70–130 %), `display.js` og koordinatlaget, `--vw`/`--vh`/`--dvh`, hva som er enhetens egne visningsvalg | **ja** — visningsstørrelsen |
 | [tilgjengelighet.md](tilgjengelighet.md) | kontrastkravene og fargekontrakten, `aria-label` på ikonknapper, tastatursnarveiene (sortering/flytting/omdøping), fokus i modaler og etter sletting, berøringsflater, de manuelle kontrollpunktene | **ja** — WCAG-kravene |
 | [introduksjon.md](introduksjon.md) | demonstrasjonen etter første innlogging, simuleringen den kjører i, stegene, «Vis på nytt», de kontekstuelle tipsene om avanserte gester | **ja** — førstegangsopplevelsen |
 | [menus.md](menus.md) | toppmenyen, toppkontrollene (varsler/kalender/søk/idéer/drakt/konto), navigasjonsmodalen (områder + mapper), konto-modalen og **objektmenyen** på alle seks nivåene | **ja** — navigasjon og menyer |

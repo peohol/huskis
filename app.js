@@ -46,6 +46,10 @@
      (paletten speiler L-en, se colorForIndex), og å male board-et på nytt når
      drakten skifter. Autoritativt: docs/mork-drakt.md. */
   const THEME = window.HUSKIS_THEME;
+  /* Visningsstørrelsen og den skjulte toppmenyen (display.js, også i <head>).
+     Koordinater trenger ingen omregning her: display.js sørger for at alt som
+     leses av DOM-en er i appens egne piksler (docs/visning.md). */
+  const DISPLAY = window.HUSKIS_DISPLAY;
 
   /* ---------------- Konstanter ---------------- */
   const STORAGE_KEY = 'mine-lister-v1';
@@ -879,6 +883,7 @@
   // åpner. `authThemeToggleBtn` er den SAMME draktknappen, bare inline på
   // innloggingsskjermen — se paintThemeToggle().
   const cornerControls = document.getElementById('corner-controls');
+  const menuToggleBtn = document.getElementById('menu-toggle');
   const themeToggleBtn = document.getElementById('theme-toggle-btn');
   const authThemeToggleBtn = document.getElementById('auth-theme-toggle-btn');
   const accountBtn = document.getElementById('account-btn');
@@ -1105,6 +1110,8 @@
     return [].slice.call(root.querySelectorAll(FOCUSABLE))
       .filter((el) => !el.closest('[hidden], [inert]') && el.offsetParent !== null);
   }
+  // Tegnes elementet? (`offsetParent` er alltid null for `position: fixed`.)
+  const isRendered = (el) => el.getClientRects().length > 0;
   const overlayStack = [];              // åpne overlayer, nederst → øverst
   // overlay → { el, sel }: både selve noden OG en selektor som finner den igjen.
   // Selektoren er nødvendig fordi lukkingen ofte re-rendrer board-et (en endret
@@ -1163,7 +1170,10 @@
       if (!back) return false;
       let el = back.el && back.el.isConnected ? back.el : null;
       if (!el && back.sel) { try { el = document.querySelector(back.sel); } catch (e) { el = null; } }
-      if (!el || !el.offsetParent) return false;
+      // Knappen som åpnet laget kan ligge i den skjulte toppmenyen: da er ≡
+      // stedet man kom fra.
+      if (el && inTopMenu(el) && !topMenuShown()) el = menuToggleBtn;
+      if (!el || !isRendered(el)) return false;
       try { el.focus(); } catch (e) { return false; }
       return true;
     };
@@ -1876,7 +1886,7 @@
     // linja (safeInsets() er null i en nettleser).
     const vh = window.innerHeight || document.documentElement.clientHeight || 0;
     const screen = Math.max(BOARD_COL_MIN_H,
-      Math.round(vh - topbarEl.getBoundingClientRect().height - safeInsets().bottom - 2 * gap));
+      Math.round(vh - chromeHeight() - safeInsets().bottom - 2 * gap));
     if (packBoardColumns(heights, gap, screen).length <= n) return screen;
     // Alt får ikke plass på én skjermhøyde per kolonne → finn den minste høyden
     // som gjør det.
@@ -4631,7 +4641,7 @@
       dndScrollManager.dragOperation.position &&
       dndScrollManager.dragOperation.position.current;
     if (!at || !(at.y < vh / 2)) return DND_SCROLL_MIN;
-    const under = topbarEl.getBoundingClientRect().bottom + DND_SCROLL_PAD;
+    const under = (topMenuShown() ? topbarEl.getBoundingClientRect().bottom : chromeHeight()) + DND_SCROLL_PAD;
     return Math.max(DND_SCROLL_MIN, Math.min(DND_SCROLL_MAX, under / vh));
   }
   const dndScrollThreshold = {
@@ -5775,10 +5785,11 @@
     const synlig = scroller ? scroller.clientHeight
       : (window.innerHeight || document.documentElement.clientHeight || 0);
     // Øverste brukbare linje: modalkroppens egen topp, eller — for vinduet —
-    // rett under den faste toppmenyen. Nederste: gestelinjen dekker de nederste
+    // rett under det faste øverst (toppmenyen, eller ≡ når den er skjult).
+    // Nederste: gestelinjen dekker de nederste
     // pikslene av viewportet, så viewportbunnen alene ville latt kortet ligge
     // delvis under den. (Sonen er 0 i en nettleser.)
-    const safeTop = pos + gap + (scroller ? 0 : topbarEl.getBoundingClientRect().height);
+    const safeTop = pos + gap + (scroller ? 0 : chromeReach());
     const safeBottom = pos + synlig - gap - (scroller ? 0 : safeInsets().bottom);
     const maxScroll = scroller
       ? Math.max(0, scroller.scrollHeight - scroller.clientHeight)
@@ -6830,7 +6841,9 @@
     const barCs = getComputedStyle(topbarEl);
     const rowGap = parseFloat(barCs.rowGap) || 0;
     const tabsRow = mainTabsEl ? mainTabsEl.closest('.topbar-row') : null;
-    const tabsH = tabsRow ? tabsRow.getBoundingClientRect().height + rowGap : 0;
+    // Margen er plassen raden selv holder av over seg (✕ på de smaleste skjermene).
+    const tabsH = tabsRow ? tabsRow.getBoundingClientRect().height + rowGap +
+      (parseFloat(getComputedStyle(tabsRow).marginTop) || 0) : 0;
     root.setProperty('--main-tabs-h', Math.round(tabsH) + 'px');
     /* Overskuddet er de gruppe-radene toppmenyen IKKE har en egen rad ved siden
        av. Panelets egne rader holder alle av den samme klaringen (styles.css),
@@ -6847,8 +6860,143 @@
     // tvinger fram den nye layouten.
     const bar = topbarEl.getBoundingClientRect();
     const chromeBottom = Math.max(bar.bottom, corner && corner.height > 0 ? corner.bottom : 0);
-    root.setProperty('--board-pad-top', (chromeBottom + gap) + 'px');
+    /* Skjules menyen automatisk, begynner innholdet øverst på skjermen — enten
+       menyen er åpen eller ikke, så ingenting flytter seg når den åpnes.
+       Rullingen som «tar noe fram» må likevel klarere ≡. */
+    const auto = DISPLAY.autoHideActive();
+    root.setProperty('--board-pad-top', ((auto ? safeInsets().top : chromeBottom) + gap) + 'px');
+    if (auto) root.setProperty('--scroll-pad-top', (chromeReach() + gap) + 'px');
+    else root.removeProperty('--scroll-pad-top');
   }
+
+  /* ============================================================
+     AUTOMATISK SKJULT TOPPMENY (docs/menus.md)
+     ------------------------------------------------------------
+     Innstillingen bor i display.js; her bor bare det som skjer mens appen
+     kjører: om menyen er foldet ut, og når den skal lukke seg igjen. Menyen er
+     den ordinære toppmenyen — ingen kopi — så hver knapp i den virker som før.
+     ============================================================ */
+  // Fri skjerm begynner her: under toppmenyen, eller helt øverst når den er skjult.
+  function chromeHeight() {
+    return DISPLAY.autoHideActive() ? safeInsets().top : topbarEl.getBoundingClientRect().height;
+  }
+  // Så langt ned når det som ALLTID ligger øverst: toppmenyen, eller ≡-knappen.
+  function chromeReach() {
+    if (!DISPLAY.autoHideActive()) return topbarEl.getBoundingClientRect().height;
+    return Math.max(safeInsets().top, menuToggleBtn.getBoundingClientRect().bottom);
+  }
+  const menuIsOpen = () => document.documentElement.classList.contains('menu-open');
+  // Står toppmenyen på skjermen — fast, eller foldet ut?
+  function topMenuShown() { return !DISPLAY.autoHideActive() || menuIsOpen(); }
+  const inTopMenu = (el) => !!el && (topbarEl.contains(el) || cornerControls.contains(el));
+
+  let menuOpenedAtY = 0;
+  function setMenuOpen(open) {
+    open = !!open && DISPLAY.autoHideActive();
+    if (open === menuIsOpen()) return;
+    document.documentElement.classList.toggle('menu-open', open);
+    menuOpenedAtY = window.scrollY;
+    menuToggleBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    // Fokus kan ikke bli stående på en knapp som forsvinner. Bare fokus som er
+    // I menyen flyttes: et felt som redigeres et annet sted, røres aldri.
+    if (!open && inTopMenu(document.activeElement)) menuToggleBtn.focus({ preventScroll: true });
+    const toasts = document.getElementById('notif-toasts');
+    if (toasts && toasts.children.length) positionNotifToasts(toasts);
+  }
+  function paintMenuToggle() {
+    const news = !!cornerControls.querySelector('.menu-badge:not([hidden])');
+    const label = tr(news ? 'topmenu.news' : 'topmenu.name');
+    menuToggleBtn.setAttribute('aria-label', label);
+    menuToggleBtn.title = label;
+  }
+  menuToggleBtn.addEventListener('click', () => setMenuOpen(!menuIsOpen()));
+  /* Et gjennomført valg i menyen lukker den. Lytteren står på dokumentet i
+     boblefasen, altså ETTER knappens egen: det den åpnet (en modal, et
+     navnefelt) er alt på plass, og menyen er bare veien dit. */
+  document.addEventListener('click', (ev) => {
+    if (!menuIsOpen() || drag.active) return;
+    const btn = ev.target.closest && ev.target.closest('button');
+    if (btn && inTopMenu(btn)) setMenuOpen(false);
+  });
+  /* Et trykk utenfor lukker — og gjør ikke noe annet når det traff innholdet
+     under: den som vil bort fra menyen, skal ikke krysse av et listepunkt på
+     veien. Lag som ligger OVER menyen (modaler, toaster) får trykket sitt. */
+  document.addEventListener('click', (ev) => {
+    if (!menuIsOpen() || drag.active || ev.isTrusted === false) return;
+    const t = ev.target;
+    if (inTopMenu(t) || menuToggleBtn.contains(t)) return;
+    if (t.closest('.modal-overlay, .switcher-overlay')) return;
+    setMenuOpen(false);
+    if (t.closest('.app-main, .drop-dock') || t === document.body || t === document.documentElement) {
+      ev.preventDefault();
+      ev.stopPropagation();
+    }
+  }, true);
+  // Rulling i hovedinnholdet. Noen få piksler er ikke en rulling, og auto-
+  // rullingen under et drag er ikke brukerens.
+  window.addEventListener('scroll', () => {
+    if (menuIsOpen() && !drag.active && Math.abs(window.scrollY - menuOpenedAtY) > 6) setMenuOpen(false);
+  }, { passive: true });
+
+  /* ------- Slippmålet i den skjulte menyen -------
+     En liste flyttes til en annen mappe ved å slippes på navigasjonsknappen.
+     Dras en liste helt opp til toppen av skjermen og HOLDES der et øyeblikk,
+     foldes menyen ut; trekker man seg ned igjen, foldes den inn. Pausen skiller
+     den som sikter på menyen fra den som bare farer forbi, og sonen er smalere
+     enn auto-rullingens, så man kan rulle oppover uten å åpne den.
+
+     Mens menyen er skjult er knappen ikke et slippmål i det hele tatt
+     (`disabled` på dnd-kits droppable): et slipp øverst på skjermen er da et
+     vanlig slipp, ikke en flytting til en knapp ingen ser. */
+  const MENU_DRAG_DWELL = 180, MENU_DRAG_LEAVE = 48;
+  let menuDrag = null;            // { board, timer, opened } under et liste-drag
+  function menuDragZones(on) {
+    if (!menuDrag) return;
+    for (const d of menuDrag.board.manager.registry.droppables) {
+      if (d.element !== navCrumbBtn) continue;
+      d.disabled = !on;
+      if (on) d.refreshShape();
+    }
+  }
+  function menuDragBegin(b) {
+    menuDrag = null;
+    if (!DISPLAY.autoHideActive()) return;
+    menuDrag = { board: b, timer: 0, opened: false, useful: moveTargetGroups().length > 0 };
+    menuDragZones(menuIsOpen());
+  }
+  function menuDragMove(b, event) {
+    const m = menuDrag;
+    if (!m || !m.useful) return;
+    // `to` er der pekeren ER; `position.current` skrives først etter hendelsen,
+    // og en finger som holdes i ro sender ingen flere å ta det igjen med.
+    const at = event.to || b.manager.dragOperation.position.current;
+    if (!at) return;
+    if (!menuIsOpen()) {
+      if (at.y > chromeReach()) { clearTimeout(m.timer); m.timer = 0; return; }
+      if (!m.timer) {
+        m.timer = setTimeout(() => {
+          m.timer = 0;
+          if (menuDrag !== m || !drag.active) return;
+          m.opened = true;
+          setMenuOpen(true);
+          menuDragZones(true);
+        }, MENU_DRAG_DWELL);
+      }
+    } else if (m.opened && at.y > topbarEl.getBoundingClientRect().bottom + MENU_DRAG_LEAVE) {
+      m.opened = false;
+      menuDragZones(false);
+      setMenuOpen(false);
+    }
+  }
+  function menuDragEnd() {
+    const m = menuDrag;
+    if (!m) return;
+    clearTimeout(m.timer);
+    menuDragZones(true);
+    menuDrag = null;
+    if (m.opened) setMenuOpen(false);   // åpnet draget den, lukker draget den
+  }
+
   if (typeof ResizeObserver === 'function') {
     const ro = new ResizeObserver(syncTopChrome);
     ro.observe(topbarEl);
@@ -8480,7 +8628,7 @@
     // derfor skje der.
     monitor.addEventListener('beforedragstart', () => boardDragBegin(b));
     monitor.addEventListener('dragstart', () => boardDragStart(b));
-    monitor.addEventListener('dragmove', () => boardDragMove(b));
+    monitor.addEventListener('dragmove', (event) => boardDragMove(b, event));
     monitor.addEventListener('dragend', (event) => boardDragEnd(event));
   }
 
@@ -8512,6 +8660,7 @@
     // Nettleserens scroll-anchoring ville ellers rykket siden brått når listene
     // kollapser. `finishDrag` slipper den igjen.
     document.documentElement.style.overflowAnchor = 'none';
+    menuDragBegin(b);
     boardCollapseCardsForDrag(el);
     dndNoteLiveColumns(board);  // kolonnene som faktisk finnes å lande i
     boardTuneColumnCollisions();
@@ -8526,9 +8675,10 @@
     boardTargetCol = boardPickColumn();
   }
 
-  function boardDragMove(b) {
+  function boardDragMove(b, event) {
     dndSyncIntent(b.manager.dragOperation);
     boardTargetCol = boardPickColumn();
+    menuDragMove(b, event);
   }
 
   function boardDragEnd(event) {
@@ -8538,6 +8688,7 @@
     // idempotente, så veien gjennom en sone (som rydder selv) koster ingenting.
     dndSwallowClick = true;    // klikket som ellers ville fulgt slippet
     setCardCrumbTarget(false);
+    menuDragEnd();
     boardTargetCol = null;
     if (!drag.active) { boardDroppedCardId = null; return; }
     restoreCardsAfterDrag();
@@ -10044,6 +10195,8 @@
       else closeRecipe();
       return true;
     }
+    // Den utfoldede toppmenyen er det nederste laget: alt over kan stå oppå den.
+    if (menuIsOpen()) { setMenuOpen(false); return true; }
     return false;
   }
   // Escape lukker øverste lag — men ikke midt i en inline-redigering (der
@@ -12629,6 +12782,7 @@
     const label = n ? tr('notif.titleUnread', { n: n }) : tr('notif.title');
     notifBtn.setAttribute('aria-label', label);
     notifBtn.setAttribute('title', label);
+    paintMenuToggle();
   }
 
   // Statusikonet: den samme runde platen «Kommende hendelser» bruker, med den
@@ -12676,9 +12830,9 @@
      og settes her, ikke i CSS. Den klemmes til den SIKRE sonen, som alt annet
      som ligger fast mot en viewport-kant. */
   function positionNotifToasts(host) {
-    const btn = document.getElementById('notif-btn');
+    const btn = topMenuShown() ? document.getElementById('notif-btn') : menuToggleBtn;
     const safe = safeInsets();
-    if (!btn || !btn.offsetParent) return;
+    if (!btn || !isRendered(btn)) return;
     const r = btn.getBoundingClientRect();
     host.style.top = Math.max(safe.top + 10, r.bottom + 10) + 'px';
     host.style.right = Math.max(safe.right + 10, window.innerWidth - r.right) + 'px';
@@ -19474,7 +19628,7 @@
      fokus, klikk og skjermleser i én sving; en nettleser uten støtte får
      `aria-hidden`, som i det minste holder opplesningen ute. */
   function setNoteEditorInert(on) {
-    ['topbar', 'corner-controls'].forEach((id) => {
+    ['topbar', 'corner-controls', 'menu-toggle'].forEach((id) => {
       const el = document.getElementById(id);
       if (!el) return;
       if (on) { el.inert = true; el.setAttribute('aria-hidden', 'true'); }
@@ -24879,7 +25033,7 @@
     else if (activeMainTab === 'recipes') renderRecipes();
     else renderBoard();
     syncTopChrome();
-    if (tabChanged) window.scrollTo(0, mainTabScroll[activeMainTab] || 0);
+    if (tabChanged) { setMenuOpen(false); window.scrollTo(0, mainTabScroll[activeMainTab] || 0); }
   }
   function wireMainTabs() {
     if (!mainTabsEl) return;
@@ -29853,6 +30007,51 @@
     repaintAvatars();
   });
 
+  /* ---------------- Utseende: visningsstørrelse og skjult toppmeny ----------------
+     Enhetens valg, som drakten: `display.js` eier lagringen og virkningen, og
+     her males bare kontrollene. Begge virker med en gang, også med
+     konto-modalen åpen. Autoritativt: docs/visning.md. */
+  const scaleDownBtn = document.getElementById('scale-down');
+  const scaleUpBtn = document.getElementById('scale-up');
+  const scaleValueBtn = document.getElementById('scale-value');
+  const autoHideToggle = document.getElementById('autohide-toggle');
+  function paintDisplay() {
+    const n = DISPLAY.scale();
+    scaleValueBtn.textContent = tr('display.scaleValue', { n });
+    const label = tr('display.scaleReset', { n });
+    scaleValueBtn.title = label;
+    scaleValueBtn.setAttribute('aria-label', label);
+    [[scaleDownBtn, -1], [scaleUpBtn, 1]].forEach(([btn, dir]) => {
+      const atLimit = DISPLAY.step(dir) === null;
+      // En avskrudd knapp slipper fokus; tastaturbrukeren skal stå igjen i kontrollen.
+      if (atLimit && document.activeElement === btn) scaleValueBtn.focus();
+      btn.disabled = atLimit;
+    });
+    autoHideToggle.setAttribute('aria-checked', DISPLAY.autoHide() ? 'true' : 'false');
+  }
+  function setDisplayScale(n) {
+    if (n === null || n === DISPLAY.scale()) return;
+    const saved = DISPLAY.setScale(n);
+    scaleValueBtn.scrollIntoView({ block: 'nearest' });  // kontrollen skal ikke gli ut av modalen
+    if (saved) announce(tr('display.scaleValue', { n }));
+    else showToast(tr('display.notStored'));
+  }
+  scaleDownBtn.addEventListener('click', () => setDisplayScale(DISPLAY.step(-1)));
+  scaleUpBtn.addEventListener('click', () => setDisplayScale(DISPLAY.step(1)));
+  scaleValueBtn.addEventListener('click', () => setDisplayScale(DISPLAY.DEFAULT_SCALE));
+  autoHideToggle.addEventListener('click', () => {
+    if (!DISPLAY.setAutoHide(!DISPLAY.autoHide())) showToast(tr('display.notStored'));
+  });
+  DISPLAY.onChange((what) => {
+    paintDisplay();
+    if (what !== 'autohide') return;
+    if (!DISPLAY.autoHideActive()) setMenuOpen(false);
+    syncTopChrome();
+    scheduleRelayout();
+    fixBoardBottomGap();
+  });
+  paintDisplay();
+
   // E-postvarsel-innstillingen ligger på kontoen (user_metadata.email_notifications).
   // Standard PÅ (ny bruker uten flagget → true). Endres optimistisk; skrivingen
   // til Supabase Auth skjer i bakgrunnen, og authUser.meta oppdateres ved suksess.
@@ -30319,6 +30518,7 @@
     const total = invites.length + libInvites.length;
     accountBadge.textContent = String(total);
     accountBadge.hidden = total === 0;
+    paintMenuToggle();
     if (authUser) {
       menuAccount.hidden = false;
       menuEmailPref.hidden = false;
@@ -31707,6 +31907,8 @@
     if (menuTour) menuTour.hidden = true;
     menuInvites.hidden = true;
     accountBadge.hidden = true;
+    paintMenuToggle();
+    setMenuOpen(false);
     accountEdit.hidden = true;
     setAccountMsg('');
     // Profilbildet, passkey-listen og en halvskrevet kode tilhørte den utloggede kontoen.
@@ -33197,6 +33399,7 @@
     demoIndex = 0;
     demoPainted = -1;
     demoRunning = true;
+    DISPLAY.suspendAutoHide(true);
     document.body.classList.add('tour-demo');
     tourEl.hidden = false;
     tourCard.hidden = true;
@@ -33218,6 +33421,7 @@
   }
   function demoTeardown() {
     demoRunning = false;
+    DISPLAY.suspendAutoHide(false);
     clearInterval(demoTimer); demoTimer = null;
     tourEl.hidden = true;
     tourEl.classList.remove('narrated');

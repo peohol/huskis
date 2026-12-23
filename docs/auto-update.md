@@ -103,7 +103,7 @@ testmodusen (`dev-mock.js`, `mock-backend.js` og `kun-dev`-blokken i HTML-en —
 alt unntatt i preview-deployer, se
 [`sikkerhetsheadere.md`](sikkerhetsheadere.md)), skriver `version.json`, og
 stempler `index.html` — de to meta-taggene + `?b=<build-ID>` på `app.js`, `icons.js`,
-`i18n.js`, `theme.js`, `config.js`, `update-check.js`, `recipe-core.js`,
+`i18n.js`, `theme.js`, `display.js`, `config.js`, `update-check.js`, `recipe-core.js`,
 `recipe-public.js` og `styles.css` (listen `VERSIONED`).
 
 Sidene i `EXTRA_PAGES` — i dag den offentlige oppskriftssiden

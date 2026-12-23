@@ -93,7 +93,7 @@ const src = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
 check('kildekoden står fortsatt på «dev» (auto-oppdatering av i lokal utvikling)', metaBuildId(src) === 'dev');
 
 const bid = a.version.buildId;
-['app.js', 'icons.js', 'i18n.js', 'theme.js', 'config.js', 'update-check.js', 'recipe-core.js',
+['app.js', 'icons.js', 'i18n.js', 'theme.js', 'display.js', 'config.js', 'update-check.js', 'recipe-core.js',
   'note-core.js', 'schedule-core.js'].forEach((f) => {
   check('index.html laster ' + f + ' med ?b=<build-ID>', a.html.indexOf('src="' + f + '?b=' + bid + '"') > -1);
 });
@@ -179,7 +179,7 @@ const lekkasjer = alle.filter((f) => /(^|\/)(package(-lock)?\.json|capacitor\.co
 check('ingen tooling-filer noe sted i dist/ [' + (lekkasjer.join(', ') || 'ingen') + ']',
   lekkasjer.length === 0);
 
-['app.js', 'styles.css', 'icons.js', 'i18n.js', 'theme.js', 'config.js', 'update-check.js',
+['app.js', 'styles.css', 'icons.js', 'i18n.js', 'theme.js', 'display.js', 'config.js', 'update-check.js',
   'recipe-core.js', 'note-core.js', 'schedule-core.js', 'recipe-public.js', 'oppskrift.html', 'favicon.svg', 'sw.js', 'assets', 'vendor']
   .forEach((n) => check('publiserer ' + n, names.indexOf(n) > -1));
 
@@ -191,7 +191,7 @@ check('ingen tooling-filer noe sted i dist/ [' + (lekkasjer.join(', ') || 'ingen
    preview-deploy (`security-headers`, `csp-enforced`). Legger du til en ekte
    kildefil, hører den hjemme her. */
 const FASIT = ['index.html', 'version.json', 'favicon.svg', 'app.js', 'styles.css',
-  'icons.js', 'i18n.js', 'theme.js', 'config.js', 'update-check.js', 'sw.js', 'assets', 'vendor',
+  'icons.js', 'i18n.js', 'theme.js', 'display.js', 'config.js', 'update-check.js', 'sw.js', 'assets', 'vendor',
   'recipe-core.js', 'note-core.js', 'schedule-core.js', 'recipe-public.js', 'oppskrift.html',
   // assetlinks.json: app-nøklene som får bruke passkeys for huskis.no (docs/innlogging.md)
   '.well-known'];
@@ -219,7 +219,7 @@ check('/version.json caches heller ikke på CDN-et', ((vc.headers || [])
 check('HTML-en revalideres (reload henter ny side)',
   /must-revalidate/.test(headerFor('/')) && /must-revalidate/.test(headerFor('/index.html')) &&
   /must-revalidate/.test(headerFor('/oppskrift.html')));
-['/app.js', '/icons.js', '/i18n.js', '/theme.js', '/config.js', '/update-check.js', '/styles.css',
+['/app.js', '/icons.js', '/i18n.js', '/theme.js', '/display.js', '/config.js', '/update-check.js', '/styles.css',
   '/recipe-core.js', '/note-core.js', '/schedule-core.js', '/recipe-public.js'].forEach((s) => {
   check('langtidscache på ' + s, /immutable/.test(headerFor(s)) && /max-age=31536000/.test(headerFor(s)));
 });
