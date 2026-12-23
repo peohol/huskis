@@ -177,20 +177,27 @@ async function basics(b) {
   await ro(p);
   log('5: navigering til en mappe setter fokus på ≡', await p.evaluate(() => document.activeElement.id) === 'menu-toggle');
 
-  /* 3: fanenes navn står helt ut, også den aktive (som er fetere). */
+  /* 3: fanenes navn står helt ut, også den aktive (som er fetere) — i begge
+     utgavene av toppmenyen. 372 ligger like under grensen der bryteren får egen linje. */
   const kuttet = [];
-  for (const [bredde, skala] of [[320, 100], [360, 100], [375, 100], [384, 100], [390, 100], [412, 100], [412, 110], [430, 110], [360, 80]]) {
-    await p.setViewportSize({ width: bredde, height: 780 });
-    await p.evaluate((v) => HUSKIS_DISPLAY.setScale(v), skala);
-    kuttet.push(...await p.evaluate((navn) => [...document.querySelectorAll('.main-tab')].flatMap((t) => {
-      const var_ = t.classList.contains('is-active');
-      const e = t.querySelector('span');
-      const ut = [false, true].filter((on) => { t.classList.toggle('is-active', on); return e.scrollWidth > e.clientWidth; });
-      t.classList.toggle('is-active', var_);
-      return ut.map((on) => [navn, e.textContent, on].join(' '));
-    }), bredde + '@' + skala));
+  for (const skjul of [true, false]) {
+    await p.evaluate((on) => HUSKIS_DISPLAY.setAutoHide(on), skjul);
+    for (const skala of [80, 100, 110, 120, 130]) {
+      await p.evaluate((v) => HUSKIS_DISPLAY.setScale(v), skala);
+      for (const bredde of [320, 344, 360, 372, 375, 384, 390, 406, 412, 430]) {
+        await p.setViewportSize({ width: bredde, height: 780 });
+        kuttet.push(...await p.evaluate((navn) => [...document.querySelectorAll('.main-tab')].flatMap((t) => {
+          const var_ = t.classList.contains('is-active');
+          const e = t.querySelector('span');
+          const ut = [false, true].filter((on) => { t.classList.toggle('is-active', on); return e.scrollWidth > e.clientWidth; });
+          t.classList.toggle('is-active', var_);
+          return ut.map((on) => [navn, e.textContent, on].join(' '));
+        }), `${bredde}@${skala} skjul=${skjul}`));
+      }
+    }
   }
-  log('3: ingen fane kuttes på vanlige telefonbredder', kuttet.length === 0, kuttet);
+  log('3: ingen fane kuttes på telefonbredder, i noen størrelse', kuttet.length === 0, kuttet);
+  await p.evaluate(() => HUSKIS_DISPLAY.setAutoHide(true));
   await p.setViewportSize(MOBILE);
   await p.evaluate(() => HUSKIS_DISPLAY.setScale(100));
 

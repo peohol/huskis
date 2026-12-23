@@ -3790,13 +3790,18 @@ body.tour-demo .trash-row button:not(.tour-live) { opacity: 0.35; }
   .crumb-btn { font-size: var(--fs-md); padding: 0 10px; gap: 6px; }
 }
 
+/* Tre fanenavn på så smal bredde krever mindre skrift. `.seg-btn` med i
+   selektoren: den setter sin egen skrift lenger ned i fila. */
+@media (max-width: 316px) {
+  .main-tab.seg-btn, .autohide-menu .main-tab { font-size: 13px; padding-inline: 1px; }
+}
+
 /* En smal telefon med FORSTØRRET visning (320 px i 130 % er 246 px for appen).
    Toppmenyen strammes inn så ingen knapp havner oppå en annen, og navigasjons-
    knappen viser bare det innerste navnet: to navn på 80 px sier ingenting. */
 @media (max-width: 310px) {
   :root { --control-h: 42px; --topbar-gap: 6px; --toolbar-pad: 8px; --sheet-pad: 10px; }
   .crumb-name:has(~ .crumb-name:not([hidden])), .crumb-name:has(~ .crumb-name:not([hidden])) + .crumb-sep { display: none; }
-  .main-tab, .autohide-menu .main-tab { font-size: 13px; padding-inline: 1px; }
   /* Modalene: luften i kantene er det første som viker for teksten. */
   .modal-overlay { padding-inline: calc(8px + var(--safe-left)) calc(8px + var(--safe-right)); }
   .modal-head, .modal-body, .modal-foot { padding-inline: 12px; }
