@@ -180,6 +180,22 @@ async function desktop(b) {
     await p.setViewportSize({ width: 1200, height: 800 });
     await setScale(p, s);
     await F.seed(p);
+    // dnd-kit følger målene med IntersectionObserver og sammenligner med
+    // `getBoundingClientRect`: er de i hver sin målestokk, måler den uavbrutt.
+    const io = await p.evaluate(() => new Promise((ferdig) => {
+      const el = document.querySelector('#board .item[data-id="I0-2"]');
+      // Ingen avrunding: dnd-kit sammenligner med `===`, også `right - left`.
+      const tall = (r) => [r.x, r.y, r.right - r.left, r.bottom - r.top];
+      el.scrollIntoView({ block: 'center' });
+      new IntersectionObserver((e, o) => {
+        o.disconnect();
+        ferdig([tall(el.getBoundingClientRect()), tall(e[0].boundingClientRect), tall(e[0].intersectionRect),
+          [innerWidth, innerHeight].map(Math.round), tall(e[0].rootBounds).slice(2).map(Math.round)].map(String));
+      }).observe(el);
+    }));
+    log(`8: ${s} %: IntersectionObserver svarer i samme koordinater som DOM-en`,
+      io[0] === io[1] && io[0] === io[2] && io[3] === io[4], io);
+    await p.evaluate(() => window.scrollTo(0, 0));
     const knapp = await F.box(p, '#board .card[data-id="L0"] .item[data-id="I0-2"] .item-cog');
     await p.locator('#board .item[data-id="I0-2"] .item-cog').click();
     await p.waitForTimeout(150);

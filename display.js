@@ -80,8 +80,12 @@
     };
   }
   function toApp(v) { return v / z; }
+  /* Rektangler rundes til 1/1024 px. Nettleserens egne er brøker med toer-potens
+     i nevneren, så `x + width` og arealer er eksakte, og dnd-kit sammenligner dem
+     med `===`. En delt verdi med full desimalhale ville aldri vært lik. */
+  function snap(v) { return Math.round(v / rectZ * 1024) / 1024; }
   function rectToApp(r) {
-    return rectZ === 1 ? r : new DOMRect(r.x / rectZ, r.y / rectZ, r.width / rectZ, r.height / rectZ);
+    return rectZ === 1 ? r : new DOMRect(snap(r.x), snap(r.y), snap(r.width), snap(r.height));
   }
   function pointToScreen(native, args) {
     return native.call(this, args[0] * z, args[1] * z);
@@ -136,17 +140,26 @@
       return native.call(window, scaleQuery(String(args[0]), z));
     });
     // `rootMargin` måles mot skjermen; dnd-kit regner den ut av rektangler.
+    // Nettleseren kutter desimalene, så det rundes i den retningen som gir plass.
     var NativeIO = window.IntersectionObserver;
     if (NativeIO) {
       window.IntersectionObserver = function (cb, opts) {
         if (z !== 1 && opts && opts.rootMargin && (!opts.root || opts.root === document)) {
           opts = Object.assign({}, opts, {
-            rootMargin: opts.rootMargin.replace(/(-?[\d.]+)px/g, function (m, n) { return n * z + 'px'; }),
+            rootMargin: opts.rootMargin.replace(/(-?[\d.]+)px/g, function (m, n) { return Math.ceil(n * z) + 'px'; }),
           });
         }
         return new NativeIO(cb, opts);
       };
       window.IntersectionObserver.prototype = NativeIO.prototype;
+      // dnd-kit sammenligner svaret med `getBoundingClientRect`; er de uenige,
+      // bygger den observatøren på nytt om og om igjen gjennom hele draget.
+      ['boundingClientRect', 'intersectionRect'].forEach(function (n) {
+        patchGetter(IntersectionObserverEntry.prototype, n, rectToApp);
+      });
+      patchGetter(IntersectionObserverEntry.prototype, 'rootBounds', function (r) {
+        return r && new DOMRect(toApp(r.x), toApp(r.y), toApp(r.width), toApp(r.height));
+      });
     }
   }
 
