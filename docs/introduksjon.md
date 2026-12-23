@@ -109,6 +109,9 @@ gjør den presis:
   `DEMO_NEVER` slipper dem gjennom kun når de ER målet. Stegene som handler om
   menyen lister panelet i `allow`, så radene inni er nåbare.
 
+Skjules toppmenyen automatisk ([`menus.md`](menus.md)), står den fast framme mens
+demoen kjører: stegene peker på knappene i den.
+
 Escape er av hele veien: den ville ellers avbrutt navngivingen (og fjernet raden
 steget nettopp ba om), lukket modalen steget står i, eller avsluttet demoen
 bakveien. **✕ i kortet er den ene utgangen** — demoen er frivillig, men den

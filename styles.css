@@ -22,6 +22,13 @@
      verdi), og luft UTENFOR/MELLOM elementer er alltid ≥ luften INNI dem.
    ============================================================ */
 
+/* De fire sonetallene leses som px av JS (`safeInsets`). Uten en registrert
+   type ville `getPropertyValue` gitt uttrykket, ikke lengden. */
+@property --safe-top { syntax: '<length>'; inherits: true; initial-value: 0px; }
+@property --safe-right { syntax: '<length>'; inherits: true; initial-value: 0px; }
+@property --safe-bottom { syntax: '<length>'; inherits: true; initial-value: 0px; }
+@property --safe-left { syntax: '<length>'; inherits: true; initial-value: 0px; }
+
 /* WEBFONTEN — selvhostet fra assets/fonts/, ikke hentet fra Google Fonts.
    Appen har dermed ingen tredjepartsvert i det hele tatt: `style-src` og
    `font-src` er begge `'self'` (docs/sikkerhetsheadere.md), fonten laster like
@@ -145,6 +152,16 @@
      begge endene, og lik i begge drakter. */
   --grad-slate: linear-gradient(180deg, #b9bec6, #949aa4);
 
+  /* VISNINGSSTØRRELSEN (docs/visning.md). `--ui-scale` settes av display.js
+     sammen med `zoom` på <html>. Zoomen skalerer alt som er skrevet i px, men
+     IKKE vw/vh/dvh og env(): de måles fortsatt i skjermens piksler. Bruk derfor
+     tokenene under i stedet for enhetene — de er «1 % av vinduet slik appen ser
+     det», og nøyaktig lik enheten på 100 %. */
+  --ui-scale: 1;
+  --vw: calc(1vw / var(--ui-scale));
+  --vh: calc(1vh / var(--ui-scale));
+  --dvh: calc(1dvh / var(--ui-scale));
+
   /* DEN SIKRE SONEN. Fire tall som sier hvor mye av viewportet som er dekket
      av systemets egne flater — statusfelt/hakk øverst, gestelinje nederst,
      hjørneavrunding og hakk i landskap på sidene. Alt som er `position: fixed`
@@ -159,10 +176,10 @@
      Fanget i egne tokens, ikke skrevet som env() der de brukes: da finnes
      sonen ETT sted, og en test kan sette dem for å bevise at de faste
      elementene faktisk flytter seg (tests/safe-area.test.js). */
-  --safe-top: env(safe-area-inset-top, 0px);
-  --safe-right: env(safe-area-inset-right, 0px);
-  --safe-bottom: env(safe-area-inset-bottom, 0px);
-  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-top: calc(env(safe-area-inset-top, 0px) / var(--ui-scale));
+  --safe-right: calc(env(safe-area-inset-right, 0px) / var(--ui-scale));
+  --safe-bottom: calc(env(safe-area-inset-bottom, 0px) / var(--ui-scale));
+  --safe-left: calc(env(safe-area-inset-left, 0px) / var(--ui-scale));
 
   /* Slippfoten nederst (søppelkasse/arkiv): luften rundt kassene, og høyden
      board-et må holde av for dem når de er synlige. Kassene dobler høyden
@@ -175,7 +192,8 @@
   /* Sidepolstring i toppmenyen — viewport-relativ. Kontoknappen (fast i
      viewportets hjørne) bruker samme token, så den flukter med toppmenyens
      høyre kant. */
-  --toolbar-pad: clamp(12px, 3vw, 40px);
+  --toolbar-pad: clamp(12px, 3 * var(--vw), 40px);
+  --sheet-pad: 20px;       /* luften mellom et sentrert popover-ark og skjermkanten på mobil */
   /* ÉN luft-verdi for HELE headeren, i begge retninger: mellom panelets rader
      (hovedbryteren og fanens knapperad), mellom kontrollene på en rad, og
      mellom hjørneknappene — som bryter til flere rader og derfor bruker den
@@ -211,12 +229,17 @@
      denne verdien, lest fra en reelt oppløst egenskap (column-gap), ikke fra
      denne variabelen direkte (clamp()/vw løses ikke ut ved lesing av en
      custom property). */
-  --board-gap: clamp(12px, 4vw, 40px);
+  --board-gap: clamp(12px, 4 * var(--vw), 40px);
 
   /* Minste berøringsflate på en ikonknapp. Knappen TEGNES mindre (34–36 px, så
      listevisningen holder seg kompakt); dette er feltet som tar imot fingeren.
      Se «Berøringsflate på ikonknappene» lenger nede. */
   --touch: 44px;
+  /* Det samme feltet på knappene som ligger ALENE i enden av en rad: på en
+     nedskalert visning vokser det så fingeren fortsatt har noe å treffe, men
+     aldri forbi radens egen høyde (56 px fra rad til rad) — to felt skal ikke
+     overlappe. På 100 % og over er det nøyaktig `--touch`. */
+  --touch-row: max(var(--touch), min(54px, calc(var(--touch) / var(--ui-scale))));
   /* Synk-pillens høyde + luften under den. Den er `position: fixed` og ligger
      over alt som ikke er en modal, så flater som fyller viewportet må kunne
      holde av plassen den tar (.note-editor-body). */
@@ -761,7 +784,7 @@ html, body {
    kan stå som `scroll-margin` på feltet: kortene har `overflow: hidden`, og en
    scroll-margin inne i et slikt kort når aldri ut til sidens rulling.
    Verdien er board-ets egen klaring (--board-pad-top, se syncHeaderHeight). */
-html { scroll-padding-top: var(--board-pad-top, 160px); }
+html { scroll-padding-top: var(--scroll-pad-top, var(--board-pad-top, 160px)); }
 
 body {
   font-family: var(--font);
@@ -888,6 +911,13 @@ body {
   /* Usynlig, men tar imot pekeren. Ligger UNDER knappens eget innhold i
      malingsrekkefølgen, så ikonet aldri dekkes. */
   z-index: 0;
+}
+/* Knappene uten en ikonknapp ved siden av seg har plass til mer når appen
+   vises nedskalert (`--touch-row`). Verktøylinjens og «Utført»-radens knapper
+   står tett i tett og beholder 44. */
+.item-check::after, .item-cog::after, .card-cog::after {
+  width: var(--touch-row);
+  height: var(--touch-row);
 }
 
 /* ---------------- Paneler (modaler) ----------------
@@ -1130,7 +1160,7 @@ body {
   gap: var(--topbar-gap);
   /* Bredden gruppen har å bryte innenfor: viewportet minus den sikre sonen og
      panelets sidepolstring i begge ender. */
-  max-width: calc(100vw - var(--safe-left) - var(--safe-right) - var(--toolbar-pad) * 2);
+  max-width: calc(100 * var(--vw) - var(--safe-left) - var(--safe-right) - var(--toolbar-pad) * 2);
 }
 
 /* Telefon i portrett (samme grense som resten av appen): gruppen deles i TO
@@ -1178,6 +1208,106 @@ body {
 .corner-btn:hover { background: var(--control-bg-hover); color: var(--ink); box-shadow: var(--shadow-md); }
 .corner-btn:active { transform: translateY(1px); }
 .corner-btn > .icon { font-size: 23px; }
+
+/* ---------------- Automatisk skjult toppmeny (docs/menus.md) ----------------
+   `html.autohide-menu` er innstillingen (display.js, før første maling),
+   `html.menu-open` at menyen er foldet ut akkurat nå. Menyen er den SAMME
+   toppmenyen og hjørnegruppen som ellers; her blir den bare et lag som kommer
+   og går OVER innholdet. Board-ets klaring avhenger av innstillingen, aldri av
+   om menyen er åpen — derfor flytter ingenting seg når den åpnes.
+
+   Den skjules med `visibility`, ikke `display`: målene (syncTopChrome) og
+   slippmålet i den (dra en liste til en annen mappe) trenger layouten. */
+.menu-toggle { display: none; }
+.autohide-menu {
+  /* 44 px på SKJERMEN også når appen er skalert ned. */
+  --menu-btn: max(var(--control-h), calc(44px / var(--ui-scale)));
+}
+.autohide-menu .menu-toggle {
+  display: grid;
+  position: fixed;
+  top: calc(var(--topbar-pad-y) + var(--safe-top));
+  right: calc(var(--toolbar-pad) + var(--safe-right));
+  z-index: 36;               /* over hjørnegruppen (35), under alle modaler */
+  width: var(--menu-btn);
+  height: var(--menu-btn);
+  background: var(--glass-bg);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: var(--ink);
+  box-shadow: var(--shadow-md);
+}
+.autohide-menu .menu-toggle:hover { background: var(--control-bg-hover); }
+.autohide-menu.menu-open .menu-toggle { background: var(--control-bg); box-shadow: var(--shadow-sm); }
+.menu-toggle > .icon { grid-area: 1 / 1; font-size: 26px; transition: opacity 0.18s, transform 0.18s; }
+.menu-toggle > .menu-toggle-close,
+.menu-open .menu-toggle > .menu-toggle-open { opacity: 0; transform: rotate(45deg); }
+.menu-open .menu-toggle > .menu-toggle-close { opacity: 1; transform: none; }
+/* Den skjulte menyens indikator: samme farge og hjørne som badgene, men uten
+   tall — den sier bare at det ligger noe der. Tallene står på knappene i den
+   utfoldede menyen. Den leser badgene selv, så det finnes ingen egen tilstand
+   som kan komme i utakt med dem. */
+.menu-toggle-dot {
+  display: none;
+  position: absolute;
+  top: -3px; right: -3px;
+  width: 14px; height: 14px;
+  border-radius: 50%;
+  background: var(--danger);
+  box-shadow: 0 1px 3px rgba(0,0,0,0.3);
+}
+html:not(.menu-open) body:has(.corner-btn > .menu-badge:not([hidden])) .menu-toggle-dot { display: block; }
+body.no-auth .menu-toggle, body.note-editing .menu-toggle { display: none; }
+
+.autohide-menu .topbar,
+.autohide-menu .corner-controls {
+  visibility: hidden;
+  opacity: 0;
+  transform: translateY(-10px);
+  transition: opacity 0.18s ease, transform 0.18s ease, visibility 0s 0.18s;
+}
+.autohide-menu.menu-open .topbar,
+.autohide-menu.menu-open .corner-controls {
+  visibility: visible;
+  opacity: 1;
+  transform: none;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+.autohide-menu .topbar { box-shadow: var(--shadow-md); }
+/* Under et drag er menyen et slippmål: den står stille der den skal være fra
+   første bilde, så koordinatene dnd-kit måler er de endelige. */
+.is-dragging .topbar, .is-dragging .corner-controls { transform: none !important; transition: none !important; }
+/* ✕ står i enden av fanenes rad. Raden holder av plassen i BEGGE ender, så
+   bryteren fortsatt er sentrert. */
+.autohide-menu .topbar-row-tabs {
+  min-height: var(--menu-btn);
+  padding-inline: calc(var(--menu-btn) + var(--topbar-gap));
+}
+/* Det første kortet i den ytterste kolonnen ligger under ≡ når siden er rullet
+   helt opp. Kortet beholder plassen sin, men korthodet gir knappen rom, så
+   kortets egen menyknapp står VED SIDEN AV den. Alt annet kan rulles fri. */
+.autohide-menu .app-main .board-col:last-child > .card:first-child > .card-head {
+  padding-right: calc(var(--menu-btn) + var(--toolbar-pad) + 10px - var(--board-gap));
+}
+/* Smalere enn dette rekker ikke plassen i begge ender: bryteren får alt til
+   venstre for ✕, og etikettene står uten ikon (som på telefonbredde ellers). */
+@media (max-width: 620px) {
+  .autohide-menu .topbar-row-tabs { padding-inline: 0 calc(var(--menu-btn) + var(--topbar-gap)); }
+  .autohide-menu .main-tab { padding-inline: 6px; }
+  .autohide-menu .main-tab > .icon { display: none; }
+}
+@media (max-width: 480px) { .autohide-menu .main-tab { padding-inline: 2px; } }
+/* Og her rekker den ikke en gang ved siden av ✕ uten at «Oppskrifter» kappes:
+   da får bryteren linjen under for seg selv. */
+@media (max-width: 385px) {
+  .autohide-menu .topbar-row-tabs { padding-inline: 0; min-height: 0; margin-top: calc(var(--menu-btn) + var(--topbar-gap)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .autohide-menu .topbar, .autohide-menu .corner-controls { transform: none; }
+  .autohide-menu .topbar, .autohide-menu .corner-controls,
+  .autohide-menu.menu-open .topbar, .autohide-menu.menu-open .corner-controls,
+  .menu-toggle > .icon { transition: none; }
+}
 
 /* ---------------- Main ---------------- */
 .app-main {
@@ -1485,7 +1615,7 @@ body:not(.note-editing):has(.drop-dock:not([hidden]) .item-trash:not([hidden])) 
 }
 
 .board.empty {
-  min-height: 40vh;
+  min-height: calc(40 * var(--vh));
   display: grid;
   place-items: center;
 }
@@ -2221,7 +2351,7 @@ body.is-dragging * {
   /* `100%` er overlayets INNHOLDSboks — altså høyden minus den sikre sonen.
      Uten den kunne 82vh (som måles mot hele viewportet) vokse forbi
      paddingen og legge overskriften under statusfeltet. */
-  max-height: min(82vh, 100%);
+  max-height: min(82 * var(--vh), 100%);
   display: flex;
   flex-direction: column;
   background: var(--surface);
@@ -3012,8 +3142,8 @@ body.modal-open { overflow: hidden; }
   flex-direction: column;
   gap: 6px;
   width: max-content; /* kun så bred som det lengste navnet krever — ingen kunstig minstebredde */
-  max-width: min(320px, calc(100vw - 20px - var(--safe-left) - var(--safe-right)));
-  max-height: min(70vh, 480px);
+  max-width: min(320px, calc(100 * var(--vw) - 20px - var(--safe-left) - var(--safe-right)));
+  max-height: min(70 * var(--vh), 480px);
   overflow-y: auto;
   padding: 10px;
   border-radius: var(--radius);
@@ -3091,7 +3221,7 @@ body.modal-open { overflow: hidden; }
   width: max-content;
   /* Siste leddet er det brukbare feltet minus 12 px på hver side: bredden kan
      ikke vokse ut over hakket selv om 90vw ville tillatt det. */
-  max-width: min(90vw, 480px, calc(100vw - 24px - var(--safe-left) - var(--safe-right)));
+  max-width: min(90 * var(--vw), 480px, calc(100 * var(--vw) - 24px - var(--safe-left) - var(--safe-right)));
   padding: 11px 13px 11px 20px;
   border-radius: 999px;
   background: var(--glass-dark);
@@ -3142,7 +3272,7 @@ body.modal-open { overflow: hidden; }
    sveip-til-lukk, plassering) er som en vanlig toast: et tips skal aldri kreve
    mer oppmerksomhet enn en beskjed. */
 .toast.toast-tip {
-  max-width: min(92vw, 540px, calc(100vw - 24px - var(--safe-left) - var(--safe-right)));
+  max-width: min(92 * var(--vw), 540px, calc(100 * var(--vw) - 24px - var(--safe-left) - var(--safe-right)));
 }
 /* Angre-knappen (hele toasten er interaktiv mens den vises). */
 .toast-action {
@@ -3189,7 +3319,7 @@ body.modal-open { overflow: hidden; }
   align-items: flex-end;
   gap: 8px;
   pointer-events: none;              /* stabelen selv tar ikke imot klikk … */
-  max-width: min(340px, calc(100vw - 24px - var(--safe-left) - var(--safe-right)));
+  max-width: min(340px, calc(100 * var(--vw) - 24px - var(--safe-left) - var(--safe-right)));
 }
 .notif-toast {
   pointer-events: auto;              /* … men hver toast gjør det */
@@ -3277,7 +3407,7 @@ body.modal-open { overflow: hidden; }
      avkortet «Frakoblet – endringene lagre…» skjuler nettopp det som
      beroliger. Derfor nesten full bredde på små skjermer, og ombrekking (med
      mykere hjørner) i stedet for ellipse hvis den likevel ikke rekker. */
-  max-width: calc(100vw - 24px - var(--safe-left) - var(--safe-right));
+  max-width: calc(100 * var(--vw) - 24px - var(--safe-left) - var(--safe-right));
   padding: 7px 13px;
   border-radius: 999px;
   background: var(--control-bg);
@@ -3373,7 +3503,7 @@ body.modal-open { overflow: hidden; }
   display: flex;
   align-items: center;
   gap: 14px;
-  max-width: min(92vw, 640px);
+  max-width: min(92 * var(--vw), 640px);
   padding: 11px 13px 11px 20px;
   border-radius: 999px;
   background: var(--glass-dark);
@@ -3494,7 +3624,7 @@ body.tour-demo .trash-row button:not(.tour-live) { opacity: 0.35; }
   /* Bredden må trekke fra den sikre sonen i tillegg til luften: kortet
      plasseres av JS INNENFOR sonen (se placeTour), så et kort som bare tok
      hensyn til viewport-bredden ville stukket ut over motsatt kant. */
-  width: min(400px, calc(100vw - 24px - var(--safe-left) - var(--safe-right)));
+  width: min(400px, calc(100 * var(--vw) - 24px - var(--safe-left) - var(--safe-right)));
   /* Høyden settes i JS når hele kortet ikke får plass (lav skjerm, eller for
      lite luft ved siden av målet — se placeTour). Kortet er en flex-kolonne
      nettopp for det tilfellet: det er TEKSTEN (`.tour-body`) som ruller, mens
@@ -3660,6 +3790,29 @@ body.tour-demo .trash-row button:not(.tour-live) { opacity: 0.35; }
   .crumb-btn { font-size: var(--fs-md); padding: 0 10px; gap: 6px; }
 }
 
+/* Tre fanenavn på så smal bredde krever mindre skrift. `.seg-btn` med i
+   selektoren: den setter sin egen skrift lenger ned i fila. */
+@media (max-width: 316px) {
+  .main-tab.seg-btn, .autohide-menu .main-tab { font-size: 13px; padding-inline: 1px; }
+}
+
+/* En smal telefon med FORSTØRRET visning (320 px i 130 % er 246 px for appen).
+   Toppmenyen strammes inn så ingen knapp havner oppå en annen, og navigasjons-
+   knappen viser bare det innerste navnet: to navn på 80 px sier ingenting. */
+@media (max-width: 310px) {
+  :root { --control-h: 42px; --topbar-gap: 6px; --toolbar-pad: 8px; --sheet-pad: 10px; }
+  .crumb-name:has(~ .crumb-name:not([hidden])), .crumb-name:has(~ .crumb-name:not([hidden])) + .crumb-sep { display: none; }
+  /* Modalene: luften i kantene er det første som viker for teksten. */
+  .modal-overlay { padding-inline: calc(8px + var(--safe-left)) calc(8px + var(--safe-right)); }
+  .modal-head, .modal-body, .modal-foot { padding-inline: 12px; }
+  .menu-acc-label, .menu-setting-label { overflow-wrap: anywhere; hyphens: auto; }
+  /* Fire scope på ~200 px: skriften viker, så navnene ikke renner sammen. */
+  .seg.search-scope .seg-btn { font-size: 11px; padding-inline: 1px; }
+  /* Dato og klokkeslett får hver sin linje; ellers ble klokka klippet bort. */
+  .time-editor .time-row { flex-wrap: wrap; }
+  .time-editor .time-date { flex-basis: 100%; }
+}
+
 @media (max-width: 560px) {
   /* Kolonneantallet regnes ut i JS (`relayoutBoard`) og er uansett 1 så smalt —
      her settes bare CSS-sidens flagg for den samme modusen. */
@@ -3675,15 +3828,15 @@ body.tour-demo .trash-row button:not(.tour-live) { opacity: 0.35; }
   .switcher-overlay {
     display: grid;
     place-items: center;
-    padding: calc(20px + var(--safe-top)) calc(20px + var(--safe-right))
-             calc(20px + var(--safe-bottom)) calc(20px + var(--safe-left));
+    padding: calc(20px + var(--safe-top)) calc(var(--sheet-pad) + var(--safe-right))
+             calc(20px + var(--safe-bottom)) calc(var(--sheet-pad) + var(--safe-left));
     background: var(--overlay);
   }
   .switcher-panel {
     position: static;
     width: 100%;
     max-width: 420px;
-    max-height: min(70vh, 480px, 100%);   /* som .modal: 100% er den sikre sonen */
+    max-height: min(70 * var(--vh), 480px, 100%);   /* som .modal: 100% er den sikre sonen */
   }
 }
 
@@ -3848,7 +4001,7 @@ body.no-auth .corner-controls { display: none; }
 .auth-qr { align-items: center; text-align: center; }
 .auth-qr .btn { align-self: stretch; }
 .auth-qr .btn[hidden] { display: none; }
-.auth-qr-code { width: min(240px, 70vw); aspect-ratio: 1; }
+.auth-qr-code { width: min(240px, 70 * var(--vw)); aspect-ratio: 1; }
 .auth-qr-code:empty { display: none; }
 .auth-qr-code svg { display: block; width: 100%; height: 100%; border-radius: var(--radius-sm); }
 .auth-qr-bg { fill: #ffffff; }
@@ -3990,6 +4143,45 @@ body.no-auth .corner-controls { display: none; }
 .menu-setting-wrap { flex-wrap: wrap; row-gap: 8px; }
 .menu-setting-wrap .menu-setting-label { flex: 1 1 11em; }
 .menu-setting-wrap > select { margin-left: auto; }
+/* Trinnvelgeren (visningsstørrelsen): − verdi +. Verdien er selv en knapp —
+   tilbake til standard. Flaten er feltenes (`.field`), så den leses som ETT
+   valg. */
+.stepper {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: stretch;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  overflow: hidden;
+}
+.stepper > button {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  width: max(var(--touch), calc(var(--touch) / var(--ui-scale)));
+  padding: 0;
+  min-height: max(var(--touch), calc(var(--touch) / var(--ui-scale)));
+  display: grid;
+  place-items: center;
+  font: inherit;
+  font-size: var(--fs-sm);
+  font-weight: 700;
+}
+.stepper > .stepper-value {
+  width: 4.6em;
+  white-space: nowrap;
+  border-inline: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+}
+.stepper > button:hover:not(:disabled) { background: var(--primary-soft); }
+.stepper > button:focus-visible { outline: var(--focus-w) solid var(--focus); outline-offset: -3px; }
+.stepper > button:disabled { opacity: 0.35; cursor: not-allowed; }
+.stepper .icon { font-size: 22px; }
 .toggle-switch {
   touch-action: pan-y;       /* sidelengs er dragets, loddrett er scrollens */
   flex: 0 0 auto;
@@ -5024,7 +5216,7 @@ body.no-auth .corner-controls { display: none; }
      sikre sonen slik `.switcher-panel`s maks-bredde gjør: en min-width VINNER
      over max-width, og uten leddet kunne panelet blitt liggende under et hakk
      på en smal skjerm. */
-  min-width: min(184px, calc(100vw - 20px - var(--safe-left) - var(--safe-right)));
+  min-width: min(184px, calc(100 * var(--vw) - 20px - var(--safe-left) - var(--safe-right)));
 }
 .notif-snooze-title {
   padding: 0 2px;
@@ -5254,7 +5446,7 @@ body.no-auth .corner-controls { display: none; }
      maks-bredde: en min-width VINNER over max-width, så uten leddene her ville
      panelet blitt liggende under et hakk på en smal skjerm (delt skjerm, liten
      WebView) selv om maks-bredden er sone-bevisst. 0 i en nettleser. */
-  min-width: min(268px, calc(100vw - 20px - var(--safe-left) - var(--safe-right)));
+  min-width: min(268px, calc(100 * var(--vw) - 20px - var(--safe-left) - var(--safe-right)));
 }
 /* Overskrift: hvilket objekt menyen gjelder. På mobil dekker arket raden den
    kom fra, og uten navnet her ville man ikke se hva man holder på med. */
@@ -5624,7 +5816,7 @@ body.no-auth .corner-controls { display: none; }
 }
 
 /* Tids-popoveren (samme skall som bytterne). */
-.time-panel { min-width: min(320px, calc(100vw - 20px - var(--safe-left) - var(--safe-right))); gap: 10px; }
+.time-panel { min-width: min(320px, calc(100 * var(--vw) - 20px - var(--safe-left) - var(--safe-right))); gap: 10px; }
 .time-panel-title {
   display: flex;
   align-items: center;
@@ -5698,7 +5890,7 @@ body.no-auth .corner-controls { display: none; }
    Verdiene her er hvilen — de gjelder når tastaturet er nede, og når
    nettleseren ikke har `visualViewport` i det hele tatt. */
 :root {
-  --viewport-h: 100dvh;
+  --viewport-h: calc(100 * var(--dvh));
   --viewport-top: 0px;
   --keyboard-inset: 0px;
 }
@@ -6098,7 +6290,7 @@ body.note-editing .corner-controls { display: none; }
   top: 0;
   z-index: 2;
   width: max-content;
-  max-width: min(520px, calc(100vw - 20px));
+  max-width: min(520px, calc(100 * var(--vw) - 20px));
   padding: 10px;
   border-radius: var(--radius);
   background: var(--surface);
@@ -6112,7 +6304,7 @@ body.note-editing .corner-controls { display: none; }
   flex-wrap: wrap;
   gap: 4px;
   width: 360px;
-  max-height: 45vh;
+  max-height: calc(45 * var(--vh));
   overflow-y: auto;
 }
 .note-symbol {
@@ -6202,7 +6394,7 @@ body.note-editing .corner-controls { display: none; }
 .note-doc {
   /* Innrykket per overskriftsnivå. Ett trinn, litt mindre på telefon. */
   --note-indent: 22px;
-  min-height: 42vh;
+  min-height: calc(42 * var(--vh));
   font-size: var(--fs-base);
   color: var(--ink);
   line-height: 1.55;
@@ -6303,7 +6495,7 @@ body.note-editing .corner-controls { display: none; }
   color: var(--ink-soft);
 }
 .links-list { display: flex; flex-direction: column; gap: 6px; }
-.links-pick { max-height: 40vh; overflow-y: auto; }
+.links-pick { max-height: calc(40 * var(--vh)); overflow-y: auto; }
 .link-row {
   display: flex;
   align-items: center;
@@ -6433,7 +6625,7 @@ body.note-editing .corner-controls { display: none; }
 .note-history-doc-title { margin: 0; font-weight: 800; overflow-wrap: break-word; }
 .note-history-doc {
   min-height: 0;
-  max-height: 40vh;
+  max-height: calc(40 * var(--vh));
   overflow-y: auto;
   padding: 10px 12px;
   border-radius: var(--radius-sm);
@@ -6564,7 +6756,7 @@ body.note-editing .corner-controls { display: none; }
 /* På telefon er innrykket under raden dyrt: teksten skal ha bredden. */
 @media (max-width: 560px) {
   .note-history-body { padding-left: 10px; }
-  .note-history-doc { max-height: 34vh; }
+  .note-history-doc { max-height: calc(34 * var(--vh)); }
   /* Bryteren tar hele bredden i stedet for å bli klemt sammen — og etiketten
      BRYTES i stedet for å bli klippet. `.seg-btn` er `nowrap` fordi de andre
      bryterne har korte ord; her er ordene lengre, og de er ulike på hvert

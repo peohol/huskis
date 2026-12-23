@@ -39,6 +39,9 @@ beholder), skygge- og radius-variablene. Nye
 kontroller skal bruke disse — aldri egne ad hoc-verdier. Endres et token, skal
 hele appen følge med.
 
+Vindusmål skrives `calc(70 * var(--vh))`, ikke `70vh` — også `--vw` og `--dvh`: enhetene
+kjenner ikke visningsstørrelsen. Se [`visning.md`](visning.md).
+
 Alle knapper i samme knapperad har identisk høyde/radius/flate (`--control-h`
 / `--control-radius`). Gjelder ＋-knapper, søppelkasser, breadcrumb-knappene,
 kontoknappen og draktknappen.
@@ -64,7 +67,7 @@ drakten: [`mork-drakt.md`](mork-drakt.md).
 
 Fire tokens som sier hvor mye av viewportet systemets egne flater dekker:
 statusfelt eller hakk øverst, gestelinje nederst, hakk og avrundede hjørner i
-sidene. De leses fra `env(safe-area-inset-*)`.
+sidene. De leses fra `env(safe-area-inset-*)`, delt på visningsstørrelsen.
 
 **En vanlig nettleser rapporterer ingenting** — der er alle fire 0, og hver
 regel som bruker dem regner ut nøyaktig det samme som før. Verdier finnes bare
@@ -251,6 +254,7 @@ menyprikker) er uendret, `#c0c4c9`. Ingen av fyllene inverteres mellom drakter
 | Bjelle (varsler: toppkontrollen og varselmodalens tittel) | klokkeflaten messing-gull `#c99a3f`; kolv og kant kun strek |
 | Sol/måne (draktknappen) | sol-oransje `#f0a83a` / himmelblå `#9db3d9` — to egne toner, ikke lenger samme farge |
 | Hånd-opp (ansvarlig) | person palettens blågrønne `#85adad` (samme som kontoikonet, se over) |
+| Vindu (kontomodalens «Utseende») | flaten hvit, topplinja himmelblå `#9db3d9` som månen |
 | Lyspære (introduksjon, konto-modalen, idéknappen) | pæra bleik glødegul `#f0d772`, sokkelen kun streker |
 | Enheter (kontomodalens «Enheter og økter») | skjermen slate-blå `#7a90ab`, telefonen varm grå-tan `#a8967a` |
 
@@ -539,6 +543,11 @@ Størrelse/form kommer fra egne klasser: `.btn` (modaler), `.btn-small`,
   hvert nivå, og `docs/tilgjengelighet.md` for Alt-snarveiene som ligger på de
   samme elementene. Listevisningens `.card-head`/`.cat-head` har nå det samme
   oppsettet, så kollaps og flytting er like tilgjengelige der.
+- `.stepper` + `.stepper-value`: trinnvelger (− verdi +) der verdien selv er knappen
+  tilbake til standard. Knappen ved grensen er `disabled`. I bruk for
+  visningsstørrelsen.
+- `.menu-toggle`: ≡/✕ for den skjulte toppmenyen — glassflate, minst 44 px på
+  skjermen ([`menus.md`](menus.md)).
 - `.toggle-switch` + `.toggle-knob`: av/på-bryteren (varseltypene, varselkanalen,
   e-postsamtykket i konto-modalen). Den kan DRAS på nøyaktig samme vis som den
   segmenterte: grip knotten, før den, slipp — den snapper til nærmeste ende.

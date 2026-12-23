@@ -255,6 +255,36 @@ toppmenyen OG toppkontrollgruppen + `--board-gap`) — se
 `docs/board-layout.md`. At det MÅLES er det som gjør at klaringen følger med
 når panelet vokser med sonen, og når gruppen brytes til flere rader.
 
+## Automatisk skjult toppmeny
+
+Valgfritt, per enhet, av som standard (Konto → Utseende, [`visning.md`](visning.md)).
+Står det på, er hele toppmenyen — panelet og toppkontrollene — skjult, innholdet
+begynner øverst på skjermen, og appen starter alltid med menyen lukket.
+
+**≡ (`#menu-toggle`) er det eneste som står igjen.** Den ligger øverst til høyre, er
+minst 44 px på skjermen i alle visningsstørrelser, og er SAMME knapp på samme sted
+som ✕. Den opptar ingen stripe: det øverste kortet i ytterste kolonne gir den rom i
+korthodet, så kortets egen menyknapp står ved siden av. En prikk (`.menu-toggle-dot`)
+sier at det ligger uleste varsler eller invitasjoner i menyen; den leser badgene selv.
+≡ finnes ikke før innlogging eller over notat-/oppskriftsbildet, og ligger under alle
+modaler.
+
+**Menyen er den ordinære, foldet ut OVER innholdet** — ingen kopi. Klasser på
+`<html>`: `autohide-menu` (innstillingen) og `menu-open` (foldet ut nå). Board-ets
+klaring avhenger bare av den første, så ingenting flytter seg når menyen åpnes. Den
+skjules med `visibility`, fordi `syncTopChrome` og slippmålet i den trenger layouten.
+
+Den **åpnes** bare av ≡ og av et liste-drag som holdes øverst
+([`drag-and-drop.md`](drag-and-drop.md), «Flytting av lister til en annen mappe») —
+aldri av rulling. Den **lukkes** av ✕, trykk utenfor, rulling i innholdet, fanebytte
+og ethvert valg i menyen. Et trykk utenfor lukker uten å treffe det som lå under.
+Escape og Androids tilbakeknapp lukker den SIST, etter alle lag over. Et felt som
+redigeres i innholdet beholder fokus og tekst hele veien. Lukkes en modal som ble
+åpnet fra menyen, går fokus til ≡.
+
+Demonstrasjonen peker på knapper i menyen og setter skjulingen på pause
+(`suspendAutoHide`); valget røres ikke. `tests/autohide-menu.test.js`.
+
 ## Toppkontrollene (`.corner-controls`, `#corner-controls`)
 
 ÉN fast gruppe i øvre høyre hjørne av VIEWPORTET (`position: fixed`, 12 px fra
@@ -506,9 +536,9 @@ tilbake til menyen. Detaljene står i [oppskrifter.md](oppskrifter.md).
 
 ## Konto-modalen (`#account-modal`, kontoknappen)
 
-Modalen er et **trekkspill med fem skuffer** (`#account-acc`) — pluss to ting
+Modalen er et **trekkspill med seks skuffer** (`#account-acc`) — pluss to ting
 som står utenfor dem. Prinsippet er at man skal se HVA kontoen tilbyr uten å
-lese alt den inneholder: sammenslått er hele modalen fem overskrifter og
+lese alt den inneholder: sammenslått er hele modalen seks overskrifter og
 språkvalget.
 
 Innhold (ovenfra og ned):
@@ -535,23 +565,27 @@ Innhold (ovenfra og ned):
      enhet viser → godkjenning (samme som å skanne QR-koden).
    - **Passkeys** (`#account-passkeys`, bare der passkeys kan brukes): listen,
      «Legg til passkey» og «Fjern». Se `docs/innlogging.md`.
-3. **«Tips»** (`#acc-tips`): **«Demonstrasjon av Huskis»** (`#menu-tour`, med
+3. **«Utseende»** (`#acc-display`): **Visningsstørrelse** (`.stepper`: − prosent +;
+   trykk på prosenten gir 100 %) og **Skjul toppmenyen automatisk**. Begge gjelder
+   bare denne enheten og virker med en gang, med modalen åpen — se
+   [`visning.md`](visning.md).
+4. **«Tips»** (`#acc-tips`): **«Demonstrasjon av Huskis»** (`#menu-tour`, med
    `#tour-restart` → «Vis på nytt» — demoen kjører i en simulering og rører aldri
    innholdet på kontoen, se `docs/introduksjon.md`) og **tastatursnarveiene**
    (`.menu-keys`). Det man går hit for å LÆRE, ikke for å endre.
-4. **«Enheter og økter»** (`#acc-devices`): innloggede enheter og fjern-utlogging
+5. **«Enheter og økter»** (`#acc-devices`): innloggede enheter og fjern-utlogging
    — se `docs/accounts.md`.
-5. **«KI-assistenter»** (`#acc-ai`): adressen og veiledningen for å koble til en
+6. **«KI-assistenter»** (`#acc-ai`): adressen og veiledningen for å koble til en
    assistent, tilkoblingene med fullmakter og avgrensning, standardplasseringer
    og Aktivitet med Angre. Lastes først når skuffen åpnes — se `docs/mcp.md`.
-6. **«Logg ut / slett konto»** (`#acc-session`): `.menu-account-actions` med
+7. **«Logg ut / slett konto»** (`#acc-session`): `.menu-account-actions` med
    **«Logg ut»** (GUL, med bekreftelse) i venstre ende og **«Slett konto»**
    (RØD, med søppelkasse-ikon) i høyre. Fargene skiller det reversible fra det
    endelige; avstanden hindrer feiltrykk. Slett-knappen åpner
    `#delete-account-modal` (advarsel + sveip-for-å-bekrefte) — se
    `docs/accounts.md`. At de to ligger bak en lukket skuff er halve poenget:
    ingen av dem er i veien for noe annet man kom hit for å gjøre.
-7. **Språk** (`#menu-language`) — UTENFOR trekkspillet, nederst: en
+8. **Språk** (`#menu-language`) — UTENFOR trekkspillet, nederst: en
    `.menu-setting`-rad med en `<select>` (Norsk/English). Etiketten står på
    BEGGE språk («Språk · Language»), og raden er synlig uten å åpne noe. Den som
    har havnet i feil språk skal ikke måtte gjette hvilken skuff valget ligger i,

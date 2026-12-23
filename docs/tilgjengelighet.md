@@ -346,7 +346,8 @@ gulvet.
 ## Bevegelse
 
 `prefersReducedMotion()` og `@media (prefers-reduced-motion: reduce)` gjelder
-alle animasjoner — se `design-system.md`. Ingen `user-scalable=no`.
+alle animasjoner — se `design-system.md`. Ingen `user-scalable=no`: knipezoom og
+nettleserens egen zoom virker i tillegg til appens visningsstørrelse.
 
 ## Berøringsflater
 
@@ -374,6 +375,11 @@ Unntak, med vilje:
 - `.meta-chip` (26 px) og `.item-text` er stablet med 3 px mellom seg inne i
   raden og kan ikke vokse uten å overlappe hverandre. Begge er over AA-gulvet på
   24 px, og begge er tekstmål, ikke ikonknapper.
+
+**Nedskalert visning** ([`visning.md`](visning.md)) krymper også berøringsfeltene. ≡,
+trinnvelgeren og knappene som står alene i enden av en rad (`--touch-row`) holder
+igjen; de siste vokser ikke forbi radhøyden, for overlapp er verre enn et litt mindre felt. 44-kravet
+over gjelder 100 %.
 
 Notat-editoren har sine egne to tall av samme grunn: verktøyknappene er 38 px
 med `gap: 6`, spesialtegnene 40 px med `gap: 4` — begge summerer til nøyaktig
