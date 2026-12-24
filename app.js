@@ -10451,7 +10451,7 @@
     // Bare siden man er på vei TIL, kan nås mens de to glir.
     function reachOnly(entry, other) { other.el.inert = true; entry.el.inert = false; }
 
-    function open(id) {
+    function goTo(id) {
       settle();
       const from = top();
       if (!from || from.id === id) return;
@@ -10517,7 +10517,7 @@
       if (ev.key === 'ArrowLeft') { if (back()) ev.preventDefault(); return; }
       if (ev.key === 'ArrowRight') {
         const row = ev.target.closest('[data-nav]');
-        if (row) { ev.preventDefault(); open(row.dataset.nav); }
+        if (row) { ev.preventDefault(); goTo(row.dataset.nav); }
         return;
       }
       if (ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp') return;
@@ -10587,7 +10587,7 @@
     view.addEventListener('pointercancel', endSwipe);
 
     return {
-      open, back, reset, replace, settle, unpin,
+      goTo, back, reset, replace, settle, unpin,
       current: () => (top() ? top().id : null),
       has: (id) => stack.some((e) => e.id === id),
       busy: () => !!slide,
@@ -10709,7 +10709,7 @@
     const el = accountPageEl(p.id);
     el.prepend(menuPageHead({ title: tr(p.label), onBack: () => accountNav.back(), onClose: closeAccount }));
     labelMenuPage(el, tr(p.label));
-    const row = menuRow(p.icon, tr(p.label), () => accountNav.open(p.id),
+    const row = menuRow(p.icon, tr(p.label), () => accountNav.goTo(p.id),
       { nav: p.id, value: p.value ? '' : null });
     p.valueEl = row.querySelector('.obj-menu-value');
     document.getElementById(ACCOUNT_ROWS[p.parent || 'root']).appendChild(row);
@@ -16044,7 +16044,7 @@
 
     // 2) Undermenyene: Ansvarlig, Tidsplan og Flytt.
     objMenuSubs(spec).forEach((sub) => {
-      add(sub.id, sub.icon, sub.label, () => objMenuNav.open(sub.id), { nav: sub.id, value: sub.value });
+      add(sub.id, sub.icon, sub.label, () => objMenuNav.goTo(sub.id), { nav: sub.id, value: sub.value });
     });
 
     /* 3) Deling og medlemmer — kun område og mappe. Det er de to nivåene som
