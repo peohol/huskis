@@ -592,6 +592,19 @@
     clearTimeout(saveTimer);
     writeCacheNow();
   }
+  /* Siden kan forsvinne når som helst etter dette — omlasting, lukket fane, en
+     app Android avslutter i bakgrunnen — og da fyrer aldri den ventende
+     skrivingen. Lytterne må registreres ETTER de andre som skriver på vei ut
+     (buffrede slettinger, åpent notat, åpen oppskrift): lyttere kjører i
+     registreringsrekkefølge, og de andre bestiller skrivingen denne fullfører.
+     Bare BRUKERENS endringer (`cacheDirty`): synkens egen bokføring ligger på
+     serveren og hentes igjen, og skal ikke på vei ut legge seg over en post en
+     annen fane kan ha skrevet i mellomtiden. */
+  function wireLeaveFlush() {
+    const flush = () => { if (authUser && cacheDirty) flushCacheWrite(); };
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
+  }
   // Teller lokale endringer som skal til skyen. `syncedSeq` rykker fram til den
   // verdien `saveSeq` hadde da en synk-runde leste staten — men KUN når runden
   // fikk pushet alt. Er de ulike, ligger det lokale endringer serveren ikke har
@@ -31796,6 +31809,8 @@
     authCodeFor = null;
     stopQrLogin();
     if (cloudStartedFor !== authUser.id) {
+      // Rett fra en konto til en annen: den forriges ventende skriving, som i `cloudStop`.
+      if (cloudStartedFor) flushCacheWrite();
       cloudStartedFor = authUser.id;
       // Nullstill FØRST, last så denne brukerens egen post: uten buffer starter
       // vi helt tomt (og med ukjent historikk), aldri på noe fra en annen konto.
@@ -31813,6 +31828,9 @@
       loadNoteOps();   // samskrivingskøen er per konto, som resten av bufferen
       loadNoteDrafts();   // …og det samme gjelder de strandede utkastene
       render();
+      // Rendringen bestiller en skriving, men viser bare det som nettopp ble
+      // lest: brukeren har ikke endret noe ennå.
+      cacheDirty = false;
     }
     // Sikkerhetsnett for readiness-punktet: `initAccounts()` har normalt satt
     // det allerede, før sin egen `getSession()`, så dette er et no-op. Det står
@@ -31883,6 +31901,9 @@
     try { noteLiveFlush(); } catch (e) { /* ignore */ }
     closeNoteLive();
     clearNoteCollabStore();
+    // En ventende skriving ser på `state` først når den fyrer: uten dette ville
+    // den lagret det tømte treet under i kontoens post, over brukerens arbeid.
+    flushCacheWrite();
     syncStatus.stop();
     /* Demoen tilhørte den utloggede kontoen. Uten dette blir laget, tidsuret og
        `body.tour-demo` stående for NESTE konto som logger inn — og verre:
@@ -33574,6 +33595,7 @@
   // Hovedfanene FØR kontomodus starter: `setMainTab` bestemmer hvilket board
   // som er synlig, og den første rendringen skal treffe riktig ett.
   wireMainTabs();
+  wireLeaveFlush();   // etter alle andre som skriver på vei ut
   setMainTab(readMainTab(), { silent: true });
   initAccounts();
   // OTA-hentingen (fase 5): ett manifest-oppslag per oppstart, kun i native
