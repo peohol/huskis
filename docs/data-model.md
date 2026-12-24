@@ -210,7 +210,8 @@ Alt liste-/listepunkt-UI er fortsatt scopet til den AKTIVE mappen.
 - **Avkryssing av listepunkter** (`item.done`): rir på innholds-registeret (`ts`/`org`,
   som `text`/`trashed`) — LWW ved samtidig endring. Avkryssede listepunkter flyttes
   (med FLIP, se `toggleItemDone`) til en egen **«Utført»-seksjon** nederst i kortet
-  (skilt med en linje), med lavere bakgrunns-opacity + gjennomstreking. `pos`
+  (en skuff som er lukket som standard; åpen/lukket er en visning på enheten og
+  lagres ikke), med lavere bakgrunns-opacity + gjennomstreking. `pos`
   endres IKKE, så et reaktivert listepunkt sorterer tilbake til nøyaktig sin gamle
   plass blant de aktive (og skyver den som nå står der, ett hakk ned). ⟲-knappen
   på «Utført»-linja (`restoreAllDone`) gjør det samme for ALLE utførte i lista på

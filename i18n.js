@@ -1041,6 +1041,7 @@
     'label.deleteIdea':     ['Slett idéen {name}', 'Delete the idea {name}'],
     'label.dissolveIdeaCat': ['Løs opp idékategorien {name}', 'Dissolve the idea category {name}'],
     'label.addIdeaInCat':   ['Legg til idé i kategorien {name}', 'Add idea to the category {name}'],
+    'label.doneDrawerIn':   ['Utført i {name}: {count}', 'Done in {name}: {count}'],
     'label.restoreDoneIn':  ['Gjenopprett alle utførte listepunkter i {name}',
                              'Restore all completed items in {name}'],
     'label.deleteDoneIn':   ['Slett alle utførte listepunkter i {name}',

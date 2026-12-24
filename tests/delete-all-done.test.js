@@ -119,6 +119,7 @@ async function run(label, vp, mobile) {
     d.done.length === 4 && d.level1.length === 1 && d.inCat.length === 0, JSON.stringify(d));
 
   /* ---------- 3) Plassering: samme linje som «Utført», til HØYRE for ⟲ ---------- */
+  await card.locator('.done-toggle').click();   // skuffen er lukket som standard; her måles mot radene i den
   const geom = await p.evaluate(() => {
     const c = document.querySelector('.card[data-id="card-A"]');
     const div = c.querySelector('.done-divider');
