@@ -752,6 +752,13 @@ Størrelse/form kommer fra egne klasser: `.btn` (modaler), `.btn-small`,
   listepunkter flyttes med FLIP til en egen **«Utført»-seksjon** (`.items-done`,
   skilt med `.done-divider`) nederst i kortet; `done` er datamodell (se
   `docs/data-model.md`). Avkryssede rader kan ikke dras (`canDrag` gater på `done`).
+- `.done-toggle`: «Utført»-linja er håndtaket på en **skuff som er lukket som
+  standard** — vinkel, «Utført», antall «(N)» og skillelinja (knappens `::after`),
+  med `aria-expanded`. Åpen/lukket huskes per liste så lenge appen er åpen
+  (`doneDrawerOpen`), men lagres og synkes ikke; `paintDoneDrawer` er det ene
+  stedet skuffen males. Lukket skuff = `hidden` på `.items-done`. Krysses noe av
+  mens den er lukket, flyr en kopi av raden ned i linja. ⟲ og 🗑 virker også når
+  skuffen er lukket.
 - `.done-restore`: ⟲-knappen helt til HØYRE på «Utført»-linja (`ICONS.restoreArrow`
   — sirkel med et 93°-gap som retter seg ut i en tangent og ender i en pilspiss
   mot klokka) som reaktiverer ALLE utførte listepunkter i lista på én gang
@@ -761,11 +768,9 @@ Størrelse/form kommer fra egne klasser: `.btn` (modaler), `.btn-small`,
   ring som lysner ved hover, 36×36. Ikonet har svart strek (#111) i seg selv, som
   resten av ikonsettet — knappen bruker IKKE `.icon-btn` (den setter
   `color: var(--ink-soft)` senere i fila og vant over et lokalt `color: #111`,
-  som gjorde ikonet blekt). Skillelinja er divider-ens `::after` og ligger derfor
-  sist i flex-rekkefølgen, så knappen får `order: 1` for å havne etter den, og
-  `margin-right: 6px` (listepunktenes egen polstring) stiller den i samme kolonne
-  som radenes menyknapp. Skjult i en frosset liste, som avmerkingsboksene er
-  deaktiverte der.
+  som gjorde ikonet blekt). 🗑 ved siden av har `margin-right: 6px` (listepunktenes
+  egen polstring), så den står i samme kolonne som radenes menyknapp. Skjult i en
+  frosset liste, som avmerkingsboksene er deaktiverte der.
 - Ingen lasteindikatorer/spinnere: operasjoner utføres optimistisk og
   serialiseres i en bakgrunnskø (se `docs/accounts.md`) — UI-et venter aldri
   synlig på at noe skal lande. (Den gamle `.spinner`-klassen er fjernet.)
