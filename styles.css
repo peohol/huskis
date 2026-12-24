@@ -1916,32 +1916,48 @@ body:not(.note-editing):has(.drop-dock:not([hidden]) .item-trash:not([hidden])) 
   gap: 10px;
   padding: 0 10px;
 }
-.done-divider span {
-  flex: 0 0 auto;
+/* Linja er skuffens håndtak: hele strekningen fra vinkelen til knappene er
+   trykkflate, og hårstreken er knappens egen ::after. */
+.done-toggle {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: var(--touch);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: none;
+  border-radius: 9px;
+  background: none;
+  cursor: pointer;
+  font-family: inherit;
   font-size: var(--fs-xs);
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--on-color-soft);
 }
-.done-divider::after {
+.done-toggle:hover { color: var(--ink); }
+.done-toggle:focus-visible { outline: var(--focus-w) solid var(--focus); outline-offset: 2px; }
+.done-chev { flex: 0 0 auto; display: flex; }
+.done-chev .icon { width: 18px; height: 18px; }
+.done-toggle[aria-expanded='true'] .done-chev { transform: rotate(90deg); }
+.done-toggle::after {
   content: '';
   flex: 1 1 auto;
+  margin-left: 4px;
   height: 1px;
   background: var(--hairline);
 }
 /* «Gjenopprett alle utførte» (⟲) og «Slett alle utførte» (🗑) står på
-   «Utført»-linja, begge etter skillelinja: linja er divider-ens ::after og
-   ligger derfor sist i flex-rekkefølgen; `order` på knappene (som står før
-   pseudo-elementet i DOM-en) flytter dem forbi den — ⟲ først, 🗑 helt til
-   høyre for den (oppgaven ber om 🗑 til høyre for ⟲). Containerens `gap: 10px`
+   «Utført»-linja, begge etter skuffens håndtak (som bærer skillelinja): ⟲
+   først, 🗑 helt til høyre for den. Containerens `gap: 10px`
    gir avstanden mellom de to knappene. 🗑 står i samme 36px-kolonne som
    listepunktenes menyknapp: begge containere har 10px sidepolstring, og
    `margin-right: 6px` legger til .item-ens egen polstring, så ikonene står
    nøyaktig over hverandre. Selve knappeflaten er den delte hvite
    flate-knappen — se `.cat-cog, .done-restore, .done-delete` lenger nede. */
-.done-restore { order: 1; }
-.done-delete { order: 2; margin-right: 6px; }
+.done-delete { margin-right: 6px; }
 .items-done {
   list-style: none;
   display: flex;
@@ -2431,8 +2447,8 @@ body.is-dragging * {
 .menu-page-body { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .menu-nav.is-sliding { flex: none; }
 .menu-nav.is-sliding > .menu-page { position: absolute; top: 0; left: 0; will-change: transform; }
-/* Et raskt nytt trykk skal ikke treffe en rad på siden som er på vei inn. */
-.menu-nav.is-sliding .menu-page-body { pointer-events: none; }
+/* Et raskt nytt trykk skal ikke treffe det som farer forbi (`createMenuNav`). */
+.menu-nav.is-sliding > .menu-page { pointer-events: none; }
 /* Sveip til høyre går tilbake: loddrett er rulling, vannrett er vårt. */
 .menu-page:not([data-page='root']), .menu-page:not([data-page='root']) .menu-page-body {
   touch-action: pan-y pinch-zoom;

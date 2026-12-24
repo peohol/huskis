@@ -69,7 +69,9 @@ klikket nettleseren kan sende etter et sveip, spises.
 - Siden er en navngitt `role="group"` med overskrift. `↑`/`↓` går mellom radene,
   `→` åpner, `←` går tilbake. Et felt eier sine egne piltaster.
 - Med redusert bevegelse byttes siden uten glidning. Et trykk mens noe glir,
-  fullfører glidningen først, så raske trykk aldri gir to halve sider.
+  fullfører glidningen først. Knappene som farer forbi, tar ikke imot trykk;
+  trykket gjelder toppfeltet slik det blir stående. Raske trykk på pilen går
+  derfor ett nivå hver, som Escape.
 
 ### Slik lager du en ny undermeny
 
@@ -88,8 +90,8 @@ av tabellen. Skal noe hentes først når siden åpnes, gjøres det i
 onChange, onSettled })`, `menuPageHead` og `menuRow`, og menyens lag i
 `closeTopLayer` med `back()` foran lukkingen.
 
-En ny undermeny skal ha minst to valg eller en egen flate. En handling som er
-ferdig med ett trykk, er en rad uten vinkel.
+En undermeny er for flere valg, eller for ett valg som trenger en forklaring
+(Søppelkasse). En handling som er ferdig med ett trykk, er en rad uten vinkel.
 
 Tester: `tests/menu-navigation.test.js` (mekanikken, sveip, endringer utenfra),
 `tests/account-menu.test.js`, `tests/object-menu.test.js`. Hjelperne for å gå
@@ -190,7 +192,8 @@ listekortet med `.share-badge`.
 ### Undermenyene
 
 «Ansvarlig», «Tidsplan» og «Flytt» er undermenyer («Nestede menyer», over).
-Raden viser gjeldende verdi: den ansvarliges navn (eller «Ingen») og tidene.
+Raden viser gjeldende verdi: den ansvarliges navn (eller «Ingen») og tidene. En
+periode som trenger årstall, er for lang for raden, og da står bare fristen.
 
 - **Ansvarlig** ▸ de samme radene som ansvarlig-velgeren, med det gjeldende valget
   merket. Et valg lagres og går tilbake til hovedmenyen, som viser det nye navnet.

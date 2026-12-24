@@ -118,9 +118,12 @@ async function run(label, vp, mobile) {
     'ai-prefs': ['ai-prefs'],
     'ai-activity': ['ai-activity-list'],
   };
+  const ki = () => p.evaluate(() => window.kall.filter((k) => k.startsWith('mcp_')).length);
   const før = await kall('list_my_devices');
+  let kiFør = null;                              // KI-kallene før man går inn dit
   const feil = [];
   for (const id of Object.keys(innhold)) {
+    if (id === 'ai') kiFør = await ki();
     if (id.startsWith('ai-')) await openSub(p, 'ai');
     await openSub(p, id);
     const f = await p.evaluate(({ id: side, ids }) => {
@@ -143,6 +146,7 @@ async function run(label, vp, mobile) {
   log(label + ' 3: hver undermeny har innholdet sitt, fast toppfelt og ingen avkuttet bunn', !feil.length, feil);
   log(label + ' 6: enhetslistene hentes når menyene som viser dem åpnes, ikke før',
     før === 0 && await kall('list_my_devices') >= 1, [før, await kall('list_my_devices')]);
+  log(label + ' 6: ingenting om KI-assistentene hentes før man går inn dit', kiFør === 0 && await ki() >= 1, [kiFør, await ki()]);
 
   /* ---------- 4) Visningsstørrelsen ---------- */
   await openSub(p, 'display');

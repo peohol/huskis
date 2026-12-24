@@ -198,6 +198,58 @@ async function shared(label, browser, vp, mobile) {
   await p.evaluate(() => { window.__huskis.systemBack(); window.__huskis.systemBack(); });
   await settled(p);
   log(label + ' 5: to raske tilbaketrykk går nøyaktig to nivåer', await pageOf(p, ACCOUNT) === 'root');
+  // Midt i glidningen er siden på vei ut utenfor rekkevidde, også for Tab.
+  const underveis = await p.evaluate(() => {
+    const ut = document.querySelector('#account-nav [data-page="root"]');
+    document.querySelector('[data-nav="ai"]').click();
+    const glir = !!document.querySelector('#account-nav.is-sliding') && ut.getClientRects().length > 0;
+    ut.querySelector('[data-nav="profile"]').focus();
+    return { glir, fokusUte: ut.contains(document.activeElement) };
+  });
+  log(label + ' 5: siden som glir ut, kan ikke ta fokus', underveis.glir && !underveis.fokusUte, underveis);
+  await settled(p, 'ai');
+  await openSub(p, 'ai-connect');
+  const pil = await p.locator('[data-page="ai-connect"] .menu-back').boundingBox();
+  const pm = [pil.x + pil.width / 2, pil.y + pil.height / 2];
+  // To trykk er to nivåer, uansett hvor i glidningen det andre faller. Flere stopper i hovedmenyen.
+  const trykk = async (antall, pause) => {
+    await p.evaluate(async ({ x, y, antall: a, n }) => {
+      for (let i = 0; i < a; i++) {
+        document.elementFromPoint(x, y).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: x, clientY: y }));
+        for (let k = 0; k < n; k++) await new Promise(requestAnimationFrame);
+      }
+    }, { x: pm[0], y: pm[1], antall, n: pause });
+    await settled(p);
+    const ut = await pageOf(p, ACCOUNT);
+    if (ut === 'root') { await openSub(p, 'ai'); await openSub(p, 'ai-connect'); }
+    return ut;
+  };
+  const havnet = [];
+  for (const [a, n] of [[2, 0], [2, 1], [2, 3], [4, 2]]) {
+    havnet.push(await trykk(a, n));
+    if (havnet[havnet.length - 1] !== 'root') break;
+  }
+  log(label + ' 5: raske trykk på tilbakepilen går ett nivå hver, og stopper i hovedmenyen',
+    havnet.join() === 'root,root,root,root', havnet);
+  // Krysset på siden som kommer inn, farer forbi pilen: det skal ikke kunne treffes på veien.
+  const forbi = await p.evaluate(async () => {
+    const nav = document.querySelector('#account-nav');
+    window.__huskis.systemBack();
+    let rammer = 0;
+    const truffet = [];
+    while (nav.classList.contains('is-sliding')) {
+      rammer++;
+      nav.querySelectorAll('.menu-page:not([hidden]) button').forEach((b) => {
+        const r = b.getBoundingClientRect();
+        const e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        if (e && nav.contains(e) && e.closest('button')) truffet.push(b.className);
+      });
+      await new Promise(requestAnimationFrame);
+    }
+    return { rammer, truffet: [...new Set(truffet)] };
+  });
+  log(label + ' 5: ingen knapp kan treffes mens sidene glir', forbi.rammer > 0 && !forbi.truffet.length, forbi);
+  await p.evaluate(() => window.__huskis.systemBack()); await settled(p, 'root');
   const box = await p.locator('[data-nav="ai"]').boundingBox();
   const midt = [box.x + box.width / 2, box.y + box.height / 2];
   if (mobile) { await p.touchscreen.tap(...midt); await p.touchscreen.tap(...midt); } else await p.mouse.dblclick(...midt);
@@ -288,6 +340,14 @@ async function dialogs(browser) {
   await p.mouse.click(5, 5);
   log('9: et trykk utenfor lukker hele menyen', await pageOf(p, ACCOUNT) === 'lukket');
 
+  /* Fokus tilbake til knappen i undermenyen som åpnet dialogen. */
+  await openAccount(p); await openSub(p, 'profile');
+  await p.locator('#delete-account-btn').click(); await p.locator('#delete-account-modal').waitFor();
+  await p.keyboard.press('Escape');
+  await p.waitForFunction(() => document.activeElement.id === 'delete-account-btn', null, { timeout: 2000 }).catch(() => {});
+  log('9: fokus går tilbake til knappen som åpnet dialogen', await focusName(p) === 'delete-account-btn', await focusName(p));
+  await p.evaluate(() => window.__huskis.closeAccount());
+
   /* ---------- 10) Nær skjermkanten ---------- */
   await openItem(p, 6);
   const mål = () => p.evaluate((s) => {
@@ -302,6 +362,40 @@ async function dialogs(browser) {
   await p.setViewportSize({ width: 900, height: 420 }); await p.waitForTimeout(150);
   log('10: … også når vinduet krymper mens undermenyen står åpen',
     (await mål()).inne && await pageOf(p, OBJ) === 'time', await mål());
+  await p.keyboard.press('Escape'); await p.keyboard.press('Escape');
+
+  /* ---------- 8) Verdien i raden: en periode med årstall kortes ned ---------- */
+  await p.setViewportSize({ width: 900, height: 700 });
+  const periode = async (start, due) => {
+    await p.evaluate(({ id, s, d }) => {
+      const it = window.__huskis.state.universes[0].groups[0].cards[0].items.find((x) => x.id === id);
+      it.start = s; it.due = d; window.__huskis.render();
+    }, { id: ITEM(6), s: start, d: due });
+    await openItem(p, 6);
+    const v = await p.locator(OBJ + ' [data-nav="time"] .obj-menu-value').evaluate((e) => [e.textContent, e.scrollWidth <= e.clientWidth]);
+    await p.keyboard.press('Escape');
+    return v;
+  };
+  const år = new Date().getFullYear() + 2;
+  const langt = await periode(år + '-02-01', år + '-03-05');
+  log('8: en periode med årstall vises som fristen, uten å bli kuttet', langt[0] === 'Frist 5. mar ' + år && langt[1], langt);
+
+  /* ---------- 8) Menyen i et åpent notat blir ved knappen der ---------- */
+  await p.evaluate(() => {
+    const H = window.__huskis;
+    H.setMainTab('notes'); H.addNoteProject('Bokhylla'); H.addNote();
+  });
+  await p.locator('#note-menu-btn').click(); await p.locator(OBJ).waitFor();
+  await p.evaluate(() => window.__huskis.render());
+  await p.waitForTimeout(50);
+  await p.setViewportSize({ width: 860, height: 700 }); await p.waitForTimeout(150);
+  const ved = await p.evaluate((s) => {
+    const a = document.getElementById('note-menu-btn').getBoundingClientRect();
+    const b = document.querySelector(s).getBoundingClientRect();
+    const kort = document.querySelector('.note-card .obj-menu-btn');
+    return { kort: !!kort, avstand: Math.round(Math.min(Math.abs(a.left - b.right), Math.abs(b.left - a.right))), dy: Math.round(Math.abs(a.top - b.top)) };
+  }, OBJ);
+  log('8: menyen i et åpent notat blir stående ved sin egen knapp', ved.kort && ved.avstand <= 12 && ved.dy <= 12, ved);
   log('9–10: ingen JS-feil', p.errs.length === 0, p.errs.join(' | '));
   await p.context().close();
 }
