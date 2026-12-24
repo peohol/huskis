@@ -314,8 +314,13 @@ async function touch(browser) {
     .toString(), id);
   await p.evaluate((a) => { window.ACC = a; }, ACCOUNT);
   await p.locator(ACCOUNT + ' [data-nav="trash"]').scrollIntoViewIfNeeded();
-  const før = await scroll('root');
+  // Playwright kan rulle raden på nytt før det trykker: posisjonen leses i selve trykket.
+  await p.evaluate((sel) => {
+    const body = document.querySelector(sel + ' [data-page="root"] .menu-page-body');
+    body.addEventListener('pointerdown', () => { window.__vedTrykk = Math.round(body.scrollTop).toString(); }, { capture: true, once: true });
+  }, ACCOUNT);
   await openSub(p, 'trash'); await back(p);
+  const før = await p.evaluate(() => window.__vedTrykk);
   log('4: hovedmenyen står der den sto', Number(før) > 20 && await scroll('root') === før, [før, await scroll('root')]);
   await openSub(p, 'security');
   log('4: undermenyen starter øverst', await scroll('security') === '0');
