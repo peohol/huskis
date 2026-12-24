@@ -135,7 +135,7 @@ koblet med `attachKeyHandle`. Nav-modalens board bygges med `keyboard: false`:
 dnd-kits egen tastatursensor ville kjempet om `Enter`/`Mellomrom`, som på et
 korthode og en mapperad allerede betyr noe annet. Snarveiene under er
 WCAG-alternativet til draget på ALLE nivåer, uansett hvilken motor som drar. Snarveiene virker på det som har fokus, og står
-oppført under Konto → Tips og veiledning (`.menu-keys`, se `docs/menus.md`).
+oppført under Innstillinger → Tips og veiledning (`.menu-keys`, se `docs/menus.md`).
 
 | Tast | Virkning |
 |---|---|

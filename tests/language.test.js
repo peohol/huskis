@@ -208,7 +208,7 @@ async function run(label, viewport, mobile) {
   log('3: hele UI-et er engelsk etter byttet',
     enUi.lang === 'en' && enUi.addList === 'New list' &&
     enUi.crumb === 'Workspaces and folders – switch, edit and share' &&
-    enUi.account === 'Open your account' &&
+    enUi.account === 'Open settings' &&
     enUi.cardMenu === 'Menu for the list “Handleliste”' &&
     enUi.addItem === 'Add item to “Handleliste”' &&
     enUi.check === 'Mark “Melk” as done',

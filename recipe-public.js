@@ -270,7 +270,7 @@
 
   function paintTheme() {
     if (!themeBtn || !THEME) return;
-    var dark = THEME.mode() === 'dark';
+    var dark = THEME.effective() === 'dark';
     themeBtn.innerHTML = dark ? ICONS.moon : ICONS.sun;
     var label = tr(dark ? 'theme.toLight' : 'theme.toDark');
     themeBtn.title = label;
@@ -278,9 +278,9 @@
   }
   if (themeBtn && THEME) {
     themeBtn.addEventListener('click', function () {
-      THEME.setMode(THEME.mode() === 'dark' ? 'light' : 'dark');
-      paintTheme();
+      THEME.setMode(THEME.effective() === 'dark' ? 'light' : 'dark');
     });
+    THEME.onChange(paintTheme);
   }
 
   /* ---- Invitasjonen nederst ----

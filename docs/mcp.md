@@ -19,7 +19,7 @@ aldri mer enn den modellen, bare mindre.
   (`set local role authenticated` + JWT-claims, som PostgREST). RLS,
   capabilities, LWW-vaktene, gravsteinene og triggerne er den autoritative
   kontrollen; serveren har ingen egen rettighetsmodell å holde i takt.
-- Alt en assistent gjør, vises under **Konto → KI-assistenter → Aktivitet**, og
+- Alt en assistent gjør, vises under **Innstillinger → KI-assistenter → Aktivitet**, og
   kan angres der eller med verktøyet `undo_agent_action`.
 
 ## Filene
@@ -99,7 +99,7 @@ Serveren er sin egen autorisasjonsserver. Utsteder (`iss`) er
 ## Fullmakter og avgrensning
 
 En tilkobling (`mcp_grants`) har fullmakter og en avgrensning, valgt på
-samtykket og endret under Konto → KI-assistenter:
+samtykket og endret under Innstillinger → KI-assistenter:
 
 | Fullmakt | Gir |
 |---|---|
@@ -302,7 +302,7 @@ veiledningen.
 
 ## Appen
 
-Konto → **KI-assistenter** (`app.js`, blokken «KI-ASSISTENTER (MCP)»), med én
+Innstillinger → **KI-assistenter** (`app.js`, blokken «KI-ASSISTENTER (MCP)»), med én
 undermeny for hver del:
 adressen med kopiknapp og veiledning for ChatGPT og Claude, tilkoblingene
 (fullmakter, avgrensning, siste bruk, Endre, Koble fra), standardplasseringer

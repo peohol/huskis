@@ -76,7 +76,7 @@ export function delivery(status: Row, r: Row | null): Row {
   if (r && !r.willFire) {
     out.guidance = `Påminnelsen kommer IKKE til å varsle: ${REASON[r.reason] || r.reason}. Si det til brukeren.`;
   } else if (!status.closedDelivery) {
-    out.guidance = 'Ingen av brukerens enheter kan få et varsel mens Huskis er lukket (verken web push eller Android-appens bakgrunnshenting er på). Varselet vises i Huskis når appen er åpen. Ikke lov et varsel på telefonen; foreslå å slå på varsler under Konto › Varsler i Huskis.';
+    out.guidance = 'Ingen av brukerens enheter kan få et varsel mens Huskis er lukket (verken web push eller Android-appens bakgrunnshenting er på). Varselet vises i Huskis når appen er åpen. Ikke lov et varsel på telefonen; foreslå å slå på varsler under Innstillinger › Varsler i Huskis.';
   } else if (out.web_push_devices > 0) {
     out.guidance = 'Varsles på brukerens enheter med varsler på, også når Huskis er lukket.';
   } else if (r?.nextAt && Number(r.nextAt) - Date.now() < BACKGROUND_FETCH_MS + 5 * 60 * 1000) {

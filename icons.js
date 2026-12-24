@@ -91,12 +91,16 @@ window.ICONS = {
     '<path d="M12 3.5a13 13 0 0 1 3.6 8.5 13 13 0 0 1-3.6 8.5 13 13 0 0 1-3.6-8.5A13 13 0 0 1 12 3.5Z"></path>' +
     '</svg>',
 
-  /* Draktknappen (`#theme-toggle-btn`): viser hvilken drakt som ER aktiv, ikke
-     hvilken man bytter TIL — sol i lys drakt, måne i mørk. Skiven er varm
+  /* Temaet: segmentene i Innstillinger → Utseende, og hurtigknappene, som viser
+     hvilken drakt som ER aktiv, ikke hvilken man bytter TIL — sol i lys drakt, måne i mørk. Skiven er varm
      sol-oransje (#f0a83a), halvmånen kjølig himmelblå (#9db3d9) — to egne
      motivfarger i stedet for samme palettone, så de to ikke kan forveksles på
-     et blikk. Begge står stille i begge drakter (kun én vises om gangen).
-     paintThemeToggle() i app.js velger hvilken av de to som vises. */
+     et blikk. Begge står stille i begge drakter. `sunMoon` («følg systemet») er
+     én skive delt mellom de to fargene. */
+  sunMoon: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<path d="M12 4a8 8 0 0 0 0 16Z" fill="#f0a83a"></path>' +
+    '<path d="M12 4a8 8 0 0 1 0 16Z" fill="#9db3d9"></path>' +
+    '</svg>',
   sun: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
     '<circle cx="12" cy="12" r="5" fill="#f0a83a"></circle>' +
     '<path d="M12 1.5v2.2"></path>' +

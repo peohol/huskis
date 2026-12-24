@@ -9,11 +9,11 @@
        for å unngå at skjermen blinker hvitt før den blir mørk; her måles
        `data-theme` og den oppløste `--bg` i den FØRSTE rAF-en, altså før
        nettleseren har malt noe.
-    2. Standarden er LYS, uansett hva operativsystemet sier — det finnes ingen
-       «følg systemet», og et OS-bytte har ingen effekt på en lagret drakt.
-    3. Et eksplisitt valg overlever en omlasting. Begge draktknappene
-       (headerens, ved kontoknappen, og innloggingsskjermens egen — samme
-       knapp, malt likt) gjør det samme.
+    2. Standarden er LYS, uansett hva operativsystemet sier. Et eksplisitt valg
+       rokkes ikke av et OS-bytte; «System» følger det, fra første frame og
+       mens appen er åpen.
+    3. Valget overlever en omlasting. Det tas i Innstillinger → Utseende;
+       innloggingsskjermens knapp bytter lys ↔ mørk i ett trykk.
     4. Kortfargene speiles: SAMME tone, invertert lyshet. Kortene er lysere enn
        board-et i lys drakt og fortsatt lysere i mørk (bakgrunnen er da
        mørkere enn kortene) — det er separasjonen som må overleve, ikke tallet.
@@ -39,6 +39,7 @@
     NODE_PATH=$(npm root -g) node tests/dark-mode.test.js
 */
 const { chromium } = require('playwright');
+const { openSub, settled } = require('./menu-fixture');
 
 const BASE = process.env.HUSKIS_URL || 'http://localhost:8000';
 
@@ -136,13 +137,16 @@ async function seed(p) {
   const errs = [];
 
   /* ---------- 1. Attributtet står før første maling, uansett systemet ---------- */
-  console.log('\n--- Drakten settes før første maling — alltid lys, uavhengig av systemet ---');
-  for (const [what, scheme] of [['mørkt system', 'dark'], ['lyst system', 'light']]) {
+  console.log('\n--- Drakten settes før første maling — lys som standard, systemets når det er valgt ---');
+  for (const [what, scheme, lagret] of [['mørkt system', 'dark'], ['lyst system', 'light'],
+    ['mørkt system, «System» valgt', 'dark', 'system'], ['lyst system, «System» valgt', 'light', 'system']]) {
+    const drakt = lagret ? scheme : 'light';
     const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 }, colorScheme: scheme });
     const p = await ctx.newPage();
     p.on('pageerror', (e) => errs.push('[' + what + '] ' + e));
     // Kjører FØR all sidekode. rAF-en her fyrer før nettleseren maler første
     // bilde, så det den ser er nøyaktig det brukeren ville sett først.
+    await p.addInitScript((v) => { if (v) localStorage.setItem('huskis-theme', v); }, lagret || null);
     await p.addInitScript(() => {
       window.__firstFrame = new Promise((res) => {
         requestAnimationFrame(() => res({
@@ -154,16 +158,15 @@ async function seed(p) {
     });
     await p.goto(BASE + '/?mock=1');
     const first = await p.evaluate(() => window.__firstFrame);
-    check(`${what}: data-theme er «light» allerede i første frame (ingen «følg systemet»)`,
-      first.attr === 'light', first);
+    check(`${what}: data-theme er «${drakt}» allerede i første frame`, first.attr === drakt, first);
     check(`${what}: --bg er løst opp før første maling`, /^#[0-9a-f]{6}$/i.test(first.bg), first.bg);
     const st = await themeState(p);
-    check(`${what}: standarden er lys — ingenting lagret ennå`,
-      st.mode === 'light' && st.stored === null, st);
+    check(`${what}: ${lagret ? 'valget er lest' : 'standarden er lys — ingenting lagret ennå'}`,
+      st.mode === (lagret || 'light') && st.stored === (lagret || null), st);
     check(`${what}: første frame og den ferdig lastede siden er enige om --bg`,
       first.bg === st.bg, { first: first.bg, etter: st.bg });
     check(`${what}: <meta name="theme-color"> følger --bg`, st.meta === st.bg, st);
-    check(`${what}: color-scheme på rot-elementet er «light»`, st.colorScheme === 'light', st.colorScheme);
+    check(`${what}: color-scheme på rot-elementet er «${drakt}»`, st.colorScheme === drakt, st.colorScheme);
     await ctx.close();
   }
 
@@ -176,15 +179,15 @@ async function seed(p) {
 
   console.log('\n--- Innloggingsskjermens draktknapp ---');
   check('draktknappen finnes før innlogging', await p.locator('#auth-theme-toggle-btn').count() === 1);
-  check('den viser «bytt til mørk» mens lys er aktiv (ingen «følg systemet»)',
-    (await p.locator('#auth-theme-toggle-btn').getAttribute('aria-label')) === 'Bytt til mørk drakt');
+  check('den viser «bytt til mørk» mens lys er aktiv',
+    (await p.locator('#auth-theme-toggle-btn').getAttribute('aria-label')) === 'Bytt til mørkt tema');
   await p.locator('#auth-theme-toggle-btn').click();
   await p.waitForTimeout(250);
   let st = await themeState(p);
   check('valget slår gjennom med én gang', st.attr === 'dark' && st.mode === 'dark', st);
   check('valget er lagret på enheten', st.stored === 'dark', st.stored);
   check('navnet snudde til «bytt til lys» etter byttet',
-    (await p.locator('#auth-theme-toggle-btn').getAttribute('aria-label')) === 'Bytt til lys drakt');
+    (await p.locator('#auth-theme-toggle-btn').getAttribute('aria-label')) === 'Bytt til lyst tema');
   const darkBg = st.bg;
 
   await login(p);
@@ -242,19 +245,44 @@ async function seed(p) {
     { hode: flate && kanaler(flate.hode), flate: maltRgb });
   check('INGEN drakt-regel posisjonerer kortet (containing block for DnD)',
     !!flate && flate.position === 'static', flate && flate.position);
-  // Tilbake til lys fra draktknappen — den andre av de to kontrollene, og den
-  // som står ved siden av kontoknappen etter innlogging. Ingen `aria-pressed`
-  // (se paintThemeToggle): navnet ALENE sier hva trykket gjør, og det skal
-  // snu med drakten.
-  check('draktknappen er synlig etter innlogging', await p.locator('#theme-toggle-btn').isVisible());
-  check('den tilbyr «bytt til lys» mens mørk er aktiv',
-    (await p.locator('#theme-toggle-btn').getAttribute('aria-label')) === 'Bytt til lys drakt');
-  await p.locator('#theme-toggle-btn').click();
+  // Tilbake til lys fra det ordinære valget: Innstillinger → Utseende → Tema.
+  check('toppkontrollene har ingen draktknapp', await p.locator('#corner-controls .theme-toggle-btn').count() === 0);
+  await p.locator('#account-btn').click();
+  await openSub(p, 'display');
+  const valgt = () => p.evaluate(() => [...document.querySelectorAll('#theme-seg [role="radio"]')]
+    .map((b) => (b.getAttribute('aria-checked') === 'true' ? '*' : '') + b.textContent).join(' '));
+  check('temaet har tre valg, og det gjeldende er markert', await valgt() === 'Lyst *Mørkt System', await valgt());
+  await p.locator('#theme-seg [data-mode="light"]').click();
   await p.waitForTimeout(300);
   st = await themeState(p);
-  check('ett trykk på draktknappen bytter tilbake til lys', st.attr === 'light' && st.stored === 'light', st);
-  check('navnet snudde til «bytt til mørk» etter byttet',
-    (await p.locator('#theme-toggle-btn').getAttribute('aria-label')) === 'Bytt til mørk drakt');
+  check('ett trykk på «Lyst» bytter tilbake til lys', st.attr === 'light' && st.stored === 'light', st);
+
+  console.log('\n--- «System» følger enheten ---');
+  await p.keyboard.press('ArrowLeft');            // rundt: Lyst → System
+  await settled(p);
+  st = await themeState(p);
+  check('piltasten flytter valget, og går ikke tilbake i menyen',
+    st.mode === 'system' && await valgt() === 'Lyst Mørkt *System' &&
+    await p.evaluate(() => document.activeElement.dataset.mode) === 'system', [st, await valgt()]);
+  check('lyst system → lys drakt', st.attr === 'light' && st.stored === 'system', st);
+  await p.emulateMedia({ colorScheme: 'dark' });
+  await p.waitForTimeout(300);
+  st = await themeState(p);
+  const systemKort = await cardColors(p);
+  check('systemet blir mørkt mens appen er åpen → alt følger med',
+    st.attr === 'dark' && st.meta === st.bg && st.colorScheme === 'dark' && st.mode === 'system' && st.stored === 'system', st);
+  check('… også kortfargene', JSON.stringify(systemKort) === JSON.stringify(darkCards), systemKort);
+  await p.reload();
+  await p.waitForFunction(() => window.__huskis && window.__huskis.authUser && window.__huskis.lastMy, null, { timeout: 15000, polling: 200 });
+  st = await themeState(p);
+  check('«System» overlever en omlasting', st.mode === 'system' && st.attr === 'dark', st);
+  // Hurtigknappen i editoren bytter fra det man SER, og er et eksplisitt valg.
+  await p.evaluate(() => document.getElementById('note-theme-btn').click());
+  st = await themeState(p);
+  check('hurtigknappen bytter fra drakten som vises, også med «System» valgt', st.mode === 'light' && st.attr === 'light', st);
+  await p.emulateMedia({ colorScheme: 'light' });
+  await p.waitForTimeout(200);
+  st = await themeState(p);
   const lightBg = st.bg;
   const lightCards = await cardColors(p);
 
@@ -391,7 +419,7 @@ async function seed(p) {
   st = await themeState(p);
   check('drakten står der den ble satt etter en omlasting', st.attr === 'dark' && st.mode === 'dark', st);
 
-  console.log('\n--- Ingen «følg systemet»: en OS-endring har ingen effekt ---');
+  console.log('\n--- Et eksplisitt valg: en OS-endring har ingen effekt ---');
   await p.evaluate(() => window.HUSKIS_THEME.setMode('light'));
   await p.waitForTimeout(200);
   await p.emulateMedia({ colorScheme: 'dark' });

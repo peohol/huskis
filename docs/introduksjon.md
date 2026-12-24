@@ -1,7 +1,7 @@
 # Introduksjon for nye brukere: demonstrasjonen og de kontekstuelle tipsene
 
 Les denne når oppgaven berører førstegangsopplevelsen — demonstrasjonen etter
-første innlogging, stegene i den, «Vis på nytt» i konto-modalen, eller tipsene
+første innlogging, stegene i den, «Vis på nytt» i innstillingsmenyen, eller tipsene
 som lærer bort de avanserte gestene. Koden ligger i `app.js`, seksjonen
 «DEMONSTRASJONEN FOR NYE BRUKERE».
 
@@ -285,9 +285,9 @@ en ny runde.
 
 ## «Vis på nytt»
 
-Konto-modalen har raden **«Demonstrasjon av Huskis»** (`#menu-tour`) med knappen
+Innstillingsmenyen har raden **«Demonstrasjon av Huskis»** (`#menu-tour`) med knappen
 «Vis på nytt» (`#tour-restart`) — under **Tips og veiledning** (`docs/menus.md`), sammen
-med tastatursnarveiene. Den lukker konto-modalen først — demoen peker på
+med tastatursnarveiene. Den lukker innstillingsmenyen først — demoen peker på
 appen BAK den — og starter fra steg 1. Det finnes ingen egen repetisjonsmodus
 lenger: demoen er den samme for alle, hver gang, fordi den uansett kjører på sine
 egne kulisser.
@@ -297,7 +297,7 @@ egne kulisser.
 - Demoen bygger i sin egen simulering, som ingen andre har noe med. Den kan
   derfor ikke havne i en låst mappe eller be en gjest skrive i noe hen bare kan
   lese — og trenger ingen rettighetssjekk per steg.
-- Konto-knappen (med invitasjonsbadgen) er dempet og avskrudd mens demoen står
+- Innstillingsknappen (med invitasjonsbadgen) er dempet og avskrudd mens demoen står
   på, som resten av appen. Invitasjonen ligger der etterpå.
 
 ## Tipsene om de avanserte gestene

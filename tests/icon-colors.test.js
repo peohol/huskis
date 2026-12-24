@@ -160,6 +160,8 @@ const LOVLIGE = new Set([
     icons.includes('<circle cx="12" cy="12" r="5" fill="' + SOL + '"></circle>'));
   check('halvmånen er HIMMELBLÅ (' + MAANE + ')',
     icons.includes('A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z" fill="' + MAANE + '"'));
+  check('«følg systemet» er delt mellom de to fargene',
+    icons.includes('0 0 0 16Z" fill="' + SOL + '"') && icons.includes('0 0 1 0 16Z" fill="' + MAANE + '"'));
   check('sol og måne har IKKE lenger samme farge', SOL !== MAANE, SOL + ' ≠ ' + MAANE);
   // Draktknappen bruker ICONS.sun/moon; ingen egen kopi i index.html skal ha
   // blitt liggende igjen med det gamle «papir»-fyllet.

@@ -399,18 +399,25 @@
     'lang.aria':  ['Språk i appen og i e-postene', 'Language in the app and in emails'],
 
     /* ---- Drakt (lys/mørk) ---- */
-    /* To valg, ingen «følg systemet» — se docs/mork-drakt.md. Draktknappen
-       (headeren og innloggingsskjermen deler samme knapp) har ingen synlig
-       tekst — `theme.toLight`/`theme.toDark` er tittel/aria-label alene: de
-       sier hvilken handling ETT trykk utfører. */
-    'theme.toLight': ['Bytt til lys drakt', 'Switch to light appearance'],
-    'theme.toDark':  ['Bytt til mørk drakt', 'Switch to dark appearance'],
+    /* Brukeren ser ordet «tema»; «drakt» er kodens og dokumentenes ord
+       (docs/mork-drakt.md). Hurtigknappene på innloggingsskjermen, i editorene og
+       på den offentlige siden har ingen synlig tekst — `theme.toLight`/
+       `theme.toDark` er tittel/aria-label: handlingen ETT trykk utfører. */
+    'theme.toLight': ['Bytt til lyst tema', 'Switch to light theme'],
+    'theme.toDark':  ['Bytt til mørkt tema', 'Switch to dark theme'],
+    'theme.label':   ['Tema', 'Theme'],
+    // Ett navn per verdi i THEME.MODES.
+    'theme.light':   ['Lyst', 'Light'],
+    'theme.dark':    ['Mørkt', 'Dark'],
+    'theme.system':  ['System', 'System'],
+    'theme.systemHint': ['«System» følger lyst eller mørkt tema på enheten din.',
+                         '“System” follows the light or dark theme on your device.'],
 
-    /* ---- Konto ---- */
-    'account.title':            ['Konto', 'Account'],
-    'account.open':             ['Åpne kontoen', 'Open your account'],
-    /* Undermenyene i kontomenyen (`ACCOUNT_PAGES`, docs/menus.md). */
-    'account.profile':          ['Profil', 'Profile'],
+    /* ---- Innstillinger (`account` i koden) ---- */
+    'account.title':            ['Innstillinger', 'Settings'],
+    'account.open':             ['Åpne innstillingene', 'Open settings'],
+    /* Undermenyene (`ACCOUNT_PAGES`, docs/menus.md). */
+    'account.profile':          ['Konto', 'Account'],
     'account.security':         ['Innlogging og sikkerhet', 'Sign-in and security'],
     'account.tips':             ['Tips og veiledning', 'Tips and guidance'],
     'display.section':      ['Utseende', 'Appearance'],
@@ -514,15 +521,15 @@
     'auth.qrAria':              ['QR-kode for innlogging', 'QR code for signing in'],
     'auth.qrHelp':              ['Skann koden med kameraet på en mobil der du er logget inn i Huskis, og godkjenn innloggingen der.',
                                  'Scan the code with the camera on a phone where you are signed in to Huskis, and approve the sign-in there.'],
-    'auth.qrManual':            ['Eller åpne Huskis på den andre enheten, gå til Konto › Innlogging og sikkerhet og skriv inn:',
-                                 'Or open Huskis on the other device, go to Account › Sign-in and security and enter:'],
+    'auth.qrManual':            ['Eller åpne Huskis på den andre enheten, gå til Innstillinger › Innlogging og sikkerhet og skriv inn:',
+                                 'Or open Huskis on the other device, go to Settings › Sign-in and security and enter:'],
     'auth.qrRenew':             ['Lag en ny kode', 'Make a new code'],
     'auth.qrExpired':           ['Koden er utløpt.', 'The code has expired.'],
     'auth.qrApproved':          ['Godkjent – logger inn …', 'Approved – signing in …'],
     'auth.qrFailed':            ['Innloggingen gikk ikke. Lag en ny kode og prøv igjen.',
                                  'Signing in did not work. Make a new code and try again.'],
-    'auth.loginToApprove':      ['Lenken virker bare der du allerede er innlogget i Huskis. Er du innlogget i appen, skriv koden fra den andre skjermen under Konto › Innlogging og sikkerhet.',
-                                 'The link only works where you are already signed in to Huskis. If you are signed in to the app, enter the code from the other screen under Account › Sign-in and security.'],
+    'auth.loginToApprove':      ['Lenken virker bare der du allerede er innlogget i Huskis. Er du innlogget i appen, skriv koden fra den andre skjermen under Innstillinger › Innlogging og sikkerhet.',
+                                 'The link only works where you are already signed in to Huskis. If you are signed in to the app, enter the code from the other screen under Settings › Sign-in and security.'],
 
     /* ---- Demonstrasjonen ---- */
     'tour.progress': ['Framdrift i demonstrasjonen', 'Demo progress'],
@@ -796,8 +803,8 @@
                                 '{name} will be signed out of Huskis. It can sign in again at any time.'],
     'devices.loggedOutDevice': ['Enheten er logget ut.', 'That device is signed out.'],
     'devices.logOutOthers': ['Logg ut på alle andre enheter', 'Log out on all other devices'],
-    'devices.logOutOthersMsg': ['Alle andre innlogginger avsluttes. Denne enheten blir stående innlogget. KI-assistenter du har koblet til, beholder tilgangen — dem kobler du fra under Konto › KI-assistenter.',
-                                'Every other sign-in ends. This device stays signed in. AI assistants you have connected keep their access — disconnect them under Account › AI assistants.'],
+    'devices.logOutOthersMsg': ['Alle andre innlogginger avsluttes. Denne enheten blir stående innlogget. KI-assistenter du har koblet til, beholder tilgangen — dem kobler du fra under Innstillinger › KI-assistenter.',
+                                'Every other sign-in ends. This device stays signed in. AI assistants you have connected keep their access — disconnect them under Settings › AI assistants.'],
     'devices.loggedOutOthers': ['De andre enhetene er logget ut.', 'The other devices are signed out.'],
     'devices.pushOffOthers': ['Slå av på alle andre enheter',
                               'Turn off on all other devices'],
@@ -919,7 +926,7 @@
     'ai.saveFailed': ['Det ble ikke lagret. Prøv igjen.', 'It was not saved. Try again.'],
     'ai.saved': ['Tilgangen er endret. Det gjelder fra assistentens neste handling.', 'Access changed. It applies from the assistant’s next action.'],
     'ai.consentTitle': ['Koble {name} til Huskis?', 'Connect {name} to Huskis?'],
-    'ai.consentLead': ['{name} ber om tilgang til Huskis-kontoen din. Velg hva den får gjøre. Du kan endre det eller koble fra når som helst under Konto › KI-assistenter.', '{name} is asking for access to your Huskis account. Choose what it may do. You can change this or disconnect at any time under Account › AI assistants.'],
+    'ai.consentLead': ['{name} ber om tilgang til Huskis-kontoen din. Velg hva den får gjøre. Du kan endre det eller koble fra når som helst under Innstillinger › KI-assistenter.', '{name} is asking for access to your Huskis account. Choose what it may do. You can change this or disconnect at any time under Settings › AI assistants.'],
     'ai.consentReturn': ['Etterpå sendes du tilbake til {host}.', 'Afterwards you are sent back to {host}.'],
     'ai.consentExisting': ['Denne assistenten er koblet til fra før. Valgene under erstatter de gamle.', 'This assistant is already connected. The choices below replace the old ones.'],
     'ai.authErrorClient': ['Huskis kjenner ikke igjen assistenten. Prøv å koble til på nytt fra assistenten.', 'Huskis does not recognise the assistant. Try connecting again from the assistant.'],
@@ -1161,7 +1168,7 @@
                                  'What you delete is gone for good after {time}.'],
     'trash.retentionEffectNow': ['Det du sletter, forsvinner for godt med én gang.',
                                  'What you delete is gone for good right away.'],
-    'trash.retentionWhere':     ['Endres under Konto.', 'Change this under Account.'],
+    'trash.retentionWhere':     ['Endres under Innstillinger.', 'Change this under Settings.'],
     'move.cardPrompt': ['{name} flyttes til mappen du velger.',
                         '{name} will be moved to the folder you choose.'],
     'dnd.groupNeedsUniverse':    ['En mappe kan ikke flyttes hit — den må ligge i et område',
@@ -1339,8 +1346,8 @@
                                     'The passkey did not work. Try again, or use a code by email.'],
     'error.passkeyDetail':         ['(Feilmelding fra Android: {detail})',
                                     '(Error from Android: {detail})'],
-    'error.passkeyNone':           ['Fant ingen passkey for Huskis på denne enheten. Logg inn med kode på e-post, og legg til en passkey under Konto.',
-                                    'No Huskis passkey on this device. Sign in with a code by email, then add one under Account.'],
+    'error.passkeyNone':           ['Fant ingen passkey for Huskis på denne enheten. Logg inn med kode på e-post, og legg til en passkey under Innstillinger.',
+                                    'No Huskis passkey on this device. Sign in with a code by email, then add one under Settings.'],
     'error.emailTaken':            ['Denne e-posten er allerede registrert.',
                                     'This email is already registered.'],
     'approve.title':      ['Logge inn på en annen enhet?', 'Sign in on another device?'],
@@ -1610,8 +1617,8 @@
     'tour.closeNav': ['<p>Da er alt ryddet bort igjen. Lukk oversikten.</p>',
                       '<p>That clears everything away again. Close the overview.</p>'],
     'tour.finishTitle': ['Takk for turen!', 'Thanks for coming along!'],
-    'tour.finish': ['<p>Turen er over, og du er nå i din egen Huskis. Du kan ta turen igjen ved å gå til kontosiden din.</p>',
-                    '<p>The tour is over, and you are now in your own Huskis. You can take it again from your account page.</p>'],
+    'tour.finish': ['<p>Turen er over, og du er nå i din egen Huskis. Du kan ta turen igjen under Innstillinger › Tips og veiledning.</p>',
+                    '<p>The tour is over, and you are now in your own Huskis. You can take it again under Settings › Tips and guidance.</p>'],
     'tour.typeNameHint': ['Skriv navnet og trykk Enter.', 'Type the name and press Enter.'],
 
     /* ---- Kontekstuelle tips ---- */
@@ -1647,8 +1654,8 @@
                           'The language was changed on this device, but could not be saved to your account.'],
     'lang.notStored':    ['Språket er endret, men denne enheten kan ikke huske valget.',
                           'The language was changed, but this device cannot remember the choice.'],
-    'theme.notStored':   ['Drakten er endret, men denne enheten kan ikke huske valget.',
-                          'The appearance was changed, but this device cannot remember the choice.'],
+    'theme.notStored':   ['Temaet er endret, men denne enheten kan ikke huske valget.',
+                          'The theme was changed, but this device cannot remember the choice.'],
 
     /* ---- Oppskrifter: kokebøker › kapitler › oppskrifter (docs/oppskrifter.md) ---- */
     'recipes.crumbTitle': ['Kokebøker og kapitler – bytt og gi nytt navn',

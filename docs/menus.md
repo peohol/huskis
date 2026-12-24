@@ -1,8 +1,8 @@
-# Menyer: nestede menyer, objektmenyen, toppmenyen, navigasjonsmodalen, kontomenyen
+# Menyer: nestede menyer, objektmenyen, toppmenyen, navigasjonsmodalen, innstillingsmenyen
 
 Les denne når oppgaven berører objektmenyen, toppmenyen, toppkontrollene i
-hjørnet (søk, drakt, konto), navigasjonsknappen/-modalen (områder og mapper)
-eller kontomenyen — eller når du lager en ny undermeny. Selve søket og
+hjørnet (søk, idéer, innstillinger), navigasjonsknappen/-modalen (områder og mapper)
+eller innstillingsmenyen — eller når du lager en ny undermeny. Selve søket og
 navigeringen til et objekt ligger i `docs/sok-og-navigering.md`.
 
 Prinsipp: **all navigering, redigering, omrokkering og deling av områder og
@@ -18,7 +18,7 @@ migreringen pågår: nav-modalen kjøres av dnd-kit — se `docs/drag-and-drop.m
 
 ## Nestede menyer (`createMenuNav`)
 
-**Autoritativt for hvordan en meny med undermenyer virker.** Kontomenyen og
+**Autoritativt for hvordan en meny med undermenyer virker.** Innstillingsmenyen og
 objektmenyene bruker den samme mekanikken, og en ny meny med undermenyer skal
 også gjøre det. (Trekkspill finnes fortsatt der innhold foldes ut på stedet, som
 notathistorikken og bokhyllehodet. De er ikke menyer.)
@@ -27,7 +27,7 @@ En undermeny **tar plassen** til menyen den ble åpnet fra: hovedmenyen glir ut
 til venstre mens undermenyen kommer inn fra høyre (`MENU_SLIDE_MS`), og omvendt
 på vei tilbake. Det vises aldri to nivåer ved siden av hverandre, heller ikke på
 desktop. To nivåer er normalen; mekanikken er en stabel og tåler flere
-(Konto → KI-assistenter → Aktivitet).
+(Innstillinger → KI-assistenter → Aktivitet).
 
 ### Slik ser den ut
 
@@ -73,7 +73,7 @@ klikket nettleseren kan sende etter et sveip, spises.
 
 ### Slik lager du en ny undermeny
 
-**I kontomenyen:** én `<section class="menu-page" data-page="…">` med
+**I innstillingsmenyen:** én `<section class="menu-page" data-page="…">` med
 `.menu-page-body` i `index.html`, og én linje i `ACCOUNT_PAGES` (`app.js`) med
 `id`, `label` (nøkkel i `i18n.js`) og `icon`, eventuelt `parent` (undermenyen den
 ligger under) og `value` (verdien på raden). Raden, vinkelen og toppfeltet bygges
@@ -289,7 +289,7 @@ verdt mer enn de 49 px panelet sparer.
 Den grensen er toppmenyens EGEN, ikke board-ets én-kolonne-grense (560 px), og
 skal ikke slås sammen med den: den ene handler om plass på én linje og
 avhenger av hvor bred hjørnegruppen er, den andre speiler hva `relayoutBoard`
-regner ut i JS. Får gruppen en knapp til, flytter toppmenyens grense seg — den
+regner ut i JS. Får gruppen flere enn seks knapper, flytter toppmenyens grense seg — den
 er en KONSEKVENS av gruppebredden, ikke et designvalg. Da gruppen fikk sin
 sjette knapp, krympet breadcrumben til null ved 561 px og listefunksjonene la
 seg oppå den; `tests/landscape-chrome.test.js` måler begge sidene av grensen,
@@ -325,7 +325,7 @@ når panelet vokser med sonen, og når gruppen brytes til flere rader.
 
 ## Automatisk skjult toppmeny
 
-Valgfritt, per enhet, av som standard (Konto → Utseende, [`visning.md`](visning.md)).
+Valgfritt, per enhet, av som standard (Innstillinger → Utseende, [`visning.md`](visning.md)).
 Står det på, er hele toppmenyen — panelet og toppkontrollene — skjult, innholdet
 begynner rett under ≡, og appen starter alltid med menyen lukket.
 
@@ -370,23 +370,21 @@ det finnes ingen `right:`-kjede å regne om:
 | 2 | **Kalender** (`.events-btn`, `#events-btn`) | «Kommende hendelser» — `docs/kommende-hendelser.md` |
 | 3 | **Søk** (`.search-btn`, `#search-btn`) | søkemodalen — `docs/sok-og-navigering.md` |
 | 4 | **Idéer** (`.ideas-btn`, `#ideas-btn`) | idémodalen — `docs/ideer.md` |
-| 5 | **Drakt** (`.theme-toggle-btn`, `#theme-toggle-btn`) | ingen; bytter lys ↔ mørk i ETT trykk |
-| 6 | **Konto** (`.account-btn`, `#account-btn`) | konto-modalen |
+| 5 | **Innstillinger** (`.account-btn`, `#account-btn`, tannhjulet) | innstillingsmenyen |
 
-Alle seks bærer `.corner-btn`: samme flate-mønster som søppelkassene
+Alle fem bærer `.corner-btn`: samme flate-mønster som søppelkassene
 (halvgjennomsiktig hvit → hvit ved hover), samme høyde/radius som resten av
 kontrollene, samme fokusring. To av dem har en rød badge (`.menu-badge`):
-kontoknappen teller ventende invitasjoner (`#account-badge`), bjellen uleste
-varsler (`#notif-badge`, skjult ved 0, `99+` over hundre). Draktknappens ikon
-(sol/måne) og tittel viser drakten som ER aktiv, ikke den man bytter til
-(`setTheme`, `docs/mork-drakt.md`) — det finnes ingen «følg systemet».
+innstillingsknappen teller ventende invitasjoner (`#account-badge`), bjellen uleste
+varsler (`#notif-badge`, skjult ved 0, `99+` over hundre). Temaet velges i Innstillinger → Utseende
+(`docs/mork-drakt.md`).
 
 **Hele gruppen skjules før innlogging** (`body.no-auth`). Draktvalget dekkes da
 av innloggingsskjermens egen knapp (`#auth-theme-toggle-btn`, samme
 `.corner-btn`-flate og samme maling — bare inline i språkraden i stedet for
 fast i hjørnet).
 
-**Under 560 px deles gruppen i to rader:** idéer, drakt og konto øverst, de tre
+**Under 560 px deles gruppen i to rader:** idéer og innstillinger øverst, de tre
 øvrige (varsler, kalender, søk) under. Delingen gjøres av
 `flex-wrap: wrap-reverse`, ikke av `order`: flex fyller den første linjen med de
 tre første i DOM-rekkefølgen, og `wrap-reverse` legger den SISTE linjen øverst.
@@ -602,16 +600,20 @@ opp. Hodet har i tillegg **«Del alle»** (`#recipes-library-btn`, foran lukk):
 den lukker menyen og åpner delingsmodalen for hele kokebokbiblioteket, med
 tilbake til menyen. Detaljene står i [oppskrifter.md](oppskrifter.md).
 
-## Kontomenyen (`#account-modal`, kontoknappen)
+## Innstillingsmenyen (`#account-modal`, innstillingsknappen)
+
+Menyen heter **Innstillinger** for brukeren. I koden heter den fortsatt `account`
+(`#account-modal`, `openAccount`, «konto-modalen» i kommentarer), og undermenyen Konto
+heter `profile`; id-ene er ikke døpt om.
 
 En nestet meny (over) i et modalskall. Sidene ligger i `index.html`, og
 `ACCOUNT_PAGES` i `app.js` gir dem rad, tittel og verdi.
 
 Hovedmenyen, ovenfra og ned:
 
-1. **Invitasjonene** (`#menu-invites`, bare med innhold). Badgen på kontoknappen
+1. **Invitasjonene** (`#menu-invites`, bare med innhold). Badgen på innstillingsknappen
    sier at det ligger noe her, så de vises med en gang.
-2. **Profil** ▸ bilde (`#menu-account`; avataren er også knappen som velger bilde,
+2. **Konto** ▸ bilde (`#menu-account`; avataren er også knappen som velger bilde,
    og valget åpner `#avatar-modal`), navn (`#account-name-form`) og e-post
    (`#account-email-form`). Nederst, for seg selv og i rødt: **Slett konto**, som åpner
    `#delete-account-modal` (advarsel + sveip-for-å-bekrefte). Se
@@ -619,8 +621,8 @@ Hovedmenyen, ovenfra og ned:
 3. **Innlogging og sikkerhet** ▸ passkeys (`#account-passkeys`, bare der de kan
    brukes), «Logg inn på en annen enhet» (`#account-approve-form`) og
    innloggede enheter med fjern-utlogging. Listen hentes når siden åpnes. Se `docs/innlogging.md` og `docs/accounts.md`.
-4. **Utseende** ▸ visningsstørrelsen (`.stepper`) og «Skjul toppmenyen automatisk».
-   Begge virker med en gang, med menyen, nivået og fokuset i behold —
+4. **Utseende** ▸ temaet (`#theme-seg`: Lyst, Mørkt, System — `docs/mork-drakt.md`),
+   visningsstørrelsen (`.stepper`) og «Skjul toppmenyen automatisk». Alle virker med en gang, med menyen, nivået og fokuset i behold —
    [`visning.md`](visning.md). Raden viser størrelsen i prosent.
 5. **Varsler** ▸ e-postvarselet ved deling (`#email-pref-toggle`), enhetene med
    varsler, og raden «Varselinnstillinger», som åpner varselmodalens eget innstillingspanel (`openNotifModal({ settings: true })`).
@@ -636,9 +638,6 @@ Hovedmenyen, ovenfra og ned:
    etiketten på BEGGE språk. Den som har havnet i feil språk, skal ikke måtte
    gjette hvor valget ligger. Et bytte laster appen på nytt. Se `docs/sprak.md`.
 10. **Logg ut** (`#logout-btn`), bak en skillelinje og med bekreftelse.
-
-Drakten (lys/mørk) har ingen rad her: den har sin egen knapp i
-toppkontrollgruppen (over, og `docs/mork-drakt.md`).
 
 `openAccount(side)` åpner rett på en side, med riktig vei tilbake; uten side
 åpner menyen i hovedmenyen. Et felt som er endret og ikke lagret, males ikke over
@@ -675,7 +674,7 @@ skjer ingenting. Se `docs/drag-and-drop.md`.
   plasser/bekreft/objektmeny/popovere) → `body.modal-open` (scroll-lås).
 - **Stigen** `closeTopLayer(viaBack)` lukker ØVERSTE lag først: tids-popover →
   ansvarlig-velger → bekreftelses-modal → slett konto → avatar → plasser → del
-  → objektmeny → søk → søppel → nav-/konto-modal. Den returnerer true når et
+  → objektmeny → søk → søppel → nav-modal/innstillingsmeny. Den returnerer true når et
   lag faktisk ble lukket. Escape er den ene inngangen, systemets tilbakeknapp den
   andre (under) — én stige, så de to kan ikke komme i utakt.
 - Escape lukker ikke midt i en inline-redigering; der avbryter den bare

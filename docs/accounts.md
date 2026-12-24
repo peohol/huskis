@@ -18,20 +18,20 @@ mobilen» (QR). Hvordan de virker, står i `docs/innlogging.md`.
   register-modus) → `display_name = «Fornavn Etternavn»` sendes som
   `options.data.display_name` og fanges av `handle_new_user`-triggeren
   (`docs/arkitektur-brukere-deling.md`).
-- **Logg ut**: `signOut({ scope: 'local' })` (i konto-modalen) — se
+- **Logg ut**: `signOut({ scope: 'local' })` (i innstillingsmenyen) — se
   «Enheter og økter» under for hvorfor scopet står der.
 
 Alle Supabase Auth-kall som tar en returadresse (`signInWithOtp`, og
-`updateUser({ email })` i konto-modalen) sender `authRedirectUrl()` — ALDRI
+`updateUser({ email })` i innstillingsmenyen) sender `authRedirectUrl()` — ALDRI
 `location.origin` direkte. QR-koden peker også dit. Se
 `docs/domains-and-urls.md` (autoritativ for domener/URL-generering) for
 hvorfor og hvordan.
 
-**Passkeys og «Logg inn på en annen enhet»** står i kontomenyen under
+**Passkeys og «Logg inn på en annen enhet»** står i innstillingsmenyen under
 «Innlogging og sikkerhet» (`docs/innlogging.md`).
 
-**Slette kontoen** (konto-modalen, `#delete-account-btn` → `#delete-account-modal`):
-den røde knappen står nederst i Profil, for seg selv. «Logg ut» står nederst i
+**Slette kontoen** (innstillingsmenyen, `#delete-account-btn` → `#delete-account-modal`):
+den røde knappen står nederst i Konto, for seg selv. «Logg ut» står nederst i
 hovedmenyen — to handlinger med helt ulik konsekvens skal ikke ligge ved siden av
 hverandre.
 
@@ -133,7 +133,7 @@ logger inn, og `get_my_doc()` fyller den.
 
 Kontoen kan være innlogget flere steder, og flere nettlesere kan ha varsler på.
 Det er **to ulike ting**, og appen sier dem hver for seg, med samme form på hver
-sin side i kontomenyen (`docs/menus.md`): «Innlogging og sikkerhet» og «Varsler».
+sin side i innstillingsmenyen (`docs/menus.md`): «Innlogging og sikkerhet» og «Varsler».
 
 | Seksjon | Spørsmålet den svarer på | Sannheten ligger i |
 |---|---|---|
@@ -180,13 +180,13 @@ RLS på, ingen policyer, ingen grants. Alt går gjennom RPC-er som setter
 
 | Handling | Hva den gjør | Mekanisme |
 |---|---|---|
-| **Logg ut** (konto-modalen) | avslutter BARE denne økten | `signOut({ scope: 'local' })` |
+| **Logg ut** (innstillingsmenyen) | avslutter BARE denne økten | `signOut({ scope: 'local' })` |
 | **Logg ut** på en rad | avslutter én bestemt annen økt | `revoke_my_session(session_id)` |
 | **Logg ut på alle andre enheter** | avslutter alle unntatt denne | `signOut({ scope: 'others' })` |
 | Kontosletting | tar kontoen, og dermed alle øktene | `delete_account()` |
 
 Ingen av de tre utloggingene rører KI-assistentenes tilkoblinger
-(`docs/mcp.md`): de har egne tokener og kobles fra hver for seg under Konto ›
+(`docs/mcp.md`): de har egne tokener og kobles fra hver for seg under Innstillinger ›
 KI-assistenter. Det er eierens valg (2026-12-17), og dialogen for «Logg ut på
 alle andre enheter» sier det.
 
@@ -765,7 +765,7 @@ visningen glir over uten flimmer.
 - **Forlat** (`caps.leave`, `leave_share`) og **Slett for alle** (`caps.delete`)
   står sammen nederst — begge kan være aktuelle samtidig for en medeier. Er man
   eneste eier, forklarer en linje hvorfor «Forlat» mangler.
-- **Innboks** (i konto-modalen, badge på kontoknappen): godta
+- **Innboks** (i innstillingsmenyen, badge på innstillingsknappen): godta
   (`accept_share_invite` — **ingen plassering å velge**) eller avslå fjerner raden
   umiddelbart (`suppressedInvites`) med RPC-en i køen; innholdet dukker opp når
   neste pull ser rollen. Eierskaps-invitasjoner merkes «som medeier, fra …».
@@ -776,7 +776,7 @@ visningen glir over uten flimmer.
 Mottakeren varsles på to måter når noe deles med hen:
 
 - **I appen (alltid)**: `updateInbox(my)` (kalt hver `cloudCycle`) setter en rød
-  ring med antall (`#account-badge`) på kontoknappen — summen av `invites_in` og
+  ring med antall (`#account-badge`) på innstillingsknappen — summen av `invites_in` og
   de ventende bibliotekinvitasjonene i `library_shares` (ikke besvarte) — og
   fyller «Invitasjoner»-innboksen i konto-
   modalen. Dette dekker **registrerte** mottakere fullt ut (de trenger ikke
@@ -799,19 +799,19 @@ Mottakeren varsles på to måter når noe deles med hen:
   melding, så en uregistrert mottaker oppretter konto direkte. `handle_new_user`
   kobler den ventende invitasjonen på e-post ved registrering, og den dukker opp
   i innboksen straks mottakeren logger inn.
-- **Språk** (`user_metadata.lang`): språkvelgeren i konto-modalen skriver
+- **Språk** (`user_metadata.lang`): språkvelgeren i innstillingsmenyen skriver
   valget både til enheten (`localStorage['huskis-lang']`) og til kontoen, og
   laster appen på nytt. Kontoens verdi vinner ved innlogging
   (`adoptAccountLanguage()` i `cloudStart`). Serveren leser den samme verdien
   når den skriver delings-e-poster. Autoritativt: `docs/sprak.md`.
-- **E-postvarsel-innstilling** (registrerte): en toggle i konto-modalen
+- **E-postvarsel-innstilling** (registrerte): en toggle i innstillingsmenyen
   (`#email-pref-toggle`) lagrer `user_metadata.email_notifications` via
   `auth.updateUser({ data })` (optimistisk, `emailPrefOn`/`paintEmailPref`).
   Standard PÅ (manglende flagg → på). E-post-triggeren respekterer flagget for
   registrerte mottakere. Mock-backenden speiler `user_metadata` (samme vei som
   `nav`), så toggelen persisterer på tvers av «faner» i test.
 - **Automatisk tømming av søppelkassene** (`user_metadata.trash_retention`,
-  sekunder): velgeren i konto-modalen (`#trash-retention-select`) lagrer
+  sekunder): velgeren i innstillingsmenyen (`#trash-retention-select`) lagrer
   valget optimistisk, og serveren tømmer etter det. Autoritativt:
   [`trash.md`](trash.md), «Automatisk tømming».
 
@@ -831,7 +831,7 @@ systemgrense; `grant update (display_name, avatar)` er utvidet tilsvarende.
   `shareGroupCache`).
 - **Visning**: `paintAvatar(el, avatar, initialer)` fyller enhver avatar-sirkel
   med et `<img>` når personen har bilde, ellers initialene — delt av
-  `paintAccountAvatar` (konto-modalen), `avatarFor` (delings-medlemmer) og
+  `paintAccountAvatar` (innstillingsmenyen), `avatarFor` (delings-medlemmer) og
   `respAvatar` (ansvarssirkler). `paintAccountAvatar` maler kun når (bilde,
   initialer) faktisk er endret, siden `updateInbox` kjører hver synk-runde.
 - **Skriving** (`storeAvatar`): konto-sirkelen males umiddelbart (den males
@@ -864,7 +864,7 @@ systemgrense; `grant update (display_name, avatar)` er utvidet tilsvarende.
   gir initialene (første bokstav i fornavn + etternavn), `personName` gir
   navnet (faller tilbake på e-post for uregistrerte/ventende invitasjoner).
   Del-modalen viser en avatar-sirkel + navn for hver person i medlemslisten
-  (`avatarFor`, rollen `owner` grønn / `member` grå). Konto-modalens
+  (`avatarFor`, rollen `owner` grønn / `member` grå). Innstillingsmenyens
   konto-avatar bruker samme navn/initialer (`my.user.display_name`). Har
   personen et profilbilde, viser sirkelen bildet i stedet for initialene (se
   over).

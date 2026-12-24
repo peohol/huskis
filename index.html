@@ -121,8 +121,8 @@
      bruker: gaten feiler LUKKET om noe skulle gå galt underveis.
      Se docs/accounts.md, «Den låste oppstarten». -->
 <body class="locked no-auth">
-  <!-- ≡/✕: åpner og lukker toppmenyen når den skjules automatisk (Konto →
-       Utseende). Den er ÉN knapp på ETT sted i begge tilstander, så den som
+  <!-- ≡/✕: åpner og lukker toppmenyen når den skjules automatisk
+       (Innstillinger → Utseende). Den er ÉN knapp på ETT sted i begge tilstander, så den som
        åpnet menyen har lukkeknappen under fingeren. Finnes ikke i layouten når
        innstillingen er av. Se docs/menus.md («Automatisk skjult toppmeny»). -->
   <button class="corner-btn menu-toggle" id="menu-toggle" type="button"
@@ -174,19 +174,12 @@
       <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.2a5.8 5.8 0 0 0-3.4 10.5c.5.36.8.95.8 1.57v.51h5.2v-.51c0-.62.3-1.21.8-1.57A5.8 5.8 0 0 0 12 3.2Z" fill="#f0d772"></path><path d="M9.4 18.2h5.2"></path><path d="M10.6 20.8h2.8"></path></svg>
     </button>
 
-    <!-- Draktknapp: ett trykk bytter lys ↔ mørk — ingen «følg systemet».
-         Ikonet og tittelen viser hvilken drakt som ER aktiv (sol i lys, måne i
-         mørk); paintThemeToggle() i app.js maler den om ved hvert bytte. Den
-         samme knappen står inline på innloggingsskjermen
-         (#auth-theme-toggle-btn). Se docs/mork-drakt.md. -->
-    <button class="corner-btn theme-toggle-btn" id="theme-toggle-btn" type="button"></button>
-
-    <!-- Kontoknapp: alltid sist i gruppen, altså ytterst i hjørnet. Åpner
-         konto-modalen; badgen viser ventende invitasjoner. -->
+    <!-- Innstillinger: alltid sist i gruppen, altså ytterst i hjørnet. Badgen
+         viser ventende invitasjoner. (I koden heter menyen fortsatt `account`.) -->
     <button class="corner-btn account-btn" id="account-btn" type="button"
             data-i18n-title="account.title" data-i18n-aria-label="account.open"
             aria-haspopup="dialog">
-      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.4" fill="#85adad"></circle><path d="M5.5 20a6.5 6.5 0 0 1 13 0" fill="#85adad"></path></svg>
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.4 5.6L10.6 2.9L13.4 2.9L13.6 5.6L15.4 6.3L17.5 4.6L19.4 6.5L17.7 8.6L18.4 10.4L21.1 10.6L21.1 13.4L18.4 13.6L17.7 15.4L19.4 17.5L17.5 19.4L15.4 17.7L13.6 18.4L13.4 21.1L10.6 21.1L10.4 18.4L8.6 17.7L6.5 19.4L4.6 17.5L6.3 15.4L5.6 13.6L2.9 13.4L2.9 10.6L5.6 10.4L6.3 8.6L4.6 6.5L6.5 4.6L8.6 6.3Z" fill="#c0c4c9"></path><circle cx="12" cy="12" r="2.8" fill="#ffffff"></circle></svg>
       <span class="menu-badge" id="account-badge" hidden aria-hidden="true"></span>
     </button>
   </div>
@@ -466,11 +459,11 @@
       <div class="menu-nav" id="account-nav">
         <section class="menu-page" data-page="root">
           <header class="modal-head">
-            <h2 id="account-title"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.4" fill="#85adad"></circle><path d="M5.5 20a6.5 6.5 0 0 1 13 0" fill="#85adad"></path></svg><span data-i18n="account.title">Konto</span></h2>
+            <h2 id="account-title"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.4 5.6L10.6 2.9L13.4 2.9L13.6 5.6L15.4 6.3L17.5 4.6L19.4 6.5L17.7 8.6L18.4 10.4L21.1 10.6L21.1 13.4L18.4 13.6L17.7 15.4L19.4 17.5L17.5 19.4L15.4 17.7L13.6 18.4L13.4 21.1L10.6 21.1L10.4 18.4L8.6 17.7L6.5 19.4L4.6 17.5L6.3 15.4L5.6 13.6L2.9 13.4L2.9 10.6L5.6 10.4L6.3 8.6L4.6 6.5L6.5 4.6L8.6 6.3Z" fill="#c0c4c9"></path><circle cx="12" cy="12" r="2.8" fill="#ffffff"></circle></svg><span data-i18n="account.title">Innstillinger</span></h2>
             <button class="icon-btn" id="account-close" type="button" data-i18n-title="common.close" data-i18n-aria-label="common.close"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 6.5 17.5 17.5"></path><path d="M17.5 6.5 6.5 17.5"></path></svg></button>
           </header>
           <div class="menu-page-body modal-body menu-body">
-            <!-- Innboks: mottatte delings-invitasjoner. Badgen på kontoknappen
+            <!-- Innboks: mottatte delings-invitasjoner. Badgen på knappen
                  sier at det ligger noe her, så den står øverst i hovedmenyen. -->
             <section class="menu-invites" id="menu-invites" hidden>
               <div class="panel-head">
@@ -496,7 +489,7 @@
           </div>
         </section>
 
-        <!-- Profil: bilde, navn og e-post. Kontoslettingen står nederst, for seg selv. -->
+        <!-- Konto: bilde, navn og e-post. Kontoslettingen står nederst, for seg selv. -->
         <section class="menu-page" data-page="profile" hidden>
           <div class="menu-page-body modal-body menu-body">
             <div class="account-form" id="menu-account" hidden>
@@ -586,6 +579,12 @@
         <section class="menu-page" data-page="display" hidden>
           <div class="menu-page-body modal-body menu-body">
             <p class="device-lead" data-i18n="display.lead">Gjelder bare på denne enheten.</p>
+            <div class="menu-setting menu-setting-wrap">
+              <span class="menu-setting-label" id="theme-label" data-i18n="theme.label">Tema</span>
+              <!-- Segmentene bygges av THEME.MODES (app.js, «Drakt»). -->
+              <div class="seg theme-seg" id="theme-seg" role="radiogroup" aria-labelledby="theme-label" aria-describedby="theme-hint"></div>
+            </div>
+            <p class="device-lead" id="theme-hint" data-i18n="theme.systemHint">«System» følger lyst eller mørkt tema på enheten din.</p>
             <div class="menu-setting menu-setting-wrap" id="scale-setting">
               <span class="menu-setting-label" id="scale-label" data-i18n="display.scale">Visningsstørrelse</span>
               <div class="stepper" role="group" aria-labelledby="scale-label">
@@ -1570,7 +1569,7 @@
         </h1>
         <div class="auth-qr-code" id="auth-qr-code" role="img" data-i18n-aria-label="auth.qrAria"></div>
         <p class="auth-qr-help" data-i18n="auth.qrHelp">Skann koden med kameraet på en mobil der du er logget inn i Huskis, og godkjenn innloggingen der.</p>
-        <p class="auth-qr-help"><span data-i18n="auth.qrManual">Eller åpne Huskis på den andre enheten, gå til Konto › Innlogging og sikkerhet og skriv inn:</span>
+        <p class="auth-qr-help"><span data-i18n="auth.qrManual">Eller åpne Huskis på den andre enheten, gå til Innstillinger › Innlogging og sikkerhet og skriv inn:</span>
           <strong class="auth-qr-text" id="auth-qr-text"></strong></p>
         <p class="auth-msg" id="auth-qr-msg" role="status"></p>
         <button class="btn btn-solid btn-accent" id="auth-qr-renew" type="button" hidden data-i18n="auth.qrRenew">Lag en ny kode</button>
@@ -1582,10 +1581,7 @@
            skal slippe å se på en hvit skjerm i mørket fram til hen har en konto.
            Begge valgene lagres på enheten; kun språket følger med opp på
            kontoen ved innlogging (docs/sprak.md, docs/mork-drakt.md).
-           Draktknappen er den SAMME knappen som `#theme-toggle-btn` i
-           headeren (samme klasse, samme ikon, samme paintThemeToggle()) — bare
-           inline i raden i stedet for fast i hjørnet, siden det ikke finnes
-           noen kontoknapp å stå ved siden av her ennå. -->
+           Etter innlogging velges temaet i Innstillinger → Utseende. -->
       <div class="auth-lang">
         <span class="auth-lang-pair">
           <label class="auth-lang-label" for="auth-lang-select" data-i18n="lang.label">Språk</label>

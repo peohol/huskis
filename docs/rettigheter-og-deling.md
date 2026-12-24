@@ -584,7 +584,7 @@ Rekkefølgen i funksjonen er ikke tilfeldig: invitasjonene ryddes FØR områdene
 for et område som slettes tar sine egne invitasjoner med i kaskaden, og da ville
 e-postlogg-radene deres ikke lenger vært mulige å finne.
 
-Klienten kaller RPC-en fra konto-modalen bak en advarsel som må **sveipes** til
+Klienten kaller RPC-en fra innstillingsmenyen bak en advarsel som må **sveipes** til
 høyre (se `docs/accounts.md`), rydder sine lokale spor og lander på
 innloggingssiden.
 

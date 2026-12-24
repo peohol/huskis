@@ -12,7 +12,7 @@
        (serveren kunne ikke sende tilbake) gir en forklaring som blir stående,
        også på innloggingssiden når brukeren er utlogget.
     2. En avgrensning uten ett eneste valgt sted godtas ikke.
-    3. Konto › KI-assistenter: adressen å lime inn, tilkoblingen med fullmakter
+    3. Innstillinger › KI-assistenter: adressen å lime inn, tilkoblingen med fullmakter
        og avgrensning, endring og frakobling.
     4. Standardplasseringene: alle som assistenten kan sette (også bokhylle,
        kokebok, idékategori og tidssone), delte mapper er med, en plassering
@@ -219,7 +219,7 @@ async function run(navn, viewport, mobil) {
   if (SHOTS) await p.screenshot({ path: `${SHOTS}/ai-auth-error-utlogget-${navn}.png`, fullPage: false });
   await p.evaluate((x) => sessionStorage.setItem('hk-mock-session', x), sess);
 
-  // ---- 3. Konto › KI-assistenter ----
+  // ---- 3. Innstillinger › KI-assistenter ----
   await p.goto(BASE + '/?mock=1');
   await p.waitForFunction(() => window.__huskis && window.__huskis.lastMy, null, { timeout: 15000 });
   await p.click('#account-btn');
