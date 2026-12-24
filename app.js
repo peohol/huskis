@@ -1140,7 +1140,8 @@
     const prev = document.activeElement;
     const from = (prev && prev !== document.body && !ov.contains(prev))
       ? { el: prev, sel: selectorForFocused(prev) }
-      : lastTopFocus && lastTopFocus.ov === overlayStack[overlayStack.length - 1] ? lastTopFocus : lastOutsideFocus;
+      : lastTopFocus && !lastTopFocus.ov.hidden && lastTopFocus.ov === overlayStack[overlayStack.length - 1]
+        ? lastTopFocus : lastOutsideFocus;
     if (from && from.el && !ov.contains(from.el)) overlayReturn.set(ov, from);
     overlayStack.push(ov);
     // Flytt fokus inn — men bare hvis åpne-koden ikke allerede gjorde det selv
@@ -10349,6 +10350,8 @@
      ============================================================ */
   const MENU_SLIDE_MS = 200;
   const MENU_MARGIN = 10;         // luften mellom en popover og skjermkanten
+  const MENU_MULTITAP_MS = 300;   // Androids grense for dobbelttrykk
+  const MENU_MULTITAP_PX = 24;
   const MENU_SWIPE_SLOP = 12;     // så langt før et drag tolkes som et sveip
   const MENU_SWIPE_EDGE = 24;     // kanten hører til systemets egen tilbakegest
   const MENU_SWIPE_COMMIT = 0.35; // andel av bredden som må til
@@ -10362,6 +10365,9 @@
     let slide = null;    // glidningen som pågår, eller null
     let swipe = null;    // fingeren som er nede, eller null
     let pinned = false;  // toppkanten er låst (sentrerte flater)
+
+    let press = null;    // siste trykk med mus eller finger: { x, y, t }
+    let burst = null;    // trykket som byttet side, og de som følger rett etter: { x, y, t, forward }
 
     const top = () => stack[stack.length - 1] || null;
     const bodyOf = (el) => el.querySelector('.menu-page-body') || el;
@@ -10500,10 +10506,16 @@
     // Bare siden man er på vei TIL, kan nås mens de to glir.
     function reachOnly(entry, other) { other.el.inert = true; entry.el.inert = false; }
 
+    // Sidebyttet kom av et trykk: de neste på samme sted hører til den samme gesten.
+    function startBurst(forward) {
+      burst = press && performance.now() - press.t < 50 ? Object.assign({ forward }, press) : null;
+    }
+
     function goTo(id) {
       settle();
       const from = top();
       if (!from || from.id === id) return;
+      startBurst(true);
       const to = entryFor(id);
       stack.push(to);
       if (onChange) onChange(id, from.id);
@@ -10516,6 +10528,7 @@
     function back() {
       settle();
       if (stack.length < 2) return false;
+      startBurst(false);
       const from = stack.pop();
       const to = top();
       if (onChange) onChange(to.id, from.id);
@@ -10578,6 +10591,26 @@
       const next = ev.key === 'ArrowDown' ? i + 1 : (i < 0 ? rows.length : i) - 1;
       rows[(next + rows.length) % rows.length].focus();
     });
+
+    /* ---- Dobbelt- og trippeltrykk ----
+       Gjentatte trykk på samme sted skal ikke velge det som tilfeldigvis lander
+       under fingeren på den nye siden. Toppfeltet er unntaket på vei tilbake:
+       der er hvert trykk på pilen ett nivå. Tastaturet (`detail` 0) går fritt. */
+    view.addEventListener('click', (ev) => {
+      if (!ev.detail) return;
+      const now = { x: ev.clientX, y: ev.clientY, t: performance.now() };
+      const same = burst && now.t - burst.t < MENU_MULTITAP_MS &&
+        Math.hypot(now.x - burst.x, now.y - burst.y) < MENU_MULTITAP_PX;
+      press = now;
+      if (!same) { burst = null; return; }
+      burst.t = now.t;
+      if (ev.target === view) return;               // noe glir: lytteren under
+      if (!burst.forward && ev.target.closest('.menu-page-head, .modal-head')) return;
+      ev.stopPropagation();
+      ev.preventDefault();
+    }, true);
+    // Et trykk mellom sidene skal ikke ta fokuset fra siden som kommer inn.
+    view.addEventListener('mousedown', (ev) => { if (slide && ev.target === view) ev.preventDefault(); });
 
     /* ---- Et trykk mens noe glir ----
        Knappene som farer forbi, tar ikke imot trykk (styles.css), ellers ville

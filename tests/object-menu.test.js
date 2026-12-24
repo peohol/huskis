@@ -204,7 +204,13 @@ async function run(label, viewport, touchMode) {
   await p.keyboard.press('Escape'); await settled(p, 'move');
   log(label + ' 4: lukkes velgeren uten et valg, er man tilbake i «Flytt»',
     await p.evaluate(() => document.getElementById('place-modal').hidden && !document.getElementById('obj-menu').hidden));
-  await p.locator('#obj-menu-panel [data-page="move"] .menu-close').click(); await p.waitForTimeout(250);
+  await p.keyboard.press('Escape'); await settled(p, 'root'); await p.keyboard.press('Escape');
+  await p.waitForTimeout(250);
+  const fokus = await p.evaluate(() => {
+    const a = document.activeElement, kort = a.closest('.card');
+    return a.classList.contains('obj-menu-btn') && kort ? kort.dataset.id : a.tagName;
+  });
+  log(label + ' 4: … og når menyen lukkes, går fokus til listens menyknapp', fokus === 'L1', fokus);
 
   /* ---------- 5) «Endre navn» på alle nivåer ---------- */
   for (const [what, host, editSel] of [
