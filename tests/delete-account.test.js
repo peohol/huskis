@@ -153,7 +153,7 @@ async function run(label, vp, mobile) {
 
   await loadAs(p, db, ids.uD, 'd@x.no', vp);
 
-  /* ---------- 1) Slettingen står for seg selv, nederst i Profil ---------- */
+  /* ---------- 1) Slettingen står for seg selv, nederst i Konto ---------- */
   await p.evaluate(() => window.__huskis.openAccount());
   await p.waitForTimeout(300);
   const ut = await p.evaluate(() => {
