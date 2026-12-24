@@ -1124,9 +1124,14 @@
   // (tids-popoveren, innstillingsmodalen) fokuserer sitt eget felt synkront på
   // veien. Da ville «hvor kom vi fra» allerede vært inne i overlayen.
   let lastOutsideFocus = null;
+  // … og siste element med fokus i det øverste laget: åpnes en dialog derfra,
+  // skal fokus tilbake dit, ikke til knappen bak begge.
+  let lastTopFocus = null;
   document.addEventListener('focusin', (ev) => {
     const t = ev.target;
     if (!t || t === document.body) return;
+    const top = overlayStack[overlayStack.length - 1];
+    if (top && top.contains(t)) lastTopFocus = { ov: top, el: t, sel: selectorForFocused(t) };
     if (t.closest && t.closest('.modal-overlay:not([hidden]), .switcher-overlay:not([hidden])')) return;
     lastOutsideFocus = { el: t, sel: selectorForFocused(t) };
   }, true);
@@ -1136,7 +1141,7 @@
     const prev = document.activeElement;
     const from = (prev && prev !== document.body && !ov.contains(prev))
       ? { el: prev, sel: selectorForFocused(prev) }
-      : lastOutsideFocus;
+      : lastTopFocus && lastTopFocus.ov === overlayStack[overlayStack.length - 1] ? lastTopFocus : lastOutsideFocus;
     if (from && from.el && !ov.contains(from.el)) overlayReturn.set(ov, from);
     overlayStack.push(ov);
     // Flytt fokus inn — men bare hvis åpne-koden ikke allerede gjorde det selv
@@ -10575,6 +10580,20 @@
       rows[(next + rows.length) % rows.length].focus();
     });
 
+    /* ---- Et trykk mens noe glir ----
+       Knappene som farer forbi, tar ikke imot trykk (styles.css), ellers ville
+       krysset på siden som kommer inn, tatt et raskt nytt trykk på tilbakepilen.
+       Trykket gjelder toppfeltet slik det blir stående, som et nytt Escape.
+       På vei INN er et trykk der pilen kommer, bare et dobbeltrykk på raden. */
+    view.addEventListener('click', (ev) => {
+      if (!slide || !slide.target || ev.target !== view) return;
+      const forward = slide.dir > 0;
+      settle();
+      const hit = document.elementFromPoint(ev.clientX, ev.clientY);
+      const b = hit && view.contains(hit) && hit.closest('.menu-page-head button, .modal-head button');
+      if (b && !(forward && b.matches('.menu-back'))) b.click();
+    });
+
     /* ---- Sveip til høyre = tilbake ----
        Bare fra fingeren, bare i en undermeny, og først når bevegelsen er
        tydelig vannrett: en loddrett bevegelse er rulling og slippes med en
@@ -15852,11 +15871,9 @@
   // markeringen som følger med, så knappen ikke ser «kald» ut under sin egen
   // popover. Ryddes ved lukking, også når en rendring har byttet ut noden.
   function markObjMenuAnchor(on) {
-    const btn = (objMenuCtx && objMenuAnchor(objMenuCtx.spec)) || objMenuReturn;
+    const btn = objMenuReturn && objMenuReturn.isConnected ? objMenuReturn
+      : objMenuCtx && objMenuAnchor(objMenuCtx.spec);
     if (btn) btn.setAttribute('aria-expanded', on ? 'true' : 'false');
-    if (btn && btn !== objMenuReturn && objMenuReturn) {
-      objMenuReturn.setAttribute('aria-expanded', on ? 'true' : 'false');
-    }
   }
   // Lukk menyen og kjør handlingen ETTERPÅ. Fokusfellen gir fokus tilbake til
   // menyknappen i en mikrotask (MutationObserver på `hidden`); en handling som
@@ -15927,7 +15944,12 @@
     if (start && due) {
       const from = fmtTimeRelDay(timeDatePart(start));
       const to = fmtTimeRelDay(timeDatePart(due));
-      return upper(from === to ? from : from + ' – ' + to);
+      if (from === to) return upper(from);
+      // Med årstall blir perioden for lang for raden: da står fristen alene.
+      const thisYear = [start, due].every((v) => [-1, 0, 1].some((n) => timeDatePart(v) === dayOffsetStr(undefined, n)) ||
+        Number(timeDatePart(v).slice(0, 4)) === new Date().getFullYear());
+      if (thisYear) return upper(from + ' – ' + to);
+      return tr('menu.scheduleDue', { time: to });
     }
     if (due) return tr('menu.scheduleDue', { time: fmtTimeRelDay(due) });
     if (start) return tr('menu.scheduleStart', { time: fmtTimeRelDay(start) });
@@ -15984,9 +16006,10 @@
   // Medlemmene kan ha endret seg siden forrige gang: hent dem når menyen åpnes.
   function loadRespRows(shareRoot) {
     const epoch = shareGroupEpoch;
+    const ctx = objMenuCtx;
     fetchShareGroup('group', shareRoot.id).then((g) => {
       if (epoch === shareGroupEpoch) shareGroupCache.set(rootKey('group', shareRoot.id), g);
-    }).catch(() => { if (objMenuCtx) objMenuCtx.respFailed = true; }).then(refreshObjMenu);
+    }).catch(() => { ctx.respFailed = true; }).then(refreshObjMenu);
   }
 
   /* «Flytt opp/ned» lar menyen stå, med fokus på den samme knappen, så flere
@@ -16212,7 +16235,9 @@
     if (!objMenuLive(old.kind, old.id)) { closeObjMenu(); return; }
     const btn = objMenuAnchor(old);
     objMenuCtx.spec = (old.fresh && old.fresh()) || (btn && btn.__objMenuSpec) || old;
-    if (btn && btn !== objMenuReturn) {
+    // Bare en knapp som er revet ut, får en etterfølger: menyen i et åpent notat
+    // eller en åpen oppskrift hører til knappen der, ikke til kortet bak.
+    if (btn && !(objMenuReturn && objMenuReturn.isConnected)) {
       objMenuReturn = btn;
       rememberAnchor(objMenuPanel, btn);
     }

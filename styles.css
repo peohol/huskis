@@ -2447,8 +2447,8 @@ body.is-dragging * {
 .menu-page-body { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .menu-nav.is-sliding { flex: none; }
 .menu-nav.is-sliding > .menu-page { position: absolute; top: 0; left: 0; will-change: transform; }
-/* Et raskt nytt trykk skal ikke treffe en rad på siden som er på vei inn. */
-.menu-nav.is-sliding .menu-page-body { pointer-events: none; }
+/* Et raskt nytt trykk skal ikke treffe det som farer forbi (`createMenuNav`). */
+.menu-nav.is-sliding > .menu-page { pointer-events: none; }
 /* Sveip til høyre går tilbake: loddrett er rulling, vannrett er vårt. */
 .menu-page:not([data-page='root']), .menu-page:not([data-page='root']) .menu-page-body {
   touch-action: pan-y pinch-zoom;
