@@ -244,6 +244,7 @@ async function run() {
   log('5a: avkrysset → ikke lenger i den lokale planen', etter.lokal === 0, etter);
   log('5b: … og serveren har avlyst forekomsten', etter.server === 0, etter);
   log('5c: … og påminnelsen sier hvorfor (inactive)', etter.eval.join() === 'inactive', etter);
+  await p.locator('.card:has(.item[data-id="' + id.IUTEN + '"]) .done-toggle').click();   // punktet ligger nå i «Utført»-skuffen
   await openTimePlan(p, id.IUTEN);
   R = await rows(p);
   log('5d: raden i editoren sier «På pause»', R.length === 1 && R[0].when === 'På pause – alt her er gjort', R);
