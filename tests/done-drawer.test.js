@@ -106,14 +106,15 @@ async function run(b, navn, opts) {
   await p.keyboard.press('Enter');
   log(L('7: Enter åpner skuffen'), (await state(p)).åpen);
 
-  // På «serveren» før omlastingen, ellers er det ikke skuffen som måles.
-  await p.waitForFunction(() => window.HK_MOCK._loadDB().items.some((i) => i.id === 'I1-4' && i.done),
-    null, { timeout: 10000, polling: 200 });
+  // Avkryssingen skal stå i kontoens post på enheten før omlastingen (posten
+  // skrives forsinket), ellers er det ikke skuffen som måles.
+  await p.waitForFunction(() => Object.keys(localStorage).some((k) => k.endsWith(':' + __huskis.authUser.id)
+    && /"id":"I1-4"[^{}]*"done":true/.test(localStorage.getItem(k))), null, { timeout: 10000, polling: 100 });
   await p.reload();
   await p.waitForFunction(() => window.__huskis && __huskis.authUser && __huskis.lastMy
     && document.querySelector('#board .card[data-id="L1"]'), null, { timeout: 15000, polling: 200 });
   s = await state(p);
-  log(L('3: etter omlasting er skuffen lukket igjen'), s.linje && !s.åpen && s.synlige === 0, s);
+  log(L('3: etter omlasting er skuffen lukket igjen'), s.rader.includes('I1-4') && s.linje && !s.åpen && s.synlige === 0, s);
 
   log(L('ingen JS-feil'), p.errs.length === 0, p.errs);
   await p.context().close();
