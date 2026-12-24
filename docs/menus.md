@@ -259,13 +259,13 @@ når panelet vokser med sonen, og når gruppen brytes til flere rader.
 
 Valgfritt, per enhet, av som standard (Konto → Utseende, [`visning.md`](visning.md)).
 Står det på, er hele toppmenyen — panelet og toppkontrollene — skjult, innholdet
-begynner øverst på skjermen, og appen starter alltid med menyen lukket.
+begynner rett under ≡, og appen starter alltid med menyen lukket.
 
 **≡ (`#menu-toggle`) er det eneste som står igjen.** Den ligger øverst til høyre, er
 minst 44 px på skjermen i alle visningsstørrelser, og er SAMME knapp på samme sted
-som ✕. Den opptar ingen stripe: det øverste kortet i ytterste kolonne gir den rom i
-korthodet, så kortets egen menyknapp står ved siden av. En prikk (`.menu-toggle-dot`)
-sier at det ligger uleste varsler eller invitasjoner i menyen; den leser badgene selv.
+som ✕. Innholdet har luft øverst (`--board-pad-top`) så det første kortet begynner
+under den; luften ruller bort med resten, så ≡ holder ikke av noen fast stripe. En
+prikk (`.menu-toggle-dot`) sier at det ligger uleste varsler eller invitasjoner i menyen; den leser badgene selv.
 ≡ finnes ikke før innlogging eller over notat-/oppskriftsbildet, og ligger under alle
 modaler.
 
