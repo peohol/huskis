@@ -1237,6 +1237,10 @@
     const i = rows.findIndex((r) => r.id === id);
     const nb = i < 0 ? null : (rows[i + 1] || rows[i - 1]);
     if (nb) {
+      // Ligger naboen i en lukket kategori, er det overskriften man ser.
+      const cat = nb.cat && cont && (cont.items || cont.groups || [])
+        .find((r) => r.id === nb.cat && r.isCat && r.collapsed && live(r));
+      if (cat) return handleSelector(kind === 'group' ? 'groupcat' : 'category', cat.id);
       const nbKind = ctx.kindOf ? ctx.kindOf(nb) : nb.isCat ? (kind === 'group' ? 'groupcat' : 'category') : kind;
       return handleSelector(nbKind, nb.id);
     }
@@ -1490,6 +1494,7 @@
           it.home = dest.id; it.cat = null; it._parent = dest;
           commitPos(it, 'item', level1MaxPos(dest.items) + 1);
           dest.items.push(it);
+          if (it.done) setDoneDrawer(dest.id, true);   // raden man flytter skal fortsatt synes
           save(); render();
           keepFocus(handleSelector('item', it.id)); applyFocusIntent();
           showToast(tr('move.movedTo', { name: quoted(it.text), dest: quoted(dest.title) }));
@@ -2943,7 +2948,6 @@
     // til nivå 1 (ukategorisert).
     const list = el.querySelector('.items-container');
     list.dataset.dndContainer = cardData.id;   // nivå-1-containeren i rad-boardet
-    const doneWrap = el.querySelector('.items-done-wrap');
     const doneList = el.querySelector('.items-done');
     const active = cardData.items.filter((it) => !it.trashed && !it._pendingDelete);
     const catIds = new Set(active.filter((it) => it.isCat).map((c) => c.id));
@@ -2951,7 +2955,11 @@
     level1.forEach((row) => list.appendChild(row.isCat ? buildCategory(row, cardData) : buildItem(row, cardData)));
     const doneItems = active.filter((it) => it.done && !it.isCat).sort(posCmp);
     doneItems.forEach((it) => doneList.appendChild(buildItem(it, cardData)));
-    doneWrap.hidden = doneItems.length === 0;
+    el.querySelector('.done-chev').innerHTML = ICONS.chevron;
+    el.querySelector('.done-toggle').addEventListener('click', () => {
+      setDoneDrawer(cardData.id, !doneDrawerOpen.has(cardData.id));
+      paintDoneDrawer(el, cardData);
+    });
 
     // ⟲ reaktiverer alle utførte på én gang; 🗑 til høyre for den sletter alle
     // utførte på én gang (til element-søppelkassen, som enkeltsletting). Begge
@@ -3041,6 +3049,7 @@
       labelBtn(menuBtn, tr('label.menuCard', { name: n }));
       labelBtn(addBtn, tr('label.addItemIn', { name: n }));
       labelBtn(addCatBtn, tr('label.addCatIn', { name: n }));
+      paintDoneDrawer(el, cardData);
       labelBtn(restoreDoneBtn, tr('label.restoreDoneIn', { name: n }));
       labelBtn(deleteDoneBtn, tr('label.deleteDoneIn', { name: n }));
       headEl.setAttribute('aria-label', tr('label.card', { name: n }));
@@ -3830,6 +3839,30 @@
     save();
   }
 
+  /* ---------------- «Utført»-skuffen ----------------
+     De utførte listepunktene ligger i en skuff som er LUKKET som standard.
+     Hvilke skuffer som står åpne er en visning på denne enheten: den huskes per
+     liste så lenge appen er åpen (en synk-rebuild lukker altså ikke skuffen),
+     men lagres og synkes ikke. Radene bygges alltid; en lukket skuff er `hidden`,
+     så de verken tegnes eller kan nås med Tab. */
+  const doneDrawerOpen = new Set();     // liste-id-er med åpen skuff
+  function setDoneDrawer(cardId, open) {
+    if (open) doneDrawerOpen.add(cardId); else doneDrawerOpen.delete(cardId);
+  }
+  // Mal skuffen etter radene som ligger i den: antall, åpen/lukket, og helt
+  // skjult når den er tom.
+  function paintDoneDrawer(cardEl, cardData) {
+    const doneUl = cardEl.querySelector('.items-done');
+    const toggle = cardEl.querySelector('.done-toggle');
+    const open = doneDrawerOpen.has(cardData.id);
+    const count = doneUl.children.length;
+    cardEl.querySelector('.items-done-wrap').hidden = !count;
+    doneUl.hidden = !open;
+    toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    toggle.setAttribute('aria-label', tr('label.doneDrawerIn', { name: quoted(cardData.title), count }));
+    toggle.querySelector('.done-count').textContent = '(' + count + ')';
+  }
+
   /* ---------------- Avkryssing: flytt til/fra «Utført»-seksjonen ----------------
      Når et element krysses av (eller reaktiveres) flyttes det mellom aktiv-lista
      og «Utført»-seksjonen med en FLIP-animasjon: alle berørte rader måles før
@@ -3837,15 +3870,23 @@
      imot raden (de under glir ned) mens raden lander. pos endres IKKE (kun
      innholds-registeret stemples via stampContent), så et reaktivert element
      sorterer tilbake til nøyaktig sin gamle plass blant de aktive — og skyver
-     den som nå står der, ett hakk ned. */
+     den som nå står der, ett hakk ned.
+     Er skuffen lukket, har raden ingen synlig plass å gli til: da flyr en kopi
+     av den ned i «Utført»-linja, så man ser hvor den ble av. */
   const DONE_FLIP_MS = 300;
   function toggleItemDone(itemEl, itemData, cardData) {
     const cardEl = itemEl.closest('.card');
     if (!cardEl) return;
-    const doneWrap = cardEl.querySelector('.items-done-wrap');
-    const doneUl = cardEl.querySelector('.items-done');
     const toDone = !itemData.done;
     const reduce = prefersReducedMotion();
+    const intoClosed = toDone && !doneDrawerOpen.has(cardData.id);
+    const ghost = intoClosed && !reduce ? ghostFrom(itemEl) : null;
+    // Raden forsvinner inn i den lukkede skuffen: fokus går til naboen, som ved
+    // sletting. Naboen må finnes FØR raden regnes som utført.
+    const focused = document.activeElement;
+    const nextFocus = intoClosed && itemEl.contains(focused)
+      ? focusTargetAfterRemoval('item', itemData.id, cardData) : null;
+    const byKeyboard = !!nextFocus && focused.matches(':focus-visible');
 
     // FLIP: mål alle elementers posisjon FØR flyttingen.
     const snap = reduce ? null : snapshotRects([...cardEl.querySelectorAll('.item')]);
@@ -3856,19 +3897,20 @@
     const chk = itemEl.querySelector('.item-check');
     if (chk) chk.setAttribute('aria-pressed', toDone ? 'true' : 'false');
 
-    // Vis «Utført»-seksjonen så den kan ta imot elementet (og måles i FLIP-en).
-    if (toDone) doneWrap.hidden = false;
-
     placeItemBySection(cardEl, cardData, itemEl, itemData);
-
-    // Skjul seksjonen igjen hvis den ble tom (siste element reaktivert).
-    if (!doneUl.querySelector('.item')) doneWrap.hidden = true;
+    paintDoneDrawer(cardEl, cardData);
+    if (nextFocus) {
+      const next = document.querySelector(nextFocus);
+      // Et trykk skal ikke rulle siden; et tastetrykk skal vise hvor man havnet.
+      if (next) reachable(next).focus({ preventScroll: !byKeyboard });
+    }
 
     // En KOLLAPSET kategori teller bare sine ikke-utførte medlemmer, så «(N)» blir
     // stående feil når et medlem krysses av/reaktiveres mens kategorien er lukket.
     refreshAllCollapseCounts();
 
     if (!reduce) flipFrom(snap, DONE_FLIP_MS);
+    flyGhost(ghost, cardEl.querySelector('.done-toggle'));
     save();
   }
 
@@ -3898,7 +3940,6 @@
   // innholds-registeret stemples), og hele flyttingen skjer i ÉN FLIP så radene
   // glir samlet tilbake på plassene sine.
   function restoreAllDone(cardEl, cardData) {
-    const doneWrap = cardEl.querySelector('.items-done-wrap');
     const rows = [...cardEl.querySelectorAll('.items-done > .item')];
     if (!rows.length) return;
     const reduce = prefersReducedMotion();
@@ -3914,7 +3955,7 @@
       if (chk) chk.setAttribute('aria-pressed', 'false');
       placeItemBySection(cardEl, cardData, rowEl, d);
     });
-    doneWrap.hidden = true;
+    paintDoneDrawer(cardEl, cardData);
     refreshAllCollapseCounts();   // se toggleItemDone: kollapsede kategorier teller kun ikke-utførte
 
     if (!reduce) flipFrom(snap, DONE_FLIP_MS);
@@ -3936,7 +3977,9 @@
     // ＋-knappen (samme fallback som focusTargetAfterRemoval bruker for en
     // tømt container) er alltid riktig — ingen rad overlever å pekes på.
     keepFocus('.card[data-id="' + cardData.id + '"] .add-item-btn');
-    const ghosts = rows.map(ghostFrom);
+    // Lukket skuff: radene tegnes ikke, så det er skuffens linje som flyr.
+    const ghosts = (doneDrawerOpen.has(cardData.id) ? rows : [cardEl.querySelector('.done-toggle')])
+      .map(ghostFrom);
     rows.forEach((rowEl) => {
       const it = cardData.items.find((i) => i.id === rowEl.dataset.id);
       if (!it) return;
@@ -4788,13 +4831,14 @@
   /* ------- FLIP-animasjon ------- */
   function snapshotRects(els) {
     const m = new Map();
-    els.forEach((el) => m.set(el, el.getBoundingClientRect()));
+    // Rader som ikke tegnes (lukket «Utført»-skuff) har ingen plass å gli fra.
+    els.filter(isRendered).forEach((el) => m.set(el, el.getBoundingClientRect()));
     return m;
   }
   function flipFrom(prev, dur) {
     if (prefersReducedMotion()) return;   // hopp over FLIP-tween (snap på plass)
     prev.forEach((old, el) => {
-      if (!el.isConnected) return;
+      if (!el.isConnected || !isRendered(el)) return;
       // ALDRI FLIP en FORFAR til det løftede objektet: et transformert element
       // blir containing block for sine absolutt posisjonerte etterkommere, og
       // en `::before`-skillelinje eller annen absolutt plassering i draget ville
@@ -10637,6 +10681,7 @@
       const catId = it && !it.isCat ? it.cat : null;
       const cat = catId ? (c.items || []).find((x) => x.id === catId && x.isCat && live(x)) : null;
       if (unfold(cat, c)) touched = true;
+      if (it && it.done) setDoneDrawer(c.id, true);   // ligger i den lukkede «Utført»-skuffen
     }
     if (touched) save();
   }

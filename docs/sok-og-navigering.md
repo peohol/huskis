@@ -105,8 +105,8 @@ rekkefølgen:
   vakten som rendringen, så et slettet objekt — og alt som ligger inne i det —
   finnes ikke i søket (`docs/trash.md`).
 - **Ferdige listepunkter er MED.** Søk er navigasjon, ikke en
-  oppgavelistefiltrering; et avkrysset punkt ligger i «Utført»-seksjonen og
-  skal kunne finnes igjen der.
+  oppgavelistefiltrering; et avkrysset punkt ligger i «Utført»-skuffen og
+  skal kunne finnes igjen der — navigeringen åpner skuffen.
 - **Notatenes ARKIV er ute på samme måte som søppelkassen.** Vakten er
   `noteVisible()` — den samme visningen bruker ([`trash.md`](trash.md)) — og den
   gjelder hele veien opp: et notat i en arkivert notatbok er heller ikke i
