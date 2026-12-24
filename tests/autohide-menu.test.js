@@ -1,5 +1,5 @@
 /*
-  Regresjonstest: AUTOMATISK SKJULT TOPPMENY (Konto → Utseende,
+  Regresjonstest: AUTOMATISK SKJULT TOPPMENY (Innstillinger → Utseende,
   docs/menus.md «Automatisk skjult toppmeny»).
 
   Dekker:
