@@ -67,7 +67,7 @@ De er registrert med `@property`, for `safeInsets()` leser dem som tall.
 Mediespørringer skrives som før — `display.js` regner om px-grensene.
 Den største forstørrelsen på den minste telefonen gir **246 app-piksler** (320 px i
 130 %). Der gjelder `@media (max-width: 310px)`, som strammer toppmenyen, modalene
-og tidsfeltene. Ny UI skal prøves der.
+og tidsfeltene; fanenavnene har sin egen grense på 316 px. Ny UI skal prøves der.
 
 ## Berøringsflater
 

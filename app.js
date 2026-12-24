@@ -1884,7 +1884,7 @@
     // linja (safeInsets() er null i en nettleser).
     const vh = window.innerHeight || document.documentElement.clientHeight || 0;
     const screen = Math.max(BOARD_COL_MIN_H,
-      Math.round(vh - chromeHeight() - safeInsets().bottom - 2 * gap));
+      Math.round(vh - chromeReach() - safeInsets().bottom - 2 * gap));
     if (packBoardColumns(heights, gap, screen).length <= n) return screen;
     // Alt får ikke plass på én skjermhøyde per kolonne → finn den minste høyden
     // som gjør det.
@@ -4639,7 +4639,7 @@
       dndScrollManager.dragOperation.position &&
       dndScrollManager.dragOperation.position.current;
     if (!at || !(at.y < vh / 2)) return DND_SCROLL_MIN;
-    const under = (topMenuShown() ? topbarEl.getBoundingClientRect().bottom : chromeHeight()) + DND_SCROLL_PAD;
+    const under = (topMenuShown() ? topbarEl.getBoundingClientRect().bottom : safeInsets().top) + DND_SCROLL_PAD;
     return Math.max(DND_SCROLL_MIN, Math.min(DND_SCROLL_MAX, under / vh));
   }
   const dndScrollThreshold = {
@@ -6858,13 +6858,11 @@
     // tvinger fram den nye layouten.
     const bar = topbarEl.getBoundingClientRect();
     const chromeBottom = Math.max(bar.bottom, corner && corner.height > 0 ? corner.bottom : 0);
-    /* Skjules menyen automatisk, begynner innholdet øverst på skjermen — enten
-       menyen er åpen eller ikke, så ingenting flytter seg når den åpnes.
-       Rullingen som «tar noe fram» må likevel klarere ≡. */
-    const auto = DISPLAY.autoHideActive();
-    root.setProperty('--board-pad-top', ((auto ? safeInsets().top : chromeBottom) + gap) + 'px');
-    if (auto) root.setProperty('--scroll-pad-top', (chromeReach() + gap) + 'px');
-    else root.removeProperty('--scroll-pad-top');
+    /* Skjules menyen automatisk, er det bare ≡ innholdet skal klarere, enten
+       menyen er åpen eller ikke — så ingenting flytter seg når den åpnes. Den
+       har faste mål, så klaringen står i stilarket (`.autohide-menu`). */
+    if (DISPLAY.autoHideActive()) root.removeProperty('--board-pad-top');
+    else root.setProperty('--board-pad-top', (chromeBottom + gap) + 'px');
   }
 
   /* ============================================================
@@ -6874,10 +6872,6 @@
      kjører: om menyen er foldet ut, og når den skal lukke seg igjen. Menyen er
      den ordinære toppmenyen — ingen kopi — så hver knapp i den virker som før.
      ============================================================ */
-  // Fri skjerm begynner her: under toppmenyen, eller helt øverst når den er skjult.
-  function chromeHeight() {
-    return DISPLAY.autoHideActive() ? safeInsets().top : topbarEl.getBoundingClientRect().height;
-  }
   // Så langt ned når det som ALLTID ligger øverst: toppmenyen, eller ≡-knappen.
   function chromeReach() {
     if (!DISPLAY.autoHideActive()) return topbarEl.getBoundingClientRect().height;

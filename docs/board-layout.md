@@ -127,12 +127,12 @@ At det MÅLES er det som gjør at klaringen tåler at chromet selv vokser med de
 sikre sonen (`--safe-top`, se [`design-system.md`](design-system.md)) eller med
 en knapp til i hjørnet: det er ett tall, og det er alltid det faktiske.
 
-**Skjules toppmenyen automatisk** ([`menus.md`](menus.md)), er klaringen bare den
-sikre sonen + `--board-gap`, enten menyen er foldet ut eller ikke. Rulling som skal
-ta noe fram må likevel gå klar av ≡, så `scroll-padding-top` har da sitt eget tall
-(`--scroll-pad-top`). Kolonnebudsjettet regner med den frigjorte høyden.
+**Skjules toppmenyen automatisk** ([`menus.md`](menus.md)), er klaringen
+underkanten av ≡ + `--board-gap`, enten menyen er foldet ut eller ikke. ≡ har faste
+mål, så tallet står i stilarket (`.autohide-menu`) og ikke i JS. Kolonnebudsjettet
+regner med høyden under ≡.
 
-`--board-pad-top` er ellers samtidig sidens `scroll-padding-top`. En rulling som skal
+`--board-pad-top` er samtidig sidens `scroll-padding-top`. En rulling som skal
 «ta noe fram» — nettleserens egen rulling når et navnefelt får fokus, og den
 skjermtastaturet utløser når det krymper viewportet — vet ellers ikke at det
 faste panelet dekker toppen, og kan legge feltet rett under det. Paddingen må

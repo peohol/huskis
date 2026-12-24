@@ -784,7 +784,7 @@ html, body {
    kan stå som `scroll-margin` på feltet: kortene har `overflow: hidden`, og en
    scroll-margin inne i et slikt kort når aldri ut til sidens rulling.
    Verdien er board-ets egen klaring (--board-pad-top, se syncHeaderHeight). */
-html { scroll-padding-top: var(--scroll-pad-top, var(--board-pad-top, 160px)); }
+html { scroll-padding-top: var(--board-pad-top, 160px); }
 
 body {
   font-family: var(--font);
@@ -1222,6 +1222,9 @@ body {
 .autohide-menu {
   /* 44 px på SKJERMEN også når appen er skalert ned. */
   --menu-btn: max(var(--control-h), calc(44px / var(--ui-scale)));
+  /* Innholdet begynner under ≡. Luften ruller med, så den koster bare plass
+     når siden står helt øverst, og ingen kort trenger å vike for knappen. */
+  --board-pad-top: calc(var(--safe-top) + var(--topbar-pad-y) + var(--menu-btn) + var(--board-gap));
 }
 .autohide-menu .menu-toggle {
   display: grid;
@@ -1282,12 +1285,6 @@ body.no-auth .menu-toggle, body.note-editing .menu-toggle { display: none; }
 .autohide-menu .topbar-row-tabs {
   min-height: var(--menu-btn);
   padding-inline: calc(var(--menu-btn) + var(--topbar-gap));
-}
-/* Det første kortet i den ytterste kolonnen ligger under ≡ når siden er rullet
-   helt opp. Kortet beholder plassen sin, men korthodet gir knappen rom, så
-   kortets egen menyknapp står VED SIDEN AV den. Alt annet kan rulles fri. */
-.autohide-menu .app-main .board-col:last-child > .card:first-child > .card-head {
-  padding-right: calc(var(--menu-btn) + var(--toolbar-pad) + 10px - var(--board-gap));
 }
 /* Smalere enn dette rekker ikke plassen i begge ender: bryteren får alt til
    venstre for ✕, og etikettene står uten ikon (som på telefonbredde ellers). */

@@ -4,8 +4,8 @@
 
   Dekker:
     1. Av (standard): ingen ≡, og toppmenyen står der den alltid har stått.
-    2. På: hele menyen er borte, innholdet begynner øverst, ≡ står i hjørnet
-       (minst 44 px på skjermen) og dekker ikke kortets egen menyknapp.
+    2. På: hele menyen er borte, ≡ står i hjørnet (minst 44 px på skjermen),
+       og det første kortet begynner rett under den — likt som alle andre kort.
     3. Åpning og lukking flytter verken innhold eller rulling. ≡ og ✕ er samme
        knapp på samme sted, med `aria-expanded`.
     4. Lukkes av: ✕, trykk utenfor (som ikke gjør noe med det under), rulling,
@@ -76,7 +76,19 @@ async function basics(b) {
   /* 2 */
   const tog = await F.box(p, '#menu-toggle');
   const kort = await F.box(p, '#board .card');
-  log('2: innholdet begynner øverst', kort.y < 20, kort);
+  const luft = kort.y - tog.y - tog.height;
+  log('2: første kort begynner rett under ≡', luft >= 11 && luft <= 20, luft);
+  const kanter = await p.evaluate(() => [...document.querySelectorAll('#board .card')].map((c) =>
+    Math.round(c.getBoundingClientRect().right - c.querySelector('.card-cog').getBoundingClientRect().right)));
+  log('2: menyknappen står likt på det første kortet som på de andre', new Set(kanter).size === 1, kanter);
+  for (const v of [70, 80, 130]) {
+    await p.evaluate((n) => HUSKIS_DISPLAY.setScale(n), v);
+    await p.waitForTimeout(100);
+    const [t, k] = [await F.box(p, '#menu-toggle'), await F.box(p, '#board .card')];
+    log(`2: … også i ${v} %`, k.y >= t.y + t.height + 8, [t, k]);
+  }
+  await p.evaluate(() => HUSKIS_DISPLAY.setScale(100));
+  await p.waitForTimeout(100);
   log('2: flere hele listepunkter enn med menyen', await F.wholeItems(p, MOBILE.height) > antall0, [antall0, await F.wholeItems(p, MOBILE.height)]);
   log('2: ≡ er minst 44 px og innenfor skjermen', tog.width >= 44 && tog.height >= 44 && tog.x + tog.width <= 390, tog);
   log('2: ≡ dekker ikke kortets menyknapp', !overlap(tog, await F.box(p, '#board .card-cog')), await F.box(p, '#board .card-cog'));
@@ -103,12 +115,12 @@ async function basics(b) {
 
   /* 4 */
   await openMenu(p);
-  const punkt = await F.at(p, '#board .item[data-id="I1-1"] .item-check');
+  const punkt = await F.at(p, '#board .item[data-id="I0-10"] .item-check');
   await p.touchscreen.tap(punkt.x, punkt.y);
   await ro(p);
-  const gjort = () => p.evaluate(() => !!__huskis.state.universes[0].groups[0].cards.find((c) => c.id === 'L1').items.find((i) => i.id === 'I1-1').done);
+  const gjort = () => p.evaluate(() => !!__huskis.state.universes[0].groups[0].cards.find((c) => c.id === 'L0').items.find((i) => i.id === 'I0-10').done);
   log('4: trykk utenfor lukker uten å krysse av det under', !(await shown(p)) && !(await gjort()));
-  const punkt2 = await F.at(p, '#board .item[data-id="I1-1"] .item-check');
+  const punkt2 = await F.at(p, '#board .item[data-id="I0-10"] .item-check');
   await p.touchscreen.tap(punkt2.x, punkt2.y);
   log('4: … neste trykk virker som vanlig', await gjort());
   await openMenu(p);
@@ -341,7 +353,7 @@ async function safeArea(b) {
   const tog = await F.box(p, '#menu-toggle'), kort = await F.box(p, '#board .card');
   log('11: ≡ går klar av statusfeltet og hakket i 80 %', Math.abs(tog.y - 47 - 12 * 0.8) < 1 && tog.x + tog.width <= 380, tog);
   log('11: ≡ er fortsatt minst 44 px på skjermen', tog.width >= 43.9, tog.width);
-  log('11: første kort begynner rett under statusfeltet', kort.y >= 47 && kort.y < 47 + 20, kort.y);
+  log('11: første kort begynner rett under ≡', kort.y >= tog.y + tog.height + 8 && kort.y < tog.y + tog.height + 20, [tog, kort]);
 
   // 10: notat-editoren
   await openMenu(p);
