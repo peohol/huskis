@@ -1237,6 +1237,10 @@
     const i = rows.findIndex((r) => r.id === id);
     const nb = i < 0 ? null : (rows[i + 1] || rows[i - 1]);
     if (nb) {
+      // Ligger naboen i en lukket kategori, er det overskriften man ser.
+      const cat = nb.cat && cont && (cont.items || cont.groups || [])
+        .find((r) => r.id === nb.cat && r.isCat && r.collapsed && live(r));
+      if (cat) return handleSelector(kind === 'group' ? 'groupcat' : 'category', cat.id);
       const nbKind = ctx.kindOf ? ctx.kindOf(nb) : nb.isCat ? (kind === 'group' ? 'groupcat' : 'category') : kind;
       return handleSelector(nbKind, nb.id);
     }

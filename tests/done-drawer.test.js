@@ -10,7 +10,8 @@
     5. ⟲ og 🗑 virker med lukket skuff, og ingen rad blir stående forskjøvet.
     6. Navigering til et utført punkt (søket) åpner skuffen.
     7. Tastatur: fokus går til naboen når raden forsvinner inn i skuffen, og
-       linja betjenes med Enter.
+       linja betjenes med Enter. Ligger naboen i en lukket kategori, går fokus
+       til overskriften, ikke til en rad ingen ser.
     8. Linja er en trykkflate på minst 44 px som ikke dekker ⟲.
 
   Kjør:
@@ -105,6 +106,22 @@ async function run(b, navn, opts) {
   await p.locator(CARD + ' .done-toggle').focus();
   await p.keyboard.press('Enter');
   log(L('7: Enter åpner skuffen'), (await state(p)).åpen);
+
+  await p.evaluate(() => {
+    const c = __huskis.state.universes[0].groups[0].cards.find((x) => x.id === 'L3');
+    c.items.splice(3);
+    Object.assign(c.items[1], { isCat: true, collapsed: true });
+    c.items[2].cat = c.items[1].id;
+    __huskis.render();
+  });
+  await p.locator('#board .item[data-id="I3-0"] .item-check').focus();
+  await p.keyboard.press('Space');
+  const kat = await p.evaluate(() => {
+    const a = document.activeElement;
+    return { cls: a.className, id: (a.closest('[data-id]') || { dataset: {} }).dataset.id };
+  });
+  log(L('7: nabo i lukket kategori: fokus går til kategorioverskriften'),
+    /cat-head/.test(kat.cls) && kat.id === 'I3-1', kat);
 
   // Avkryssingen skal stå i kontoens post på enheten før omlastingen (posten
   // skrives forsinket), ellers er det ikke skuffen som måles.
