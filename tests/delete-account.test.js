@@ -2,8 +2,8 @@
   Nettlesertest for SLETT KONTO (mot mock-backend, ?mock=1).
 
   Dekker:
-    1. Konto-modalens bunnrad: «Logg ut» (gul) til venstre, «Slett konto» (rød)
-       til høyre — på samme linje.
+    1. «Logg ut» står sist i hovedmenyen; «Slett konto» (rød) står nederst i
+       Profil, bak en skillelinje.
     2. Advarselen: modalen forklarer konsekvensene og har ingen OK-knapp.
        Avbryt/Escape lukker uten å slette.
     3. Sveipet: et for kort sveip spretter tilbake og sletter INGENTING; et
@@ -20,6 +20,7 @@
     NODE_PATH=$(npm root -g) node tests/delete-account.test.js
 */
 const { chromium } = require(require('path').join(process.env.NODE_PATH || require('child_process').execSync('npm root -g').toString().trim(), 'playwright'));
+const { openSub } = require('./menu-fixture');
 const BASE = process.env.HUSKIS_URL || 'http://localhost:8000';
 
 const results = [];
@@ -152,35 +153,30 @@ async function run(label, vp, mobile) {
 
   await loadAs(p, db, ids.uD, 'd@x.no', vp);
 
-  /* ---------- 1) Knapperaden i konto-modalen ---------- */
+  /* ---------- 1) Slettingen står for seg selv, nederst i Profil ---------- */
   await p.evaluate(() => window.__huskis.openAccount());
   await p.waitForTimeout(300);
-  // Knappene ligger i «Logg ut / slett konto»-skuffen (docs/menus.md): begge
-  // står bak et bevisst trykk, ingen av dem i veien for noe annet.
-  await p.locator('#acc-session-head').click();
-  await p.waitForFunction(() => {
-    const s = document.getElementById('acc-session');
-    return !!s && !s.classList.contains('is-closed') && s.style.height === '';
-  }, null, { timeout: 5000, polling: 50 });
+  const ut = await p.evaluate(() => {
+    const page = document.getElementById('logout-btn').closest('.menu-page');
+    return { side: page.dataset.page, sist: [...page.querySelectorAll('button')].pop().id,
+      slettISyne: document.getElementById('delete-account-btn').getClientRects().length > 0 };
+  });
+  log(label + ' 1: «Logg ut» står sist i hovedmenyen, uten sletting ved siden av',
+    ut.side === 'root' && ut.sist === 'logout-btn' && !ut.slettISyne, JSON.stringify(ut));
+  await openSub(p, 'profile');
   const btns = await p.evaluate(() => {
-    const out = document.getElementById('logout-btn');
     const del = document.getElementById('delete-account-btn');
-    const ro = out.getBoundingClientRect(), rd = del.getBoundingClientRect();
+    const box = del.closest('.account-delete');
     return {
-      outCls: out.className, delCls: del.className,
-      delText: del.textContent.trim(), delHasIcon: !!del.querySelector('svg'),
-      sameLine: Math.abs((ro.top + ro.height / 2) - (rd.top + rd.height / 2)) < 4,
-      delRightOfOut: rd.left > ro.right,
-      sameParent: out.parentElement === del.parentElement,
+      delCls: del.className, delText: del.textContent.trim(), delHasIcon: !!del.querySelector('svg'),
+      last: box.parentElement.lastElementChild === box,
+      line: parseFloat(getComputedStyle(box).borderTopWidth) > 0,
     };
   });
-  log(label + ' 1: «Logg ut» er gul, ikke rød',
-    /btn-yellow/.test(btns.outCls) && !/btn-red/.test(btns.outCls), btns.outCls);
   log(label + ' 1: «Slett konto» er rød, med ikon og tekst',
     /btn-red/.test(btns.delCls) && btns.delText === 'Slett konto' && btns.delHasIcon, btns.delText);
-  log(label + ' 1: de står på samme linje, sletting til høyre',
-    btns.sameLine && btns.delRightOfOut && btns.sameParent,
-    JSON.stringify({ sameLine: btns.sameLine, right: btns.delRightOfOut }));
+  log(label + ' 1: den står nederst i Profil, bak en skillelinje',
+    btns.last && btns.line, JSON.stringify(btns));
 
   /* ---------- 2) Advarselen ---------- */
   log(label + ' 2: advarselen er ikke åpen før man ber om den',

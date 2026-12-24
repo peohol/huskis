@@ -1,4 +1,4 @@
-# Tidsplanlegging (start/frist) og objektmenyens tidsskuff
+# Tidsplanlegging (start/frist) og objektmenyens tidsplan
 
 Les denne når oppgaven gjelder start-/fristtider, tids-editoren eller
 indikator-chipene under liste-/listepunktnavn.
@@ -8,7 +8,7 @@ indikator-chipene under liste-/listepunktnavn.
 Den gamle innstillingsmodalen finnes ikke lenger. Tidene ligger nå to steder,
 og begge bygger den SAMME editoren (`buildTimeEditor(getTarget, opts)`):
 
-1. **Objektmenyens «Tidsplan»-skuff** — full visning (start + frist + evt.
+1. **Objektmenyens undermeny «Tidsplan»** — full visning (start + frist + evt.
    lås-avkryssing). Gjelder lister, listepunkter og kategorier. Menyen selv er
    beskrevet i `docs/menus.md`.
 2. **Tids-popoveren** (`openTimeQuick`, `#time-switcher`) — én rad, åpnet fra
@@ -32,7 +32,7 @@ personlig og endrer ingenting for andre. Modellen og leveringen:
 **Navn** redigeres ikke lenger i et modalfelt: menyens «Endre navn» åpner
 navneredigereren på plassen (`editText` på selve tittelen).
 
-**Ansvarlig** ligger i menyens «Ansvarlig»-skuff, og vises kun når MAPPEN er
+**Ansvarlig** ligger i menyens undermeny «Ansvarlig», og vises kun når MAPPEN er
 delt (`shareRootFor` → mappen — gjelder OGSÅ hele listen, `card.responsible`).
 Radene er de samme som ansvarlig-velgeren bruker;
 `setResponsible(target, userId)` skriver valget.
@@ -61,7 +61,7 @@ Editoren slår alltid opp det LEVENDE objektet på id per interaksjon
   listen (kort) har forrang for ALLE sine listepunkter (også de i kategorier);
   ellers styrer en kategori med `lockTimes` bare sine egne listepunkter. Er et
   listepunkt låst, skjules dets egne tids-chips, og tidsfeltene i listepunktets
-  tidsskuff er disablet og viser containerens tider + notis («Tidene styres av listen/
+  tidsplan er disablet og viser containerens tider + notis («Tidene styres av listen/
   kategorien …»). Elementenes egne verdier beholdes i data (kommer tilbake om
   låsen skrus av). En kategori viser alltid sine EGNE tids-chips (dens
   `lockTimes` gjelder listepunktene, ikke kategorien selv).
@@ -123,7 +123,7 @@ låsen tas av og feltet blir redigerbart.
 ### Hvor den håndheves
 
 I `setObjectTime(target, felt, verdi)` — den sentrale setteren. Objektmenyens
-tidsskuff og tids-popoveren bygger den samme editoren, og editoren committer
+tidsplan og tids-popoveren bygger den samme editoren, og editoren committer
 der; ingen kodevei skriver `due` utenom. Ligger valideringen ETT sted, kan en ny
 inngang ikke gå utenom den.
 

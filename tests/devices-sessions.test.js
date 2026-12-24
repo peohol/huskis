@@ -31,8 +31,8 @@
     10. Et abonnement som er fjern-avslått kommer IKKE tilbake av seg selv:
         klienten oppdager tilbakekallingen i neste runde og rigger ned kanalen
         sin, og først et eksplisitt «slå på varsler» her aktiverer den igjen.
-    11. Listen spør bare når noen ser den: en åpen skuff følger synk-runden, en
-        LUKKET modal gjør det ikke (trekkspillet nullstilles først ved neste
+    11. Listen spør bare når noen ser den: en åpen side følger synk-runden, en
+        LUKKET modal gjør det ikke (menyen nullstilles først ved neste
         åpning), og et svar som var i lufta da kontoen byttet forkastes i
         stedet for å male forrige brukers enheter.
     12. Et abonnement som ALLEREDE lå på en forhåndsvisning ryddes når siden
@@ -52,6 +52,7 @@
     NODE_PATH=$(npm root -g) node tests/devices-sessions.test.js
 */
 const { chromium } = require('playwright');
+const { openSub } = require('./menu-fixture');
 
 const BASE = process.env.HUSKIS_URL || 'http://localhost:8000';
 const results = [];
@@ -265,8 +266,8 @@ const dbOf = (p) => p.evaluate(() => window.HK_MOCK._loadDB());
 
 async function åpneEnheter(p) {
   await p.evaluate(() => window.__huskis.openAccount());
-  await p.click('#acc-devices-head');
-  // Listen hentes fra serveren når skuffen åpnes.
+  await openSub(p, 'security');
+  // Listen hentes fra serveren når menyen åpnes.
   await p.waitForFunction(() => {
     const el = document.getElementById('session-list');
     return el && el.querySelectorAll('.device-row').length > 0;
@@ -453,11 +454,11 @@ async function bekreft(p) {
     await p.click('#notif-devices-btn');
     await p.waitForFunction(() => {
       const m = document.getElementById('account-modal');
-      const h = document.getElementById('acc-devices-head');
-      return m && !m.hidden && h && h.getAttribute('aria-expanded') === 'true' &&
+      const h = document.querySelector('#account-nav [data-page="notifications"]');
+      return m && !m.hidden && h && !h.hidden &&
         document.getElementById('notif-modal').hidden;
     }, null, { timeout: 10000, polling: 100 });
-    log(navn + ' 8y … som lukker varselmodalen og åpner enhets-skuffen', true);
+    log(navn + ' 8y … som lukker varselmodalen og åpner «Varsler» i kontomenyen', true);
 
     await p.evaluate(() => window.__huskis.loadDevices());
     await p.waitForFunction(() => {
@@ -546,7 +547,6 @@ async function bekreft(p) {
       window.HK_MOCK._saveDB(db);
     }, { s2: SESS_DER, u: uid });
     await p.evaluate(() => window.__huskis.openAccount());
-    await p.click('#acc-session-head');
     await p.click('#logout-btn');
     await bekreft(p);
     await p.waitForFunction(() => !window.__huskis.authUser, null, { timeout: 10000, polling: 100 });
@@ -597,7 +597,7 @@ async function bekreft(p) {
     /* Et svar som var i lufta da kontoen byttet, bærer den FORRIGE brukerens
        økter og enheter. Det skal forkastes, ikke males. */
     await p.evaluate(() => { window.__kanal.hold = 'list_my_devices'; });
-    await p.evaluate(() => window.__huskis.openAccount('devices'));
+    await p.evaluate(() => window.__huskis.openAccount('security'));
     await p.waitForFunction(() => typeof window.__kanal.slippSvar === 'function',
       null, { timeout: 10000, polling: 50 });
     await p.evaluate(() => { window.__huskis.logout(); });

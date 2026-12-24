@@ -133,7 +133,7 @@ async function age(p, id, ms) {
   const [OLD, NEAR, HOUR, NOW] = ids.items;
 
   /* ---------- 1. valget i konto-modalen ---------- */
-  await p.evaluate(() => window.__huskis.openAccount());
+  await p.evaluate(() => window.__huskis.openAccount('trash'));
   await p.waitForTimeout(200);
   const sel = await p.evaluate(() => {
     const s = document.getElementById('trash-retention-select');
@@ -182,7 +182,7 @@ async function age(p, id, ms) {
   log('4c: raden forsvinner fra appen ved neste synk', !(await inState(p, OLD)));
 
   /* ---------- 5. bytte til «1 time» tømmer det utløpte straks ---------- */
-  await p.evaluate(() => window.__huskis.openAccount());
+  await p.evaluate(() => window.__huskis.openAccount('trash'));
   await p.waitForTimeout(200);
   await p.locator('#trash-retention-select').selectOption(String(3600));
   await p.waitForFunction((id) => !window.HK_MOCK._loadDB().items.some((x) => x.id === id),
@@ -198,7 +198,7 @@ async function age(p, id, ms) {
   await p.evaluate(() => window.__huskis.closeAccount());
 
   /* ---------- 6. «Umiddelbart» ---------- */
-  await p.evaluate(() => window.__huskis.openAccount());
+  await p.evaluate(() => window.__huskis.openAccount('trash'));
   await p.waitForTimeout(200);
   await p.locator('#trash-retention-select').selectOption('0');
   await p.waitForFunction(() => {
@@ -284,7 +284,7 @@ async function age(p, id, ms) {
     return p.evaluate(() => ({ sent: window.__gate.sent.slice(), maxInFlight: window.__gate.maxInFlight,
       pending: window.__gate.pending.length }));
   }
-  await p.evaluate(() => window.__huskis.openAccount());
+  await p.evaluate(() => window.__huskis.openAccount('trash'));
   await p.waitForTimeout(200);
 
   const r8 = await rask([0, 30 * 86400], [true, true]);

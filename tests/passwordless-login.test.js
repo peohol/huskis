@@ -38,6 +38,7 @@
     NODE_PATH=$(npm root -g) node tests/passwordless-login.test.js
 */
 const { chromium } = require('playwright');
+const { openSub } = require('./menu-fixture');
 
 const BASE = process.env.HUSKIS_URL || 'http://localhost:8000';
 
@@ -78,16 +79,9 @@ async function codeLogin(p, email) {
   await p.locator('#auth-submit').click();
   await loggedIn(p);
 }
-const openDrawer = async (p, key) => {
-  await p.locator('#acc-' + key + '-head').click();
-  await p.waitForFunction((k) => {
-    const s = document.getElementById('acc-' + k);
-    return !!s && !s.classList.contains('is-closed') && s.style.height === '';
-  }, key, { timeout: 5000, polling: 50 });
-};
-const openAccount = async (p) => {
+const openAccount = async (p, section = 'security') => {
   await p.locator('#account-btn').click(); await p.waitForTimeout(300);
-  await openDrawer(p, 'profile');
+  await openSub(p, section);
 };
 async function logout(p) {
   await p.evaluate(() => window.__huskis.logout());
@@ -163,7 +157,7 @@ async function run(label, vp, mobile) {
     null, { timeout: 8000, polling: 100 });
   const rad = await p.locator('#passkey-list .device-name').textContent();
   log(label + ' B: passkeyen er lagt til og navngitt etter enheten', /Chrome/.test(rad), rad);
-  log(label + ' B: Konto melder at den er lagt til', /lagt til/.test(await p.locator('#account-msg').textContent()));
+  log(label + ' B: Konto melder at den er lagt til', /lagt til/.test(await p.locator('#passkey-msg').textContent()));
   await p.keyboard.press('Escape');
   await logout(p);
   log(label + ' B: passkey-knappen står på innloggingsskjermen', await p.locator('#auth-passkey').isVisible());
@@ -413,12 +407,12 @@ async function runApp() {
   await p.waitForFunction(() => window.__bro.create === 1);
   await p.waitForTimeout(300);   // fraværsbevis: ingen melding etter avbruddet
   log(label + ' F: avbrutt «Legg til passkey» gir ingen melding og ingen passkey',
-    !(await p.locator('#account-msg').textContent()) && !(await p.locator('#passkey-list .device-row').count()),
-    await p.locator('#account-msg').textContent());
+    !(await p.locator('#passkey-msg').textContent()) && !(await p.locator('#passkey-list .device-row').count()),
+    await p.locator('#passkey-msg').textContent());
   await p.evaluate(() => { window.__bro.mode = 'fail'; });
   await p.locator('#passkey-add').click();
-  await p.waitForFunction(() => !!document.getElementById('account-msg').textContent, null, { timeout: 8000 });
-  const failTekst = await p.locator('#account-msg').textContent();
+  await p.waitForFunction(() => !!document.getElementById('passkey-msg').textContent, null, { timeout: 8000 });
+  const failTekst = await p.locator('#passkey-msg').textContent();
   log(label + ' F: feil fra Android vises med Androids egen begrunnelse',
     /virket ikke/.test(failTekst) && /Feilmelding fra Android: Credential Manager: failed/.test(failTekst), failTekst);
   await p.evaluate(() => { window.__bro.mode = 'ok'; });

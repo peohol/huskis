@@ -69,6 +69,7 @@ async function basics(b) {
     !(await shown(p)) && await p.locator('#account-modal').isVisible());
   log('9: størrelsen er urørt', await p.evaluate(() => HUSKIS_DISPLAY.scale()) === 100);
   await p.keyboard.press('Escape');
+  await p.keyboard.press('Escape');                    // Utseende → hovedmenyen → lukket
   await p.waitForTimeout(100);
   log('5: fokus går til ≡ når knappen som åpnet modalen er skjult',
     await p.evaluate(() => document.activeElement.id) === 'menu-toggle', await p.evaluate(() => document.activeElement.id));

@@ -380,10 +380,6 @@
     </div>
   </div>
 
-  <!-- Konto-modal (kontoknappen øverst til høyre): invitasjons-innboksen, tre
-       trekkspill-skuffer (kontoopplysninger, tips, logg ut/slett konto) og
-       språkvelgeren. Skuffene er lukket når modalen åpnes, og kun ÉN kan være
-       åpen om gangen — se docs/menus.md. -->
   <!-- Notat-navigasjon (åpnes fra notatfanens breadcrumb): bokhyller som kort,
        notatbøker som rader — nøyaktig samme oppsett som områder og mapper, bare
        uten kategorier, deling og låser. Se docs/notater-plan.md. -->
@@ -464,371 +460,297 @@
 
   <div class="modal-overlay" id="account-modal" hidden>
     <div class="modal menu-modal" role="dialog" aria-modal="true" aria-labelledby="account-title">
-      <header class="modal-head">
-        <h2 id="account-title"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.4" fill="#85adad"></circle><path d="M5.5 20a6.5 6.5 0 0 1 13 0" fill="#85adad"></path></svg><span data-i18n="account.title">Konto</span></h2>
-        <button class="icon-btn" id="account-close" type="button" data-i18n-title="common.close" data-i18n-aria-label="common.close"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 6.5 17.5 17.5"></path><path d="M17.5 6.5 6.5 17.5"></path></svg></button>
-      </header>
-      <div class="modal-body menu-body">
-        <!-- Innboks: mottatte delings-invitasjoner. Den står UTENFOR
-             trekkspillet: badgen på kontoknappen sier at det ligger noe her, og
-             da skal det ikke måtte letes fram bak en lukket skuff. -->
-        <section class="menu-invites" id="menu-invites" hidden>
-          <div class="panel-head">
-            <span class="panel-title" data-i18n="account.invites">Invitasjoner</span>
+      <!-- Hver `.menu-page` er én menyflate: hovedmenyen og undermenyene
+           (`createMenuNav` i app.js, docs/menus.md). Toppfeltet i undermenyene
+           og radene som åpner dem bygges av `ACCOUNT_PAGES`. -->
+      <div class="menu-nav" id="account-nav">
+        <section class="menu-page" data-page="root">
+          <header class="modal-head">
+            <h2 id="account-title"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.4" fill="#85adad"></circle><path d="M5.5 20a6.5 6.5 0 0 1 13 0" fill="#85adad"></path></svg><span data-i18n="account.title">Konto</span></h2>
+            <button class="icon-btn" id="account-close" type="button" data-i18n-title="common.close" data-i18n-aria-label="common.close"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 6.5 17.5 17.5"></path><path d="M17.5 6.5 6.5 17.5"></path></svg></button>
+          </header>
+          <div class="menu-page-body modal-body menu-body">
+            <!-- Innboks: mottatte delings-invitasjoner. Badgen på kontoknappen
+                 sier at det ligger noe her, så den står øverst i hovedmenyen. -->
+            <section class="menu-invites" id="menu-invites" hidden>
+              <div class="panel-head">
+                <span class="panel-title" data-i18n="account.invites">Invitasjoner</span>
+              </div>
+              <div class="invite-list" id="invite-list"></div>
+              <hr class="menu-divider" />
+            </section>
+            <div class="obj-menu-list account-list">
+              <div class="obj-menu-list" id="account-rows"></div>
+              <!-- Språket står rett i hovedmenyen, med etikett på BEGGE språk:
+                   den som har havnet i feil språk skal ikke måtte lete. -->
+              <div class="menu-setting" id="menu-language">
+                <span class="menu-setting-label">
+                  <span class="menu-setting-icon" id="language-icon" aria-hidden="true"></span>
+                  <span data-i18n="lang.label">Språk · Language</span>
+                </span>
+                <select class="field lang-select" id="lang-select" data-i18n-aria-label="lang.aria"></select>
+              </div>
+              <div class="obj-menu-sep"></div>
+              <div class="obj-menu-list" id="account-exit"></div>
+            </div>
           </div>
-          <div class="invite-list" id="invite-list"></div>
-          <hr class="menu-divider" />
         </section>
 
-        <!-- Trekkspillet: skuffer, kun ÉN åpen om gangen (app.js →
-             «Konto-modalens trekkspill»). Vinklene speiler ICONS.chevron. -->
-        <div class="menu-acc" id="account-acc">
-          <!-- 1. Kontoopplysningene: bilde, navn, e-post (med varselvalget) og
-               passord — én seksjon per opplysning, skilt med en linje. -->
-          <section class="menu-acc-group">
-            <button class="menu-acc-head" id="acc-profile-head" type="button"
-                    aria-expanded="false" aria-controls="acc-profile" data-acc-head="profile">
-              <span class="menu-acc-icon" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"><path d="M15.6 4.4a2 2 0 0 1 2.8 0l1.2 1.2a2 2 0 0 1 0 2.8L9 19H5v-4Z" fill="#e8bd3e"></path><path d="M14.2 5.8 18.2 9.8"></path><path d="M5 15 9 19"></path></svg></span>
-              <span class="menu-acc-label" data-i18n="account.sectionProfile">Rediger kontoopplysninger</span>
-              <span class="menu-acc-chev" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 5.5 16 12l-6.5 6.5"></path></svg></span>
-            </button>
-            <div class="menu-acc-sub is-closed" id="acc-profile" data-acc="profile"
-                 role="region" aria-labelledby="acc-profile-head" inert>
-              <div class="menu-acc-body">
-                <!-- Bilde: bildet/initialene er selv knappen som velger nytt bilde. -->
-                <div class="account-form" id="menu-account" hidden>
-                  <span class="account-form-label" data-i18n="account.photo">Bilde</span>
-                  <div class="account-photo-row">
-                    <button class="account-avatar" id="account-avatar" type="button" data-i18n-title="account.changePhoto" data-i18n-aria-label="account.changePhoto"></button>
-                    <div class="account-ident">
-                      <span class="account-email" id="account-email"></span>
-                      <div class="account-photo-actions">
-                        <button class="btn btn-ghost btn-small" id="avatar-pick" type="button" data-i18n="account.changePhotoShort">Endre bilde</button>
-                        <button class="btn btn-ghost btn-small" id="avatar-remove" type="button" data-i18n="account.removePhotoShort" hidden>Fjern bilde</button>
-                      </div>
-                    </div>
-                    <input id="avatar-file" type="file" accept="image/*" hidden />
+        <!-- Profil: bilde, navn og e-post. Kontoslettingen står nederst, for seg selv. -->
+        <section class="menu-page" data-page="profile" hidden>
+          <div class="menu-page-body modal-body menu-body">
+            <div class="account-form" id="menu-account" hidden>
+              <span class="account-form-label" data-i18n="account.photo">Bilde</span>
+              <div class="account-photo-row">
+                <button class="account-avatar" id="account-avatar" type="button" data-i18n-title="account.changePhoto" data-i18n-aria-label="account.changePhoto"></button>
+                <div class="account-ident">
+                  <span class="account-email" id="account-email"></span>
+                  <div class="account-photo-actions">
+                    <button class="btn btn-ghost btn-small" id="avatar-pick" type="button" data-i18n="account.changePhotoShort">Endre bilde</button>
+                    <button class="btn btn-ghost btn-small" id="avatar-remove" type="button" data-i18n="account.removePhotoShort" hidden>Fjern bilde</button>
                   </div>
                 </div>
-
-                <!-- Endre navn / e-post (lagres på kontoen; ny e-post bekreftes per e-post), passkeys og innlogging på en annen enhet. -->
-                <section class="account-edit" id="account-edit" hidden>
-                  <hr class="menu-divider" />
-                  <form class="account-form" id="account-name-form">
-                    <label class="account-form-label" for="account-name-input" data-i18n="account.name">Navn</label>
-                    <div class="account-form-row">
-                      <input class="field" id="account-name-input" type="text" autocomplete="name" data-i18n-placeholder="account.namePlaceholder" />
-                      <button class="btn btn-solid btn-accent btn-small" type="submit" data-i18n="common.save">Lagre</button>
-                    </div>
-                  </form>
-                  <hr class="menu-divider" />
-                  <form class="account-form" id="account-email-form">
-                    <label class="account-form-label" for="account-email-input" data-i18n="account.email">E-post</label>
-                    <div class="account-form-row">
-                      <input class="field" id="account-email-input" type="email" autocomplete="email" data-i18n-placeholder="auth.emailPlaceholder" />
-                      <button class="btn btn-solid btn-accent btn-small" type="submit" data-i18n="common.save">Lagre</button>
-                    </div>
-                  </form>
-                  <!-- Innstilling: e-postvarsel når noe deles med meg (lagres på
-                       kontoen). Den hører til e-postadressen og står derfor her. -->
-                  <div class="menu-setting" id="menu-email-pref" hidden>
-                    <span class="menu-setting-label">
-                      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5" fill="#ffffff"></rect><path d="m3.5 7 7.2 5.6a2 2 0 0 0 2.6 0L20.5 7"></path></svg>
-                      <span data-i18n="account.emailPrefLabel">Varsle meg på e-post når noe deles med meg</span>
-                    </span>
-                    <button class="toggle-switch" id="email-pref-toggle" type="button" role="switch" aria-checked="true" data-i18n-aria-label="account.emailPrefAria">
-                      <span class="toggle-knob" aria-hidden="true"></span>
-                    </button>
-                  </div>
-                  <hr class="menu-divider" />
-                  <!-- Godkjenn innlogging på en annen enhet med koden den viser
-                       (samme sak som å skanne QR-koden). -->
-                  <form class="account-form" id="account-approve-form">
-                    <label class="account-form-label" for="account-approve-code" data-i18n="account.approveLabel">Logg inn på en annen enhet</label>
-                    <p class="device-lead" data-i18n="account.approveHint">Velg «Logg inn med mobilen» på den andre enheten, og skann QR-koden eller skriv inn koden her.</p>
-                    <div class="account-form-row">
-                      <input class="field" id="account-approve-code" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="12" data-i18n-placeholder="account.approvePlaceholder" />
-                      <button class="btn btn-solid btn-accent btn-small" type="submit" data-i18n="account.approveContinue">Fortsett</button>
-                    </div>
-                    <p class="account-msg" id="account-approve-msg" role="status" hidden></p>
-                  </form>
-                  <!-- Passkeys: bare der nettleseren kan lage dem for huskis.no
-                       (ikke i Android-appen eller forhåndsvisninger), så hele
-                       blokken — skillelinjen med — skjules ellers. `display:
-                       contents` lar delene stå i skuffens egen kolonne.
-                       docs/innlogging.md -->
-                  <div class="account-passkeys" id="account-passkeys" hidden>
-                    <hr class="menu-divider" />
-                    <section class="account-form">
-                      <span class="account-form-label" data-i18n="account.passkeys">Passkeys</span>
-                      <p class="device-lead" data-i18n="account.passkeysHint">Logg inn med fingeravtrykk, ansikt eller PIN på denne enheten i stedet for kode på e-post.</p>
-                      <ul class="device-list" id="passkey-list"></ul>
-                      <div class="account-form-row">
-                        <button class="btn btn-ghost btn-small" id="passkey-add" type="button" data-i18n="account.passkeyAdd">Legg til passkey</button>
-                      </div>
-                    </section>
-                  </div>
-                  <p class="account-msg" id="account-msg" role="status" hidden></p>
-                </section>
+                <input id="avatar-file" type="file" accept="image/*" hidden />
               </div>
             </div>
-          </section>
-
-          <!-- 2. Utseende: valgene som gjelder DENNE enheten (docs/visning.md). -->
-          <section class="menu-acc-group">
-            <button class="menu-acc-head" id="acc-display-head" type="button"
-                    aria-expanded="false" aria-controls="acc-display" data-acc-head="display">
-              <span class="menu-acc-icon" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5" fill="#ffffff"></rect><path d="M3 9V6.5A2.5 2.5 0 0 1 5.5 4h13A2.5 2.5 0 0 1 21 6.5V9Z" fill="#9db3d9"></path><path d="M6.5 13h11"></path><path d="M6.5 16.5h7"></path></svg></span>
-              <span class="menu-acc-label" data-i18n="display.section">Utseende</span>
-              <span class="menu-acc-chev" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 5.5 16 12l-6.5 6.5"></path></svg></span>
-            </button>
-            <div class="menu-acc-sub is-closed" id="acc-display" data-acc="display"
-                 role="region" aria-labelledby="acc-display-head" inert>
-              <div class="menu-acc-body">
-                <p class="device-lead" data-i18n="display.lead">Gjelder bare på denne enheten.</p>
-                <div class="menu-setting menu-setting-wrap" id="scale-setting">
-                  <span class="menu-setting-label" id="scale-label" data-i18n="display.scale">Visningsstørrelse</span>
-                  <div class="stepper" role="group" aria-labelledby="scale-label">
-                    <button type="button" id="scale-down" data-i18n-title="display.smaller" data-i18n-aria-label="display.smaller"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 12h15"></path></svg></button>
-                    <button type="button" class="stepper-value" id="scale-value">100 %</button>
-                    <button type="button" id="scale-up" data-i18n-title="display.larger" data-i18n-aria-label="display.larger"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4.5v15"></path><path d="M4.5 12h15"></path></svg></button>
-                  </div>
+            <section class="account-edit" id="account-edit" hidden>
+              <hr class="menu-divider" />
+              <form class="account-form" id="account-name-form">
+                <label class="account-form-label" for="account-name-input" data-i18n="account.name">Navn</label>
+                <div class="account-form-row">
+                  <input class="field" id="account-name-input" type="text" autocomplete="name" data-i18n-placeholder="account.namePlaceholder" />
+                  <button class="btn btn-solid btn-accent btn-small" type="submit" data-i18n="common.save">Lagre</button>
                 </div>
-                <p class="device-lead" id="scale-hint" data-i18n="display.scaleHint">Trykk på prosenten for å gå tilbake til 100 %.</p>
-                <div class="menu-setting">
-                  <span class="menu-setting-label" id="autohide-label" data-i18n="display.autoHide">Skjul toppmenyen automatisk</span>
-                  <button class="toggle-switch" id="autohide-toggle" type="button" role="switch" aria-checked="false" aria-labelledby="autohide-label" aria-describedby="autohide-hint">
-                    <span class="toggle-knob" aria-hidden="true"></span>
-                  </button>
+              </form>
+              <hr class="menu-divider" />
+              <form class="account-form" id="account-email-form">
+                <label class="account-form-label" for="account-email-input" data-i18n="account.email">E-post</label>
+                <div class="account-form-row">
+                  <input class="field" id="account-email-input" type="email" autocomplete="email" data-i18n-placeholder="auth.emailPlaceholder" />
+                  <button class="btn btn-solid btn-accent btn-small" type="submit" data-i18n="common.save">Lagre</button>
                 </div>
-                <p class="device-lead" id="autohide-hint" data-i18n="display.autoHideHint">Åpne menyen med ≡ øverst til høyre.</p>
-              </div>
+              </form>
+              <p class="account-msg" id="account-msg" role="status" hidden></p>
+            </section>
+            <div class="account-delete">
+              <button class="btn btn-solid btn-red btn-small menu-delete-account" id="delete-account-btn" type="button" data-i18n-title="account.delete">
+                <svg class="icon btn-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 7.5h15"></path><path d="M9.5 7.5V6a2.5 2.5 0 0 1 5 0v1.5"></path><path d="M6.3 7.5l.9 11a2 2 0 0 0 2 1.9h5.6a2 2 0 0 0 2-1.9l.9-11"></path><path d="M9.7 11v6"></path><path d="M12 11v6"></path><path d="M14.3 11v6"></path></svg>
+                <span data-i18n="account.delete">Slett konto</span>
+              </button>
             </div>
-          </section>
+          </div>
+        </section>
 
-          <!-- 3. Tips: demonstrasjonen og tastatursnarveiene — det man går hit
-               for å LÆRE, ikke for å endre. -->
-          <section class="menu-acc-group">
-            <button class="menu-acc-head" id="acc-tips-head" type="button"
-                    aria-expanded="false" aria-controls="acc-tips" data-acc-head="tips">
-              <span class="menu-acc-icon" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2a5.8 5.8 0 0 0-3.4 10.5c.5.36.8.95.8 1.57v.51h5.2v-.51c0-.62.3-1.21.8-1.57A5.8 5.8 0 0 0 12 3.2Z" fill="#f0d772"></path><path d="M9.4 18.2h5.2"></path><path d="M10.6 20.8h2.8"></path></svg></span>
-              <span class="menu-acc-label" data-i18n="account.sectionTips">Tips</span>
-              <span class="menu-acc-chev" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 5.5 16 12l-6.5 6.5"></path></svg></span>
-            </button>
-            <div class="menu-acc-sub is-closed" id="acc-tips" data-acc="tips"
-                 role="region" aria-labelledby="acc-tips-head" inert>
-              <div class="menu-acc-body">
-                <!-- Demonstrasjonen kan alltid tas om igjen — den er lagret på kontoen
-                     som «sett», ikke som «aldri mer», og kjører uansett i en simulering
-                     som ikke rører innholdet ditt. Se docs/introduksjon.md. -->
-                <div class="menu-setting" id="menu-tour" hidden>
-                  <span class="menu-setting-label">
-                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.2a5.8 5.8 0 0 0-3.4 10.5c.5.36.8.95.8 1.57v.51h5.2v-.51c0-.62.3-1.21.8-1.57A5.8 5.8 0 0 0 12 3.2Z" fill="#f0d772"></path><path d="M9.4 18.2h5.2"></path><path d="M10.6 20.8h2.8"></path></svg>
-                    <span data-i18n="account.tourLabel">Demonstrasjon av Huskis</span>
-                  </span>
-                  <button class="btn btn-ghost btn-small" id="tour-restart" type="button" data-i18n="account.tourRestart">Vis på nytt</button>
+        <!-- Innlogging og sikkerhet: passkeys (bare der de kan brukes,
+             docs/innlogging.md), godkjenning av en annen enhet, og øktene. -->
+        <section class="menu-page" data-page="security" hidden>
+          <div class="menu-page-body modal-body menu-body">
+            <div class="account-passkeys" id="account-passkeys" hidden>
+              <section class="account-form">
+                <span class="account-form-label" data-i18n="account.passkeys">Passkeys</span>
+                <p class="device-lead" data-i18n="account.passkeysHint">Logg inn med fingeravtrykk, ansikt eller PIN på denne enheten i stedet for kode på e-post.</p>
+                <ul class="device-list" id="passkey-list"></ul>
+                <div class="account-form-row">
+                  <button class="btn btn-ghost btn-small" id="passkey-add" type="button" data-i18n="account.passkeyAdd">Legg til passkey</button>
                 </div>
+                <p class="account-msg" id="passkey-msg" role="status" hidden></p>
+              </section>
+              <hr class="menu-divider" />
+            </div>
+            <form class="account-form" id="account-approve-form">
+              <label class="account-form-label" for="account-approve-code" data-i18n="account.approveLabel">Logg inn på en annen enhet</label>
+              <p class="device-lead" data-i18n="account.approveHint">Velg «Logg inn med mobilen» på den andre enheten, og skann QR-koden eller skriv inn koden her.</p>
+              <div class="account-form-row">
+                <input class="field" id="account-approve-code" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="12" data-i18n-placeholder="account.approvePlaceholder" />
+                <button class="btn btn-solid btn-accent btn-small" type="submit" data-i18n="account.approveContinue">Fortsett</button>
+              </div>
+              <p class="account-msg" id="account-approve-msg" role="status" hidden></p>
+            </form>
+            <hr class="menu-divider" />
+            <p class="device-error" data-devices-error role="status" hidden></p>
+            <section class="device-group">
+              <div class="panel-head">
+                <span class="panel-title" data-i18n="devices.sessions">Innloggede enheter</span>
+              </div>
+              <p class="device-lead" data-i18n="devices.sessionsLead">Her har Huskis-kontoen din tilgang nå.</p>
+              <ul class="device-list" id="session-list" data-i18n-aria-label="devices.sessions"></ul>
+              <button class="btn btn-solid btn-yellow btn-small device-others" id="logout-others-btn" type="button" hidden>
+                <svg class="icon btn-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3H6a2.5 2.5 0 0 0-2.5 2.5v13A2.5 2.5 0 0 0 6 21h3"></path><path d="M21 12H10"></path><path d="M17.5 8.5 21 12l-3.5 3.5"></path></svg>
+                <span data-i18n="devices.logOutOthers">Logg ut på alle andre enheter</span>
+              </button>
+            </section>
+          </div>
+        </section>
 
-                <hr class="menu-divider" />
-                <!-- Tastatursnarveier. De ligger HER og ikke i board-et med vilje: en
-                     synlig etikett ved hvert ikon ville gjort listevisningen tregere å
-                     lese uten å hjelpe noen som allerede kan appen. Konto-modalen er
-                     stedet man går for å lære, ikke for å jobbe. Snarveiene virker på
-                     det som har fokus — se docs/design-system.md. -->
-                <section class="menu-keys">
-                  <div class="panel-head">
-                    <span class="panel-title" data-i18n="account.keyboard">Tastatursnarveier</span>
-                  </div>
-                  <dl class="key-list">
-                    <dt><kbd>Alt</kbd> + <kbd>↑</kbd> <kbd>↓</kbd></dt>
-                    <dd data-i18n="account.keyMove">Flytt det valgte objektet ett hakk</dd>
-                    <dt><kbd>Alt</kbd> + <kbd>M</kbd></dt>
-                    <dd data-i18n="account.keyMoveTo">Flytt til en annen liste, mappe eller område</dd>
-                    <dt><kbd>F2</kbd></dt>
-                    <dd data-i18n="menu.rename">Endre navn</dd>
-                    <dt><kbd>Esc</kbd></dt>
-                    <dd data-i18n="account.keyEsc">Lukk – eller avbryt en navneendring</dd>
-                  </dl>
-                </section>
+        <!-- Utseende: valgene som gjelder DENNE enheten (docs/visning.md). -->
+        <section class="menu-page" data-page="display" hidden>
+          <div class="menu-page-body modal-body menu-body">
+            <p class="device-lead" data-i18n="display.lead">Gjelder bare på denne enheten.</p>
+            <div class="menu-setting menu-setting-wrap" id="scale-setting">
+              <span class="menu-setting-label" id="scale-label" data-i18n="display.scale">Visningsstørrelse</span>
+              <div class="stepper" role="group" aria-labelledby="scale-label">
+                <button type="button" id="scale-down" data-i18n-title="display.smaller" data-i18n-aria-label="display.smaller"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 12h15"></path></svg></button>
+                <button type="button" class="stepper-value" id="scale-value">100 %</button>
+                <button type="button" id="scale-up" data-i18n-title="display.larger" data-i18n-aria-label="display.larger"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4.5v15"></path><path d="M4.5 12h15"></path></svg></button>
               </div>
             </div>
-          </section>
-
-          <!-- 4. Enheter og økter: hvor kontoen er innlogget, og hvilke
-               nettlesere som mottar varsler. To seksjoner, fordi det er to
-               ulike ting — se docs/accounts.md. Listene fylles av app.js når
-               skuffen åpnes. -->
-          <section class="menu-acc-group">
-            <button class="menu-acc-head" id="acc-devices-head" type="button"
-                    aria-expanded="false" aria-controls="acc-devices" data-acc-head="devices">
-              <span class="menu-acc-icon" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="13" height="9.5" rx="1.6" fill="#7a90ab"></rect><path d="M2.5 17h13"></path><rect x="17" y="9" width="4.5" height="10" rx="1.2" fill="#a8967a"></rect></svg></span>
-              <span class="menu-acc-label" data-i18n="devices.section">Enheter og økter</span>
-              <span class="menu-acc-chev" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 5.5 16 12l-6.5 6.5"></path></svg></span>
-            </button>
-            <div class="menu-acc-sub is-closed" id="acc-devices" data-acc="devices"
-                 role="region" aria-labelledby="acc-devices-head" inert>
-              <div class="menu-acc-body">
-                <p class="device-error" id="devices-error" role="status" hidden></p>
-
-                <section class="device-group">
-                  <div class="panel-head">
-                    <span class="panel-title" data-i18n="devices.sessions">Innloggede enheter</span>
-                  </div>
-                  <p class="device-lead" data-i18n="devices.sessionsLead">Her har Huskis-kontoen din tilgang nå.</p>
-                  <ul class="device-list" id="session-list" data-i18n-aria-label="devices.sessions"></ul>
-                  <button class="btn btn-solid btn-yellow btn-small device-others" id="logout-others-btn" type="button" hidden>
-                    <svg class="icon btn-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3H6a2.5 2.5 0 0 0-2.5 2.5v13A2.5 2.5 0 0 0 6 21h3"></path><path d="M21 12H10"></path><path d="M17.5 8.5 21 12l-3.5 3.5"></path></svg>
-                    <span data-i18n="devices.logOutOthers">Logg ut på alle andre enheter</span>
-                  </button>
-                </section>
-
-                <hr class="menu-divider" />
-
-                <section class="device-group">
-                  <div class="panel-head">
-                    <span class="panel-title" data-i18n="devices.push">Enheter med varsler</span>
-                  </div>
-                  <p class="device-lead" data-i18n="devices.pushLead">Her kommer varslene også når Huskis er lukket.</p>
-                  <ul class="device-list" id="push-device-list" data-i18n-aria-label="devices.push"></ul>
-                  <button class="btn btn-solid btn-yellow btn-small device-others" id="push-off-others-btn" type="button" hidden
-                          data-i18n-aria-label="devices.pushOffOthersAria">
-                    <svg class="icon btn-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.8 16.4v-4.6a5.2 5.2 0 0 1 10.4 0v4.6z"></path><path d="M4.8 16.4h14.4"></path><path d="M12 4.2v2.4"></path><path d="M10.2 19a2 2 0 0 0 3.6 0"></path><path d="M4.5 4.5 19.5 19.5"></path></svg>
-                    <span data-i18n="devices.pushOffOthers">Slå av på alle andre enheter</span>
-                  </button>
-                </section>
-              </div>
+            <p class="device-lead" id="scale-hint" data-i18n="display.scaleHint">Trykk på prosenten for å gå tilbake til 100 %.</p>
+            <div class="menu-setting">
+              <span class="menu-setting-label" id="autohide-label" data-i18n="display.autoHide">Skjul toppmenyen automatisk</span>
+              <button class="toggle-switch" id="autohide-toggle" type="button" role="switch" aria-checked="false" aria-labelledby="autohide-label" aria-describedby="autohide-hint">
+                <span class="toggle-knob" aria-hidden="true"></span>
+              </button>
             </div>
-          </section>
+            <p class="device-lead" id="autohide-hint" data-i18n="display.autoHideHint">Åpne menyen med ≡ øverst til høyre.</p>
+          </div>
+        </section>
 
-          <!-- 5. KI-assistenter: ChatGPT, Claude og andre som er koblet til
-               Huskis over MCP (docs/mcp.md). Adressen å lime inn, tilkoblingene
-               med fullmakter og avgrensning, standardplasseringene og det
-               assistentene har gjort — med angring. Fylles av app.js når
-               skuffen åpnes. -->
-          <section class="menu-acc-group">
-            <button class="menu-acc-head" id="acc-ai-head" type="button"
-                    aria-expanded="false" aria-controls="acc-ai" data-acc-head="ai">
-              <span class="menu-acc-icon" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.5a2.5 2.5 0 0 1 2.5-2.5h10a2.5 2.5 0 0 1 2.5 2.5v7a2.5 2.5 0 0 1-2.5 2.5h-6l-4 3.5V16h0A2.5 2.5 0 0 1 4.5 13.5Z" fill="#8585ad"></path><path d="M12 6.8l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9Z" fill="#ffffff"></path></svg></span>
-              <span class="menu-acc-label" data-i18n="ai.section">KI-assistenter</span>
-              <span class="menu-acc-chev" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 5.5 16 12l-6.5 6.5"></path></svg></span>
-            </button>
-            <div class="menu-acc-sub is-closed" id="acc-ai" data-acc="ai"
-                 role="region" aria-labelledby="acc-ai-head" inert>
-              <div class="menu-acc-body">
-                <p class="device-lead" data-i18n="ai.lead">Gi ChatGPT, Claude eller en annen KI-assistent tilgang til Huskis. Du bestemmer hva den får gjøre, og du kan angre det den har gjort.</p>
-                <p class="device-error" id="ai-error" role="status" hidden></p>
-
-                <section class="device-group">
-                  <div class="panel-head">
-                    <span class="panel-title" data-i18n="ai.connect">Koble til</span>
-                  </div>
-                  <p class="device-lead" data-i18n="ai.connectLead">Lim inn denne adressen der assistenten ber om en MCP-server eller en egen tilkobling:</p>
-                  <div class="ai-address">
-                    <code class="ai-url" id="ai-mcp-url"></code>
-                    <button class="btn btn-ghost btn-small" id="ai-copy-url" type="button" data-i18n="ai.copy">Kopier</button>
-                  </div>
-                  <details class="ai-guide">
-                    <summary data-i18n="ai.guideTitle">Slik kobler du til</summary>
-                    <p class="ai-guide-head" data-i18n="ai.guideChatgpt">ChatGPT</p>
-                    <ol class="ai-guide-steps">
-                      <li data-i18n="ai.guideChatgpt1">Åpne chatgpt.com/plugins i en nettleser (ikke i mobilappen), trykk + og velg å legge til en egen MCP-server.</li>
-                      <li data-i18n="ai.guideChatgpt2">Gi den navnet Huskis, lim inn adressen over, velg OAuth som innlogging og opprett den som plugin.</li>
-                      <li data-i18n="ai.guideChatgpt3">Logg inn i Huskis når du blir sendt hit, og velg hva assistenten får gjøre.</li>
-                    </ol>
-                    <p class="ai-guide-head" data-i18n="ai.guideClaude">Claude</p>
-                    <ol class="ai-guide-steps">
-                      <li data-i18n="ai.guideClaude1">Åpne Innstillinger › Koblinger og velg «Legg til egen kobling».</li>
-                      <li data-i18n="ai.guideClaude2">Gi den navnet Huskis, lim inn adressen over og velg «Legg til».</li>
-                      <li data-i18n="ai.guideClaude3">Velg «Koble til», logg inn i Huskis og velg hva assistenten får gjøre.</li>
-                    </ol>
-                    <p class="device-lead" data-i18n="ai.guideOther">Andre assistenter som støtter MCP med innlogging, kobles til på samme måte.</p>
-                  </details>
-                </section>
-
-                <hr class="menu-divider" />
-
-                <section class="device-group">
-                  <div class="panel-head">
-                    <span class="panel-title" data-i18n="ai.grants">Tilkoblede assistenter</span>
-                  </div>
-                  <ul class="device-list" id="ai-grant-list" data-i18n-aria-label="ai.grants"></ul>
-                </section>
-
-                <hr class="menu-divider" />
-
-                <section class="device-group">
-                  <div class="panel-head">
-                    <span class="panel-title" data-i18n="ai.prefs">Standardplasseringer</span>
-                  </div>
-                  <p class="device-lead" data-i18n="ai.prefsLead">Hit legger assistenten ting når du ikke sier hvor.</p>
-                  <div class="ai-prefs" id="ai-prefs"></div>
-                </section>
-
-                <hr class="menu-divider" />
-
-                <section class="device-group">
-                  <div class="panel-head">
-                    <span class="panel-title" data-i18n="ai.activity">Aktivitet</span>
-                  </div>
-                  <p class="device-lead" data-i18n="ai.activityLead">Det assistentene har gjort de siste 30 dagene.</p>
-                  <ul class="device-list" id="ai-activity-list" data-i18n-aria-label="ai.activity"></ul>
-                  <button class="btn btn-ghost btn-small" id="ai-activity-more" type="button" data-i18n="ai.showMore" hidden>Vis flere</button>
-                </section>
-              </div>
+        <!-- Varsler: e-post, inngangen til varselinnstillingene, og enhetene som får
+             varsler når Huskis er lukket. -->
+        <section class="menu-page" data-page="notifications" hidden>
+          <div class="menu-page-body modal-body menu-body">
+            <div class="menu-setting" id="menu-email-pref" hidden>
+              <span class="menu-setting-label">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5" fill="#ffffff"></rect><path d="m3.5 7 7.2 5.6a2 2 0 0 0 2.6 0L20.5 7"></path></svg>
+                <span data-i18n="account.emailPrefLabel">Varsle meg på e-post når noe deles med meg</span>
+              </span>
+              <button class="toggle-switch" id="email-pref-toggle" type="button" role="switch" aria-checked="true" data-i18n-aria-label="account.emailPrefAria">
+                <span class="toggle-knob" aria-hidden="true"></span>
+              </button>
             </div>
-          </section>
-
-          <!-- 6. Å forlate kontoen: utlogging (gul: reversibel) og kontosletting
-               (rød: endelig) i hver sin ende av samme rad — like lette å finne,
-               umulige å forveksle. Bak en lukket skuff treffes ingen av dem ved
-               et uhell på vei til noe annet. -->
-          <section class="menu-acc-group">
-            <button class="menu-acc-head" id="acc-session-head" type="button"
-                    aria-expanded="false" aria-controls="acc-session" data-acc-head="session">
-              <span class="menu-acc-icon" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3H6a2.5 2.5 0 0 0-2.5 2.5v13A2.5 2.5 0 0 0 6 21h3"></path><path d="M21 12H10"></path><path d="M17.5 8.5 21 12l-3.5 3.5"></path></svg></span>
-              <span class="menu-acc-label" data-i18n="account.sectionSession">Logg ut / slett konto</span>
-              <span class="menu-acc-chev" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 5.5 16 12l-6.5 6.5"></path></svg></span>
-            </button>
-            <div class="menu-acc-sub is-closed" id="acc-session" data-acc="session"
-                 role="region" aria-labelledby="acc-session-head" inert>
-              <div class="menu-acc-body">
-                <div class="menu-account-actions">
-                  <button class="btn btn-solid btn-yellow btn-small menu-logout" id="logout-btn" type="button" data-i18n-title="account.logout">
-                    <svg class="icon btn-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3H6a2.5 2.5 0 0 0-2.5 2.5v13A2.5 2.5 0 0 0 6 21h3"></path><path d="M21 12H10"></path><path d="M17.5 8.5 21 12l-3.5 3.5"></path></svg>
-                    <span data-i18n="account.logout">Logg ut</span>
-                  </button>
-                  <button class="btn btn-solid btn-red btn-small menu-delete-account" id="delete-account-btn" type="button" data-i18n-title="account.delete">
-                    <svg class="icon btn-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 7.5h15"></path><path d="M9.5 7.5V6a2.5 2.5 0 0 1 5 0v1.5"></path><path d="M6.3 7.5l.9 11a2 2 0 0 0 2 1.9h5.6a2 2 0 0 0 2-1.9l.9-11"></path><path d="M9.7 11v6"></path><path d="M12 11v6"></path><path d="M14.3 11v6"></path></svg>
-                    <span data-i18n="account.delete">Slett konto</span>
-                  </button>
-                </div>
+            <div class="obj-menu-list" id="account-notif-rows"></div>
+            <hr class="menu-divider" />
+            <p class="device-error" data-devices-error role="status" hidden></p>
+            <section class="device-group">
+              <div class="panel-head">
+                <span class="panel-title" data-i18n="devices.push">Enheter med varsler</span>
               </div>
-            </div>
-          </section>
-        </div>
+              <p class="device-lead" data-i18n="devices.pushLead">Her kommer varslene også når Huskis er lukket.</p>
+              <ul class="device-list" id="push-device-list" data-i18n-aria-label="devices.push"></ul>
+              <button class="btn btn-solid btn-yellow btn-small device-others" id="push-off-others-btn" type="button" hidden
+                      data-i18n-aria-label="devices.pushOffOthersAria">
+                <svg class="icon btn-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.8 16.4v-4.6a5.2 5.2 0 0 1 10.4 0v4.6z"></path><path d="M4.8 16.4h14.4"></path><path d="M12 4.2v2.4"></path><path d="M10.2 19a2 2 0 0 0 3.6 0"></path><path d="M4.5 4.5 19.5 19.5"></path></svg>
+                <span data-i18n="devices.pushOffOthers">Slå av på alle andre enheter</span>
+              </button>
+            </section>
+          </div>
+        </section>
 
-        <!-- Innstilling: språk (lagres på kontoen, og styrer også e-postene
-             appen sender til deg). Ikonet settes av app.js, som de andre.
-             Raden står UTENFOR trekkspillet, nederst: den som ikke kan norsk
-             skal ikke måtte gjette hvilken skuff språkvalget ligger i — derfor
-             står etiketten også på begge språk. Se docs/sprak.md. -->
-        <!-- Innstilling: hvor lenge det man sletter ligger i søppelkassene før
-             det slettes for godt av seg selv (lagres på kontoen — serveren
-             tømmer etter den). Gjelder alle kassene i appen. Se docs/trash.md. -->
-        <div class="menu-setting menu-setting-wrap" id="menu-trash-retention">
-          <label class="menu-setting-label" for="trash-retention-select">
-            <span class="menu-setting-icon" id="trash-retention-icon" aria-hidden="true"></span>
-            <span data-i18n="trash.retentionLabel">Tøm søppelkassen automatisk etter</span>
-          </label>
-          <select class="field lang-select" id="trash-retention-select"></select>
-        </div>
-        <div class="menu-setting" id="menu-language">
-          <span class="menu-setting-label">
-            <span class="menu-setting-icon" id="language-icon" aria-hidden="true"></span>
-            <span data-i18n="lang.label">Språk · Language</span>
-          </span>
-          <select class="field lang-select" id="lang-select" data-i18n-aria-label="lang.aria"></select>
-        </div>
+        <!-- KI-assistenter over MCP (docs/mcp.md). Innholdet hentes først når denne
+             menyen åpnes. -->
+        <section class="menu-page" data-page="ai" hidden>
+          <div class="menu-page-body modal-body menu-body">
+            <p class="device-lead" data-i18n="ai.lead">Gi ChatGPT, Claude eller en annen KI-assistent tilgang til Huskis. Du bestemmer hva den får gjøre, og du kan angre det den har gjort.</p>
+            <p class="device-error" data-ai-error role="status" hidden></p>
+            <div class="obj-menu-list" id="account-ai-rows"></div>
+          </div>
+        </section>
+
+        <!-- Koble til -->
+        <section class="menu-page" data-page="ai-connect" hidden>
+          <div class="menu-page-body modal-body menu-body">
+            <section class="device-group">
+              <p class="device-lead" data-i18n="ai.connectLead">Lim inn denne adressen der assistenten ber om en MCP-server eller en egen tilkobling:</p>
+              <div class="ai-address">
+                <code class="ai-url" id="ai-mcp-url"></code>
+                <button class="btn btn-ghost btn-small" id="ai-copy-url" type="button" data-i18n="ai.copy">Kopier</button>
+              </div>
+              <details class="ai-guide">
+                <summary data-i18n="ai.guideTitle">Slik kobler du til</summary>
+                <p class="ai-guide-head" data-i18n="ai.guideChatgpt">ChatGPT</p>
+                <ol class="ai-guide-steps">
+                  <li data-i18n="ai.guideChatgpt1">Åpne chatgpt.com/plugins i en nettleser (ikke i mobilappen), trykk + og velg å legge til en egen MCP-server.</li>
+                  <li data-i18n="ai.guideChatgpt2">Gi den navnet Huskis, lim inn adressen over, velg OAuth som innlogging og opprett den som plugin.</li>
+                  <li data-i18n="ai.guideChatgpt3">Logg inn i Huskis når du blir sendt hit, og velg hva assistenten får gjøre.</li>
+                </ol>
+                <p class="ai-guide-head" data-i18n="ai.guideClaude">Claude</p>
+                <ol class="ai-guide-steps">
+                  <li data-i18n="ai.guideClaude1">Åpne Innstillinger › Koblinger og velg «Legg til egen kobling».</li>
+                  <li data-i18n="ai.guideClaude2">Gi den navnet Huskis, lim inn adressen over og velg «Legg til».</li>
+                  <li data-i18n="ai.guideClaude3">Velg «Koble til», logg inn i Huskis og velg hva assistenten får gjøre.</li>
+                </ol>
+                <p class="device-lead" data-i18n="ai.guideOther">Andre assistenter som støtter MCP med innlogging, kobles til på samme måte.</p>
+              </details>
+            </section>
+          </div>
+        </section>
+
+        <!-- Tilkoblede assistenter -->
+        <section class="menu-page" data-page="ai-grants" hidden>
+          <div class="menu-page-body modal-body menu-body">
+            <p class="device-error" data-ai-error role="status" hidden></p>
+            <section class="device-group">
+              <ul class="device-list" id="ai-grant-list" data-i18n-aria-label="ai.grants"></ul>
+            </section>
+          </div>
+        </section>
+
+        <!-- Standardplasseringer -->
+        <section class="menu-page" data-page="ai-prefs" hidden>
+          <div class="menu-page-body modal-body menu-body">
+            <p class="device-error" data-ai-error role="status" hidden></p>
+            <section class="device-group">
+              <p class="device-lead" data-i18n="ai.prefsLead">Hit legger assistenten ting når du ikke sier hvor.</p>
+              <div class="ai-prefs" id="ai-prefs"></div>
+            </section>
+          </div>
+        </section>
+
+        <!-- Aktivitet -->
+        <section class="menu-page" data-page="ai-activity" hidden>
+          <div class="menu-page-body modal-body menu-body">
+            <p class="device-error" data-ai-error role="status" hidden></p>
+            <section class="device-group">
+              <p class="device-lead" data-i18n="ai.activityLead">Det assistentene har gjort de siste 30 dagene.</p>
+              <ul class="device-list" id="ai-activity-list" data-i18n-aria-label="ai.activity"></ul>
+              <button class="btn btn-ghost btn-small" id="ai-activity-more" type="button" data-i18n="ai.showMore" hidden>Vis flere</button>
+            </section>
+          </div>
+        </section>
+
+        <!-- Søppelkassen: hvor lenge det man sletter ligger der før det slettes for
+             godt (docs/trash.md). -->
+        <section class="menu-page" data-page="trash" hidden>
+          <div class="menu-page-body modal-body menu-body">
+            <div class="menu-setting menu-setting-wrap" id="menu-trash-retention">
+              <label class="menu-setting-label" for="trash-retention-select">
+                <span class="menu-setting-icon" id="trash-retention-icon" aria-hidden="true"></span>
+                <span data-i18n="trash.retentionLabel">Tøm søppelkassen automatisk etter</span>
+              </label>
+              <select class="field lang-select" id="trash-retention-select"></select>
+            </div>
+            <p class="device-lead" id="trash-retention-note"></p>
+          </div>
+        </section>
+
+        <!-- Tips og veiledning: det man går hit for å LÆRE, ikke for å endre. -->
+        <section class="menu-page" data-page="tips" hidden>
+          <div class="menu-page-body modal-body menu-body">
+            <div class="menu-setting" id="menu-tour" hidden>
+              <span class="menu-setting-label">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.2a5.8 5.8 0 0 0-3.4 10.5c.5.36.8.95.8 1.57v.51h5.2v-.51c0-.62.3-1.21.8-1.57A5.8 5.8 0 0 0 12 3.2Z" fill="#f0d772"></path><path d="M9.4 18.2h5.2"></path><path d="M10.6 20.8h2.8"></path></svg>
+                <span data-i18n="account.tourLabel">Demonstrasjon av Huskis</span>
+              </span>
+              <button class="btn btn-ghost btn-small" id="tour-restart" type="button" data-i18n="account.tourRestart">Vis på nytt</button>
+            </div>
+            <hr class="menu-divider" />
+            <section class="menu-keys">
+              <div class="panel-head">
+                <span class="panel-title" data-i18n="account.keyboard">Tastatursnarveier</span>
+              </div>
+              <dl class="key-list">
+                <dt><kbd>Alt</kbd> + <kbd>↑</kbd> <kbd>↓</kbd></dt>
+                <dd data-i18n="account.keyMove">Flytt det valgte objektet ett hakk</dd>
+                <dt><kbd>Alt</kbd> + <kbd>M</kbd></dt>
+                <dd data-i18n="account.keyMoveTo">Flytt til en annen liste, mappe eller område</dd>
+                <dt><kbd>F2</kbd></dt>
+                <dd data-i18n="menu.rename">Endre navn</dd>
+                <dt><kbd>Esc</kbd></dt>
+                <dd data-i18n="account.keyEsc">Lukk – eller avbryt en navneendring</dd>
+              </dl>
+            </section>
+          </div>
+        </section>
       </div>
     </div>
   </div>
@@ -1420,11 +1342,12 @@
   <!-- OBJEKTMENYEN: én meny for ALLE seks objekttypene (område, mappe,
        mappekategori, liste, listepunkt, kategori). Popover ved menyknappen på
        desktop, sentrert ark på mobil — samme .switcher-*-skall som ansvarlig-
-       velgeren og tids-popoveren. Radene bygges i openObjMenu(); undermenyene
-       (Flytt / Ansvarlig / Tidsplan) er et trekkspill der kun ÉN er åpen om
-       gangen. Se docs/menus.md. -->
+       velgeren og tids-popoveren. Sidene (hovedmenyen og undermenyene
+       Ansvarlig / Tidsplan / Flytt) bygges i app.js. Se docs/menus.md. -->
   <div class="switcher-overlay" id="obj-menu" hidden>
-    <div class="switcher-panel obj-menu-panel" id="obj-menu-panel" role="menu" tabindex="-1"></div>
+    <div class="switcher-panel obj-menu-panel" id="obj-menu-panel" role="dialog" aria-modal="true" tabindex="-1">
+      <div class="menu-nav" id="obj-menu-nav"></div>
+    </div>
   </div>
 
   <!-- Tids-popover: rask redigering av start/frist fra indikator-chipene
@@ -1647,7 +1570,7 @@
         </h1>
         <div class="auth-qr-code" id="auth-qr-code" role="img" data-i18n-aria-label="auth.qrAria"></div>
         <p class="auth-qr-help" data-i18n="auth.qrHelp">Skann koden med kameraet på en mobil der du er logget inn i Huskis, og godkjenn innloggingen der.</p>
-        <p class="auth-qr-help"><span data-i18n="auth.qrManual">Eller åpne Huskis på den andre enheten, gå til Konto › Logg inn på en annen enhet og skriv inn:</span>
+        <p class="auth-qr-help"><span data-i18n="auth.qrManual">Eller åpne Huskis på den andre enheten, gå til Konto › Innlogging og sikkerhet og skriv inn:</span>
           <strong class="auth-qr-text" id="auth-qr-text"></strong></p>
         <p class="auth-msg" id="auth-qr-msg" role="status"></p>
         <button class="btn btn-solid btn-accent" id="auth-qr-renew" type="button" hidden data-i18n="auth.qrRenew">Lag en ny kode</button>

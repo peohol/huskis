@@ -2393,18 +2393,7 @@ body.is-dragging * {
   align-items: stretch;
   gap: 10px;
 }
-/* Konto-modalens bunnrad: «Logg ut» (gul) i venstre ende, «Slett konto» (rød) i
-   høyre. Hver i sin ende — begge er lette å finne, ingen av dem ligger der
-   fingeren treffer den andre. Wrap-er på smale skjermer. */
-.menu-account-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-/* Rene glyfer på massive fargeknapper (dør-ut på «Logg ut», søppelkasse på
-   «Slett konto»): hvite streker (currentColor), litt større enn brødteksten. */
+/* Rene glyfer på massive fargeknapper (søppelkasse på «Slett konto»): hvite streker (currentColor), litt større enn brødteksten. */
 .btn-glyph { font-size: var(--fs-lg); line-height: 1; }
 .menu-divider {
   border: none;
@@ -2414,73 +2403,79 @@ body.is-dragging * {
 .menu-body .panel-head { min-height: 0; }
 .menu-body .panel-actions { margin-top: 2px; }
 
-/* ---------------- Konto-modalens trekkspill ----------------
-   Tre skuffer — kontoopplysninger, tips, logg ut/slett konto — i stedet for én
-   lang rull. Mekanikken er den samme som objektmenyens skuffer (animert høyde,
-   kun ÉN åpen om gangen; `slideSub` i app.js), men formen er en annen: her er
-   hver skuff en egen blokk med ramme, ikke nok en rad i en meny. Språkraden
-   står utenfor og beholder sin `.menu-setting`-form. */
-.menu-acc { display: flex; flex-direction: column; gap: 8px; }
-.menu-acc-group {
+/* ---------------- Nestede menyer (konto- og objektmenyene) ----------------
+   `createMenuNav` i app.js, docs/menus.md. Flaten (`.menu-nav`) viser én side
+   (`.menu-page`) om gangen: toppfeltet står fast, og `.menu-page-body` ruller.
+   Mens to sider glir forbi hverandre ligger begge oppå hverandre med sin egen
+   høyde, så ingen av dem brytes om underveis. */
+.menu-nav {
+  position: relative;
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  /* Skuffen animerer på høyde og skal klippes av gruppens avrundede hjørner. */
+  flex: 0 1 auto;
+  min-height: 0;
+  /* `clip`, ikke bare `hidden`: fokus i siden på vei inn skal ikke rulle flaten. */
   overflow: hidden;
+  overflow: clip;
 }
-.menu-acc-head {
-  appearance: none;
-  border: none;
-  cursor: pointer;
+.menu-page {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  width: 100%;
+  min-height: 0;
+  background: var(--surface);
+}
+.menu-page[hidden] { display: none; }
+.menu-page:focus { outline: none; }
+.menu-page-body { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.menu-nav.is-sliding { flex: none; }
+.menu-nav.is-sliding > .menu-page { position: absolute; top: 0; left: 0; will-change: transform; }
+/* Et raskt nytt trykk skal ikke treffe en rad på siden som er på vei inn. */
+.menu-nav.is-sliding .menu-page-body { pointer-events: none; }
+/* Sveip til høyre går tilbake: loddrett er rulling, vannrett er vårt. */
+.menu-page:not([data-page='root']), .menu-page:not([data-page='root']) .menu-page-body {
+  touch-action: pan-y pinch-zoom;
+}
+.menu-page-head {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
-  gap: 10px;
-  width: 100%;
-  min-height: 48px;
-  padding: 11px 12px;
-  background: var(--primary-soft);
-  color: var(--ink);
-  font-family: inherit;
-  font-weight: 700;
-  font-size: var(--fs-md);
-  text-align: left;
-  transition: background 0.15s;
+  gap: 4px;
+  padding: 8px;
+  border-bottom: 1px solid var(--line);
 }
-.menu-acc-head:hover { background: var(--primary-soft-hover); }
-.menu-acc-head:focus-visible { outline: var(--focus-w) solid var(--focus); outline-offset: -3px; }
-.menu-acc-icon { flex: 0 0 auto; display: flex; }
-.menu-acc-icon .icon { width: 22px; height: 22px; }
-.menu-acc-label { flex: 1 1 auto; min-width: 0; }
-/* Vinkelen peker til høyre når skuffen er lukket og ned når den er åpen —
-   samme utslag som i objektmenyen. */
-.menu-acc-chev { flex: 0 0 auto; display: flex; color: var(--ink-soft); transition: transform 0.18s; }
-.menu-acc-chev .icon { width: 20px; height: 20px; }
-.menu-acc-head[aria-expanded='true'] .menu-acc-chev { transform: rotate(90deg); }
-.menu-acc-sub {
+.menu-page-title { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+.menu-page-title h2 { margin: 0; font-size: var(--fs-md); font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; }
+.menu-page-subtitle {
   overflow: hidden;
-  background: var(--surface);
-  transition: height 0.18s ease;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-sm);
+  color: var(--ink-soft);
 }
-.menu-acc-sub.is-closed { height: 0; }
-.menu-acc-body {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px;
+/* I kontomenyen er toppfeltet like høyt som hovedmenyens, og lukkeknappen står
+   på samme sted på begge. */
+.menu-modal .menu-page-head { padding: 20px 20px 20px 12px; }
+.menu-modal .menu-page-title h2 { font-size: var(--fs-lg); }
+.menu-page-body .menu-setting { margin-top: 0; }
+.account-list .obj-menu-row { min-height: 48px; }
+/* Verdiene her er korte («100 %»): de vises helt, og et langt navn brytes. */
+.menu-modal .obj-menu-value { flex-shrink: 0; }
+.menu-modal .obj-menu-row:has(.obj-menu-value) .obj-menu-label { flex: 1 1 0; max-width: none; }
+@media (max-width: 350px) { .menu-modal .menu-page-body { padding-inline: 12px; } .menu-modal .menu-divider { margin-inline: -12px; } }
+/* Så smalt er det ikke plass til begge, og da er det navnet som teller. */
+@media (max-width: 310px) { .menu-modal .obj-menu-value { display: none; } }
+.account-list .menu-setting {
+  margin: 0;
+  padding: 6px var(--menu-row-pad-x);
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: none;
 }
-/* Skillelinjene mellom seksjonene i en skuff går kant-til-kant, som resten av
-   delelinjene i modalene: den negative side-margen kansellerer nøyaktig
-   `.menu-acc-body` sin polstring. Sideveis luft rundt dem kommer fra `gap`-en. */
-.menu-acc-body .menu-divider { margin: 0 -12px; }
-/* Innstillingsradene i en skuff får avstanden sin fra `gap`-en, ikke fra sin
-   egen toppmarg (den gjelder når raden står fritt i `.menu-body`). */
-.menu-acc-body .menu-setting { margin-top: 0; }
-/* Skuffen skifter tilstand momentant for den som har bedt om mindre bevegelse —
-   `slideSub` setter fortsatt høydene, de bare animeres ikke. */
-@media (prefers-reduced-motion: reduce) {
-  .menu-acc-sub, .menu-acc-chev { transition: none; }
-}
+.account-list .menu-setting-label { gap: 10px; font-size: var(--fs-md); }
+/* Kontoslettingen står for seg selv nederst i Profil. */
+.account-delete { margin-top: 14px; padding-top: 18px; border-top: 1px solid var(--line); }
 
 /* Tastatursnarveier i konto-modalen: definisjonsliste i to kolonner, tastene
    som små `kbd`-brikker. Ligger her og ikke ved ikonene i board-et — se
@@ -3802,7 +3797,8 @@ body.tour-demo .trash-row button:not(.tour-live) { opacity: 0.35; }
   /* Modalene: luften i kantene er det første som viker for teksten. */
   .modal-overlay { padding-inline: calc(8px + var(--safe-left)) calc(8px + var(--safe-right)); }
   .modal-head, .modal-body, .modal-foot { padding-inline: 12px; }
-  .menu-acc-label, .menu-setting-label { overflow-wrap: anywhere; hyphens: auto; }
+  .menu-divider { margin-inline: -12px; }
+  .menu-page-title h2, .menu-setting-label { overflow-wrap: anywhere; hyphens: auto; }
   /* Fire scope på ~200 px: skriften viker, så navnene ikke renner sammen. */
   .seg.search-scope .seg-btn { font-size: 11px; padding-inline: 1px; }
   /* Dato og klokkeslett får hver sin linje; ellers ble klokka klippet bort. */
@@ -4011,7 +4007,7 @@ body.no-auth .corner-controls { display: none; }
 .auth-qr-text:empty { display: none; }
 
 /* ---------------- Konto-modal: profil + badge ---------------- */
-/* «Bilde»-seksjonen i kontoopplysnings-skuffen: samme etikett-over-innhold som
+/* «Bilde»-seksjonen i Profil: samme etikett-over-innhold som
    navn/e-post/passord (`.account-form`), med avatar + identitet på raden under. */
 .account-photo-row {
   display: flex;
@@ -4038,7 +4034,7 @@ body.no-auth .corner-controls { display: none; }
   color: var(--ink-soft);
 }
 .account-form-row { display: flex; gap: 8px; }
-/* Passkey-blokken (skillelinje + skjema) står i skuffens egen kolonne. */
+/* Passkey-blokken (skjema + skillelinje) står i menysidens egen kolonne. */
 .account-passkeys { display: contents; }
 .account-passkeys[hidden] { display: none; }
 .account-form-row .field { flex: 1; min-width: 0; }
@@ -4386,7 +4382,7 @@ body.no-auth .corner-controls { display: none; }
 .device-seen { flex: 1 0 100%; font-size: var(--fs-xs); color: var(--ink-soft); font-weight: 500; }
 .device-action { flex: 0 0 auto; }
 .device-empty { font-size: var(--fs-sm); color: var(--ink-soft); font-weight: 500; }
-.device-others { align-self: flex-start; margin-top: 2px; }
+.device-others { align-self: flex-start; margin-top: 2px; white-space: normal; max-width: 100%; }
 .device-others[hidden] { display: none; }
 .device-error { margin: 0; font-size: var(--fs-xs); color: var(--danger-ink); font-weight: 600; }
 .device-error[hidden] { display: none; }
@@ -5434,16 +5430,22 @@ body.no-auth .corner-controls { display: none; }
    Popover ved menyknappen på desktop, sentrert ark på mobil — panelet arver
    `.switcher-panel` (samme skall som ansvarlig-velgeren og tids-popoveren), så
    posisjonering, maks-høyde og mobil-omleggingen finnes bare ÉN gang i appen.
-   Radene er hele knapper med ikon + etikett (+ evt. et dempet hint), og
-   undermenyene er et TREKKSPILL: kun én skuff åpen om gangen. */
+   Radene er hele knapper med ikon + etikett (+ evt. en verdi, en teller eller
+   et dempet hint). Undermenyene tar plassen til hovedmenyen (`.menu-nav`).
+   Kontomenyens rader er de samme (`menuRow`). */
 .obj-menu-panel {
   gap: 0;
-  padding: 8px;
-  /* Minstebredden må trekke fra sonen på samme måte som `.switcher-panel`s
-     maks-bredde: en min-width VINNER over max-width, så uten leddene her ville
-     panelet blitt liggende under et hakk på en smal skjerm (delt skjerm, liten
-     WebView) selv om maks-bredden er sone-bevisst. 0 i en nettleser. */
-  min-width: min(268px, calc(100 * var(--vw) - 20px - var(--safe-left) - var(--safe-right)));
+  padding: 0;
+  overflow: hidden;   /* sidene ruller selv */
+  max-height: min(82 * var(--vh), 640px, 100 * var(--vh) - 20px - var(--safe-top) - var(--safe-bottom));
+  /* Fast bredde, så flaten ikke skifter form mellom menyene: nok til at dato,
+     klokke og kryss i «Tidsplan» står på én linje. Den trekker fra sonen som `.switcher-panel`s maks-bredde: 0 i en nettleser. */
+  width: min(352px, calc(100 * var(--vw) - 20px - var(--safe-left) - var(--safe-right)));
+  max-width: none;
+}
+/* Arket på mobil: skallets egen bredde, og aldri høyere enn den sikre sonen. */
+@media (max-width: 560px) {
+  .obj-menu-panel { width: 100%; max-width: 420px; max-height: min(82 * var(--vh), 640px, 100%); }
 }
 /* Overskrift: hvilket objekt menyen gjelder. På mobil dekker arket raden den
    kom fra, og uten navnet her ville man ikke se hva man holder på med. */
@@ -5453,8 +5455,9 @@ body.no-auth .corner-controls { display: none; }
   gap: 8px;
   /* Samme venstrekant som radene under, så navnet og etikettene
      står på én linje: X-en er radfamiliens token. */
-  padding: 4px var(--menu-row-pad-x) 9px;
-  margin-bottom: 5px;
+  flex: 0 0 auto;
+  margin: 0 8px;
+  padding: 12px var(--menu-row-pad-x) 9px;
   border-bottom: 1px solid var(--line);
   font-size: var(--fs-sm);
   font-weight: 700;
@@ -5470,6 +5473,7 @@ body.no-auth .corner-controls { display: none; }
   color: var(--ink);
 }
 .obj-menu-list { display: flex; flex-direction: column; }
+.obj-menu-panel .menu-page-body { padding: 5px 8px 8px; }
 .obj-menu-row {
   appearance: none;
   border: none;
@@ -5496,6 +5500,19 @@ body.no-auth .corner-controls { display: none; }
 .obj-menu-row:focus-visible { outline: var(--focus-w) solid var(--focus); outline-offset: -2px; }
 .obj-menu-icon { flex: 0 0 auto; display: grid; place-items: center; font-size: 21px; }
 .obj-menu-label { flex: 1 1 auto; min-width: 0; }
+/* Verdien som gjelder nå, mellom navnet og vinkelen. Navnet på raden går foran:
+   det er verdien som kortes av når plassen er trang. */
+.obj-menu-row:has(.obj-menu-value) .obj-menu-label { flex: 1 0 auto; max-width: 75%; }
+.obj-menu-value {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--ink-soft);
+}
 /* Hintet står under etiketten (lås-radens «Andre kan se, men ikke redigere»). */
 .obj-menu-row .obj-menu-hint {
   flex: 1 0 100%;
@@ -5532,30 +5549,10 @@ body.no-auth .corner-controls { display: none; }
 .obj-menu-row.is-danger { color: var(--danger-ink); }
 .obj-menu-row.is-danger:hover { background: var(--danger-soft); }
 
-/* Trekkspillet: overskriftsraden får en vinkel til høyre som roterer 90° når
-   skuffen er åpen; skuffen animerer på høyde (og klippes mens den beveger seg). */
-.obj-menu-group { display: flex; flex-direction: column; }
-/* Skillelinjer mellom skuffene (og mot de vanlige radene over/under): en fane
-   som kan folde seg ut er en egen blokk, ikke nok en rad i rekka. Linjene
-   ligger på selve gruppen — ikke som egne elementer — så nabo-faner deler én
-   linje og ingen ekstra luft snik-legges inn mellom dem. */
-.obj-menu-list > * + .obj-menu-group { border-top: 1px solid var(--line); }
-/* Raden UNDER en skuff får linjen som eget strøk, ikke som `border-top`: radene
-   er avrundet (`--control-radius`), så en kant på selve raden buer i endene og
-   linjen ville sett annerledes ut enn de flate linjene ellers i menyen.
-   SAMME STRØK MELLOM TO VANLIGE RADER. Linjene fulgte tidligere bare skuffene,
-   og da fikk en meny linjer der det tilfeldigvis sto en skuff og ingen der det
-   ikke gjorde det: på notatsiden rant «Deling og medlemmer», «Lås», «Koblinger»
-   og «Arkiver» sammen til én blokk mens radene over dem sto hver for seg.
-   Skillet er MELLOM valgene, ikke rundt skuffene, så hver rad som har en
-   nabo over seg bærer det. `.obj-menu-sep` (over sletteraden) er fortsatt sin
-   egen, tydeligere pause med luft rundt: den skiller det som fjerner noe fra
-   alt annet, og skal ikke lese som nok en radgrense.
-   Bare direkte barn av lista — radene INNE i en skuff («Flytt opp/ned»,
-   ansvarlig-radene) er ett trinn ned og hører sammen. */
-.obj-menu-group + .obj-menu-row,
+/* Et tynt strøk MELLOM radene, som et eget element: radene er avrundet
+   (`--control-radius`), så en kant på selve raden ville buet i endene.
+   `.obj-menu-sep` er sin egen, tydeligere pause med luft rundt. */
 .obj-menu-list > .obj-menu-row + .obj-menu-row { position: relative; }
-.obj-menu-group + .obj-menu-row::before,
 .obj-menu-list > .obj-menu-row + .obj-menu-row::before {
   content: '';
   position: absolute;
@@ -5563,33 +5560,23 @@ body.no-auth .corner-controls { display: none; }
   height: 1px;
   background: var(--line);
 }
+/* Vinkelen sier at raden åpner en undermeny. */
 .obj-menu-chev {
   flex: 0 0 auto;
   display: grid;
   place-items: center;
   font-size: 16px;
   color: var(--ink-soft);
-  transition: transform 0.18s;
 }
-.obj-menu-toggle[aria-expanded='true'] { background: var(--primary-soft); }
-.obj-menu-toggle[aria-expanded='true'] .obj-menu-chev { transform: rotate(90deg); }
-.obj-menu-sub {
-  overflow: hidden;
-  transition: height 0.18s ease;
-}
-.obj-menu-sub.is-closed { height: 0; }
-/* Innholdet i en skuff rykkes inn, så nivåene leses uten ekstra kanter. */
-.obj-menu-sub > * { padding: 6px 0 8px 8px; }
-.obj-menu-movebox { display: flex; flex-direction: column; }
 .obj-menu-resp { display: flex; flex-direction: column; gap: 2px; }
 .obj-menu-resp .uni-empty { margin: 4px 2px; font-size: var(--fs-sm); color: var(--ink-soft); }
-/* Tids-editoren i en skuff: samme editor som tids-popoveren bruker. Den har
-   ingen radpolstring av seg selv, så uten det ekstra innrykket her ville den
-   startet lengre til venstre enn radene i de andre skuffene: 8 px fra
-   `.obj-menu-sub > *` + 9 px fra `.obj-menu-row` = samme venstrekant. */
-.obj-menu-sub > .time-editor { padding-left: calc(8px + var(--menu-row-pad-x)); }
-.obj-menu-sub .time-editor { gap: 12px; }
-.obj-menu-sub .time-lock { font-size: var(--fs-sm); }
+/* Tids-editoren har ingen radpolstring av seg selv; her flukter den med radene. */
+.obj-menu-panel .time-editor { padding: 8px var(--menu-row-pad-x); }
+/* Smale telefoner: klokken får sin egen linje, så datoen vises helt. */
+@media (max-width: 350px) {
+  .obj-menu-panel .time-row { flex-wrap: wrap; }
+  .obj-menu-panel .time-date { flex-basis: 100%; }
+}
 
 /* ---------------- Slett ved å dra objektet i søppelkassen ----------------
    Kassen for nivået man drar på vises fram i det draget starter (`.drag-trash`)
@@ -5669,7 +5656,7 @@ body.no-auth .corner-controls { display: none; }
 /* ---------------- Tids-editoren (objektmenyen + tids-popoveren) ---------------- */
 .time-editor { display: flex; flex-direction: column; gap: 14px; }
 /* Feltpar (dato+klokkeslett) med egen overskrift over («Starttid»/«Tidsfrist»
-   + tilhørende ikon) — kun i fullvisningen (menyens tidsplan-skuff);
+   + tilhørende ikon) — kun i fullvisningen (menyens «Tidsplan»);
    tids-popoveren har sin egen tittel (time-panel-title) og hopper over denne
    (se opts.only i JS). */
 .time-group { display: flex; flex-direction: column; gap: 6px; }
@@ -5698,8 +5685,8 @@ body.no-auth .corner-controls { display: none; }
 .time-clock-icon:has(+ .time-clock:disabled) { opacity: 0.55; }
 /* min-width er bevisst lavere enn flex-basis: på de trangeste mobilene (den
    smale objektmenyen) må feltet fortsatt kunne krympe forbi «tt:mm»-bredden
-   for at fjern-krysset (.time-clear) ikke skal klippes av `.obj-menu-sub`s
-   overflow: hidden — se PR-diskusjon. */
+   for at fjern-krysset (.time-clear) ikke skal klippes av
+   panelets kant. */
 .time-clock { flex: 0 1 104px; min-width: 72px; }
 .time-clear {
   flex: 0 0 auto;
@@ -6534,8 +6521,8 @@ body.note-editing .corner-controls { display: none; }
    NOTATHISTORIKKEN (docs/notater-plan.md, «Historikk»)
 
    Ingen nye former: modalen er `.modal`, radene er `.plate`-flater som
-   koblingsraden, og den åpne raden er et trekkspill som objektmenyens
-   undergrupper. Det ENESTE som er nytt her er forhåndsvisningen — et
+   koblingsraden, og den åpne raden er et trekkspill: den folder seg
+   ut på stedet. Det ENESTE som er nytt her er forhåndsvisningen — et
    skrivebeskyttet ark som gjenbruker `.note-doc` fra editoren, med editorens
    minstehøyde slått av (et bilde skal ta plassen innholdet trenger, ikke en
    halv skjerm).

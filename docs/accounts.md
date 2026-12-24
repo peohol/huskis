@@ -27,12 +27,13 @@ Alle Supabase Auth-kall som tar en returadresse (`signInWithOtp`, og
 `docs/domains-and-urls.md` (autoritativ for domener/URL-generering) for
 hvorfor og hvordan.
 
-**Passkeys og «Logg inn på en annen enhet»** står i konto-modalens
-«Rediger kontoopplysninger», under e-posten (`docs/innlogging.md`).
+**Passkeys og «Logg inn på en annen enhet»** står i kontomenyen under
+«Innlogging og sikkerhet» (`docs/innlogging.md`).
 
 **Slette kontoen** (konto-modalen, `#delete-account-btn` → `#delete-account-modal`):
-den røde knappen står i høyre ende av samme linje som «Logg ut», som er GUL — to
-handlinger med helt ulik konsekvens skal ikke se like ut.
+den røde knappen står nederst i Profil, for seg selv. «Logg ut» står nederst i
+hovedmenyen — to handlinger med helt ulik konsekvens skal ikke ligge ved siden av
+hverandre.
 
 Slettingen er endelig, så bekreftelsen er en **gest**, ikke en knapp: modalen
 lister hva som forsvinner (og hva som blir stående hos andre, se
@@ -131,8 +132,8 @@ logger inn, og `get_my_doc()` fyller den.
 ## Enheter og økter
 
 Kontoen kan være innlogget flere steder, og flere nettlesere kan ha varsler på.
-Det er **to ulike ting**, og appen sier dem hver for seg — i konto-modalens
-skuff «Enheter og økter», som to seksjoner med samme form:
+Det er **to ulike ting**, og appen sier dem hver for seg, med samme form på hver
+sin side i kontomenyen (`docs/menus.md`): «Innlogging og sikkerhet» og «Varsler».
 
 | Seksjon | Spørsmålet den svarer på | Sannheten ligger i |
 |---|---|---|
@@ -245,7 +246,7 @@ en levende økt. Lokal utlogging, fjern-utlogging og kontosletting fjerner derfo
 raden fra listen av seg selv.
 
 Begge listene sorteres likt: denne enheten først, resten etter `seen_at` med
-nyeste øverst. En åpen skuff følger synk-runden (`refreshOpenDevices`), som
+nyeste øverst. En åpen side følger synk-runden (`refreshOpenDevices`), som
 del-modalen gjør, så en rad som forsvinner et annet sted forsvinner her også.
 
 ## Synk-motor v2
@@ -871,7 +872,7 @@ systemgrense; `grant update (display_name, avatar)` er utvidet tilsvarende.
   kontekst (liste under en delt mappe eller et delt område — delegruppen er
   alltid MAPPEN, `shareRootFor`) kan få en ansvarlig — både hvert listepunkt
   og hele listen.
-  Settes fra objektmenyens «Ansvarlig»-skuff eller ansvarlig-chipen i
+  Settes fra objektmenyens undermeny «Ansvarlig» eller ansvarlig-chipen i
   meta-raden (`docs/scheduling.md`); begge åpner ansvarlig-velgeren
   (`openResponsible(target, …)`, target = `{ kind: 'card'|'item', obj, card }`)
   — popover (desktop) / modal (mobil) på `.switcher-*`-skallet. Radene viser

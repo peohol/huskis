@@ -51,6 +51,7 @@
     NODE_PATH=$(npm root -g) node tests/notif-native-devices.test.js
 */
 const { chromium } = require('playwright');
+const { openSub } = require('./menu-fixture');
 
 const BASE = process.env.HUSKIS_URL || 'http://localhost:8000';
 const results = [];
@@ -343,7 +344,7 @@ async function cycle(p) {
 
 async function åpneEnheter(p) {
   await p.evaluate(() => window.__huskis.openAccount());
-  await p.click('#acc-devices-head');
+  await openSub(p, 'notifications');
   await p.waitForFunction(() => {
     const el = document.getElementById('push-device-list');
     return el && el.querySelectorAll('.device-row').length > 0;

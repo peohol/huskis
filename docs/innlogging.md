@@ -50,7 +50,7 @@ de godkjente app-originene (alt avledet av `config.js` i
 `supabase/auth/config.mjs`). `?mock=1` slipper vertssjekken (mocken bruker
 `localhost` som RP).
 
-- **Legge til** (Konto › Rediger kontoopplysninger › Passkeys): krever en økt.
+- **Legge til** (Konto › Innlogging og sikkerhet › Passkeys): krever en økt.
   Uten navn fra nettleseren får passkeyen enhetens navn («Chrome · macOS»), samme
   klassifikasjon som «Innloggede enheter».
 - **Logge inn**: knappen på innloggingsskjermen. Avbryter brukeren nettleserens
@@ -148,7 +148,7 @@ verifyOtp({ token_hash })  → økt for kontoen som godkjente
     Det samme gjelder en adresse som også er en innloggingslenke fra Supabase
     (`authCallbackInUrl`: token eller feil i hash eller spørring), fordi økten
     da kommer fra adressen selv;
-  - var den innlogget, åpnes bare Konto › «Logg inn på en annen enhet» med
+  - var den innlogget, åpnes bare Konto › Innlogging og sikkerhet med
     koden utfylt og en advarsel. Dialogen kommer først når brukeren trykker
     «Fortsett».
 - **Enhetsnavnet er aldri fri tekst.** Startkallet er åpent for anon, så

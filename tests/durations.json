@@ -1,8 +1,8 @@
 {
   "tests/a11y-contrast.test.js": 0,
   "tests/a11y-runtime.test.js": 32,
-  "tests/account-menu-accordion.test.js": 5,
   "tests/account-avatar.test.js": 25,
+  "tests/account-menu.test.js": 10,
   "tests/android-alarm-queue.test.js": 0,
   "tests/android-release.test.js": 1,
   "tests/auth-gate.test.js": 14,
@@ -52,6 +52,7 @@
   "tests/landscape-chrome.test.js": 5,
   "tests/language.test.js": 2,
   "tests/locked-group-creation.test.js": 24,
+  "tests/menu-navigation.test.js": 20,
   "tests/nav-modal.test.js": 70,
   "tests/no-legacy-domain.test.js": 0,
   "tests/note-link-open.test.js": 25,

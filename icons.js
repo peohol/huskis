@@ -441,8 +441,7 @@ window.ICONS = {
     '<circle cx="12" cy="18.8" r="2.05" fill="#c0c4c9"></circle>' +
     '</svg>',
 
-  // Vinkel til høyre — trekkspillets utslagspil i objektmenyen. Roteres 90° av
-  // CSS når undermenyen er åpen, så den peker ned.
+  // Vinkel til høyre: raden åpner en undermeny. En direkte handling har den aldri.
   chevron: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
     '<path d="M9.5 5.5 16 12l-6.5 6.5"></path></svg>',
 
@@ -454,6 +453,23 @@ window.ICONS = {
     '<path d="M14.2 5.8 18.2 9.8"></path>' +
     '<path d="M5 15 9 19"></path>' +
     '</svg>',
+
+  // Pil til venstre: tilbake til menyen undermenyen ble åpnet fra.
+  arrowLeft: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<path d="M20 12H4.5"></path><path d="M11 5.5 4.5 12l6.5 6.5"></path></svg>',
+
+  // Kontomenyens egne: et vindu (utseende), en snakkeboble med gnist
+  // (KI-assistenter) og en lyspære (tips).
+  display: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<rect x="3" y="4" width="18" height="16" rx="2.5" fill="#ffffff"></rect>' +
+    '<path d="M3 9V6.5A2.5 2.5 0 0 1 5.5 4h13A2.5 2.5 0 0 1 21 6.5V9Z" fill="#9db3d9"></path>' +
+    '<path d="M6.5 13h11"></path><path d="M6.5 16.5h7"></path></svg>',
+  assistant: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<path d="M4.5 6.5a2.5 2.5 0 0 1 2.5-2.5h10a2.5 2.5 0 0 1 2.5 2.5v7a2.5 2.5 0 0 1-2.5 2.5h-6l-4 3.5V16h0A2.5 2.5 0 0 1 4.5 13.5Z" fill="#8585ad"></path>' +
+    '<path d="M12 6.8l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9Z" fill="#ffffff"></path></svg>',
+  lightbulb: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<path d="M12 3.2a5.8 5.8 0 0 0-3.4 10.5c.5.36.8.95.8 1.57v.51h5.2v-.51c0-.62.3-1.21.8-1.57A5.8 5.8 0 0 0 12 3.2Z" fill="#f0d772"></path>' +
+    '<path d="M9.4 18.2h5.2"></path><path d="M10.6 20.8h2.8"></path></svg>',
 
   // Fire piler ut fra midten (flytt) — tastaturets/menyens motstykke til draget.
   moveArrows: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +

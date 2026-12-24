@@ -14,6 +14,7 @@
     NODE_PATH=$(npm root -g) node tests/account-avatar.test.js
 */
 const { chromium } = require('playwright');
+const { openSub } = require('./menu-fixture');
 const zlib = require('zlib');
 
 const BASE = process.env.HUSKIS_URL || 'http://localhost:8000';
@@ -87,19 +88,9 @@ async function register(p) {
   await p.waitForTimeout(150);
   return email;
 }
-/* Konto-modalen er et trekkspill (docs/menus.md): kontrollene ligger i skuffer
-   som må åpnes først. Skuffen animerer på høyde, og `slideSub` rydder bort den
-   eksplisitte høyden når animasjonen er ferdig — det er ferdig-signalet. */
-const openDrawer = async (p, key) => {
-  await p.locator('#acc-' + key + '-head').click();
-  await p.waitForFunction((k) => {
-    const s = document.getElementById('acc-' + k);
-    return !!s && !s.classList.contains('is-closed') && s.style.height === '';
-  }, key, { timeout: 5000, polling: 50 });
-};
 const openAccount = async (p) => {
   await p.locator('#account-btn').click(); await p.waitForTimeout(400);
-  await openDrawer(p, 'profile');   // bilde, navn og e-post
+  await openSub(p, 'profile');   // bilde, navn og e-post
 };
 
 // Piksler i det LAGREDE bildet (data-URI): [hjørner …, midten].

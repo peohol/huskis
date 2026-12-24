@@ -40,6 +40,7 @@
     NODE_PATH=$(npm root -g) node tests/reminders.test.js
 */
 const { chromium } = require('playwright');
+const { openSub } = require('./menu-fixture');
 const fasit = require('./reminder-times.json');
 
 const BASE = process.env.HUSKIS_URL || 'http://localhost:8000';
@@ -125,7 +126,7 @@ const mockDb = (p) => p.evaluate(() => window.HK_MOCK._loadDB());
 
 async function openTimePlan(p, itemId) {
   await p.locator('.item[data-id="' + itemId + '"] > .obj-menu-btn').first().click();
-  await p.locator('#obj-menu-panel .obj-menu-toggle', { hasText: 'Tidsplan' }).click();
+  await openSub(p, 'time');
   await p.locator('#obj-menu-panel .remind-section').waitFor();
 }
 // Et forslag velges i listen og lagres med «Legg til» — å bla i listen lagrer ingenting.
@@ -232,7 +233,7 @@ async function run() {
   log('4: doc-ets `notifications` (det en eldre klient leser) har ingen påminnelsesrader', gammel === 0, gammel);
 
   // 5) Avkrysning: pause, ut av planen, avlyst på serveren.
-  await p.keyboard.press('Escape');
+  await p.evaluate(() => window.__huskis.closeObjMenu());
   await p.locator('.item[data-id="' + id.IUTEN + '"] .item-check, .item[data-id="' + id.IUTEN + '"] input[type=checkbox]').first().click();
   await settle(p);
   await settle(p);
@@ -251,7 +252,7 @@ async function run() {
   log('6a: uten frist og start: bare et fast tidspunkt (ingen kunstig frist trengs)',
     labels.includes('Velg dato og klokkeslett …') && !labels.includes('Egendefinert …') &&
     !labels.some((l) => /før/.test(l)), labels);
-  await p.keyboard.press('Escape');
+  await p.evaluate(() => window.__huskis.closeObjMenu());
 
   // 6) Dato uten klokkeslett: forslag med klokkeslett, og egendefinert med validering.
   await openTimePlan(p, id.IDATO);
@@ -281,7 +282,7 @@ async function run() {
   await p.click('#obj-menu-panel .remind-remove');
   R = await rows(p);
   log('7a: fjernet i editoren', R.length === 0, R);
-  await p.keyboard.press('Escape');
+  await p.evaluate(() => window.__huskis.closeObjMenu());
   await settle(p);
   mdb = await mockDb(p);
   const borte = (mdb.reminders || []).filter((r) => r.obj_id === id.IDATO);
@@ -310,7 +311,7 @@ async function run() {
   log('8c: etter omlasting står begge påminnelsene der, også den som ikke var sendt',
     R.length === 2 && R.some((r) => r.desc === '15 minutter før fristen') &&
     R.some((r) => r.desc === '1 time før fristen'), R);
-  await p.keyboard.press('Escape');
+  await p.evaluate(() => window.__huskis.closeObjMenu());
   await p.waitForFunction((oid) => window.HK_MOCK._loadDB().reminders
     .filter((r) => r.obj_id === oid && !r.deleted_at).length === 2, id.ITID, { timeout: 10000 }).catch(() => {});
   mdb = await mockDb(p);

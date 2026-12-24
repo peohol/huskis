@@ -902,7 +902,7 @@ runde eller synk. Web push har ikke den begrensningen.
 
 ### I appen
 
-- **Tidseditoren** (objektmenyens tidsskuff) har seksjonen «Påminnelser»:
+- **Tidseditoren** (objektmenyens «Tidsplan») har seksjonen «Påminnelser»:
   hver påminnelse er én rad med hva den er og når den ringer — eller hvorfor
   ikke — og et fjern-kryss. «Legg til påminnelse …» er én velger med forslag
   ut fra ankrene objektet HAR (med klokkeslett: ved/15 min/1 time/1 dag før;
@@ -1591,8 +1591,7 @@ build la igjen, altså nettopp den situasjonen opprydningen finnes for.
 ### Enhetene med varsler
 
 Panelet sier hvor mange enheter som har varsler på, og «Vis enheter» åpner
-listen — den bor i konto-modalens skuff «Enheter og økter», sammen med de
-innloggede øktene ([`accounts.md`](accounts.md) er autoritativ for den skuffen).
+listen i kontomenyen ([`accounts.md`](accounts.md), «Enheter og økter»).
 Brukeren skal ikke trenge å vite hva et endepunkt, en service worker eller et
 origin er; raden sier «Chrome · Android», verten, og når den sist ble sett.
 

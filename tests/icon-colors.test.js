@@ -67,15 +67,14 @@ const LYSPAERE = '#f0d772';     // bleik glødegul
 const SPRAK = '#4a94a3';        // språkvelgerens klode, blågrønn-teal
 const LAAST = '#c15c56';        // hengelås, låst
 const APEN = '#5da172';         // hengelås, åpen
-const SKJERM = '#7a90ab';       // enheter: skjerm
-const TELEFON = '#a8967a';      // enheter: telefon
+const TELEFON = '#a8967a';      // mobil med QR
 const HYLLETRE = '#b07d4a';     // bokhyllens treplate + braketter, eik
 const KONTO_BLAGRONN = '#85adad'; // kontoikon/kamera-linse/hånd-opp — palettfarge 4, med vilje
 
 const LOVLIGE = new Set([
   ...PALETTE,
   BJELLE, KALENDER_ROD, SOKELINSE, SOL, MAANE, MAPPE, BLYANT, LYSPAERE,
-  SPRAK, LAAST, APEN, SKJERM, TELEFON, HYLLETRE,
+  SPRAK, LAAST, APEN, TELEFON, HYLLETRE,
   '#ffffff', '#c0c4c9', '#111', '#111111', 'none',
 ]);
 
@@ -217,12 +216,14 @@ const LOVLIGE = new Set([
   check('språk-kloden er ulik kontoikonets farge', SPRAK !== KONTO_BLAGRONN);
 }
 
-/* ---- 9. Enheter (kontomodalens «Enheter og økter») ---- */
+/* ---- 9. Kontomenyens egne ikoner og mobilen med QR ---- */
 {
-  check('enhets-ikonets skjerm er slate-blå (' + SKJERM + ')',
-    html.includes('<rect x="2.5" y="5" width="13" height="9.5" rx="1.6" fill="' + SKJERM + '"></rect>'));
-  check('enhets-ikonets telefon er varm grå-tan (' + TELEFON + ')',
-    html.includes('<rect x="17" y="9" width="4.5" height="10" rx="1.2" fill="' + TELEFON + '"></rect>'));
+  check('mobilen (QR) er varm grå-tan (' + TELEFON + ')',
+    icons.includes('<rect x="6.5" y="2.5" width="11" height="19" rx="2.4" fill="' + TELEFON + '"></rect>'));
+  check('utseende-ikonets topplinje er himmelblå (' + MAANE + ')',
+    icons.includes('<path d="M3 9V6.5A2.5 2.5 0 0 1 5.5 4h13A2.5 2.5 0 0 1 21 6.5V9Z" fill="' + MAANE + '"></path>'));
+  check('tips-pæra er bleik glødegul (' + LYSPAERE + ')',
+    /lightbulb: [^;]*?fill="#f0d772"/.test(icons.slice(icons.indexOf('  lightbulb:'))));
 }
 
 /* ---- 9b. Bokhylla: tre bøker i tre ULIKE farger på en treplate ---- */

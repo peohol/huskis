@@ -179,16 +179,16 @@ async function run(label, viewport, mobile) {
              label: row.querySelector('.menu-setting-label span:last-child').textContent.trim(),
              icon: !!row.querySelector('#language-icon svg'),
              value: document.getElementById('lang-select').value,
-             // Raden står UTENFOR trekkspillet: språket skal kunne byttes uten
-             // å åpne en skuff man ikke kan lese overskriften på.
-             inAccordion: !!row.closest('.menu-acc'),
+             // Raden står rett i hovedmenyen: språket skal kunne byttes uten å
+             // åpne en undermeny man ikke kan lese navnet på.
+             inRoot: !!row.closest('[data-page="root"]'),
              reachable: !row.closest('[inert]') && row.offsetParent !== null };
   });
   log('3: språkraden i konto-modalen med ikon og gjeldende valg',
     langRow.visible && langRow.label === 'Språk · Language' && langRow.icon && langRow.value === 'no',
     JSON.stringify(langRow));
-  log('3: språkraden ligger utenfor trekkspillet og er synlig med en gang',
-    !langRow.inAccordion && langRow.reachable, JSON.stringify(langRow));
+  log('3: språkraden ligger rett i hovedmenyen og er synlig med en gang',
+    langRow.inRoot && langRow.reachable, JSON.stringify(langRow));
 
   await p.selectOption('#lang-select', 'en');
   await waitForReload(p, () => {

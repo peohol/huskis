@@ -302,7 +302,8 @@ veiledningen.
 
 ## Appen
 
-Konto → **KI-assistenter** (`app.js`, blokken «KI-ASSISTENTER (MCP)»):
+Konto → **KI-assistenter** (`app.js`, blokken «KI-ASSISTENTER (MCP)»), med én
+undermeny for hver del:
 adressen med kopiknapp og veiledning for ChatGPT og Claude, tilkoblingene
 (fullmakter, avgrensning, siste bruk, Endre, Koble fra), standardplasseringer
 (de samme som `update_preferences`: lister, mappe, bokhylle, notatbok,
