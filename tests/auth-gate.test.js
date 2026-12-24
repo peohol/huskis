@@ -33,6 +33,7 @@
     NODE_PATH=$(npm root -g) node tests/auth-gate.test.js
 */
 const { chromium } = require('playwright');
+const { openSub } = require('./menu-fixture');
 const fs = require('fs');
 const path = require('path');
 
@@ -189,7 +190,6 @@ async function run(label, viewport) {
   /* ---------- 6) Utlogging lukker gaten igjen ---------- */
   await p.evaluate(() => window.__huskis.tour.skipAll());
   await p.evaluate(() => window.__huskis.openAccount());
-  await p.click('#acc-session-head');
   await p.click('#logout-btn');
   await p.waitForSelector('#confirm-modal:not([hidden]) #confirm-ok', { timeout: 5000 });
   await p.click('#confirm-modal #confirm-ok');

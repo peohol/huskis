@@ -7,14 +7,14 @@
     1. Én knapp per objekt; de gamle knappene (✕, tannhjul, del, forlat,
        oppløs) finnes ikke i DOM-en lenger.
     2. Menyens rader per type, i riktig rekkefølge, med sletting SIST.
-    3. Trekkspillet: kun ÉN undermeny åpen om gangen, og «Tidsplan» inneholder
-       tids-editoren fra den avviklede innstillingsmodalen.
+    3. Undermenyene tar plassen til hovedmenyen, «Tidsplan» inneholder hele
+       tids-editoren, og bare rader som åpner en undermeny har vinkel.
     4. «Flytt opp/ned» sorterer og lar menyen stå åpen; «Flytt til …» åpner
-       velger-modalen.
+       velger-modalen, og avbryter man der, er man tilbake i «Flytt».
     5. «Endre navn» åpner navneredigereren på plassen — på alle nivåer.
     6. Klikk på navnet: listepunkt/kategori omdøper fortsatt, mens område/
        liste kollapser og mappe navigerer (konflikten som ble fjernet).
-    7. Skillelinjer MELLOM alle radene — også der det ikke står en skuff — og
+    7. Skillelinjer MELLOM alle radene, og
        at de er FLATE (en linje tegnet som `border-top` på en avrundet rad buer
        i endene). Alle radene deler dessuten ÉN polstring, hentet fra
        `--menu-row-pad-*`, og rader uten hint er like høye.
@@ -29,6 +29,7 @@
     NODE_PATH=$(npm root -g) node tests/object-menu.test.js
 */
 const { chromium } = require('playwright');
+const { openSub, back, settled } = require('./menu-fixture');
 
 const BASE = process.env.HUSKIS_URL || 'http://localhost:8000';
 const results = [];
@@ -159,30 +160,28 @@ async function run(label, viewport, touchMode) {
     itemRows[itemRows.length - 1] === 'Slett listepunktet', JSON.stringify(itemRows));
   await closeMenu(p);
 
-  /* ---------- 3) Trekkspillet: kun ÉN skuff åpen ---------- */
+  /* ---------- 3) Undermenyene: én flate om gangen ---------- */
   await openMenu(p, '.card[data-id="L1"]');
-  await p.locator('#obj-menu-panel .obj-menu-toggle', { hasText: 'Tidsplan' }).click();
-  await p.waitForTimeout(400);
-  const timeOpen = await p.evaluate(() => ({
-    apne: document.querySelectorAll('#obj-menu-panel .obj-menu-sub:not(.is-closed)').length,
-    datofelt: document.querySelectorAll('#obj-menu-panel .obj-menu-sub input[type="date"]').length,
-    lasTider: !!document.querySelector('#obj-menu-panel .obj-menu-sub .time-lock'),
-  }));
-  log(label + ' 3: «Tidsplan» åpner tids-editoren (start + frist + tidslås)',
-    timeOpen.apne === 1 && timeOpen.datofelt === 2 && timeOpen.lasTider === true,
-    JSON.stringify(timeOpen));
-  await p.locator('#obj-menu-panel .obj-menu-toggle', { hasText: 'Flytt' }).click();
-  await p.waitForTimeout(400);
-  const oneOpen = await p.evaluate(() => ({
-    apne: [].slice.call(document.querySelectorAll('#obj-menu-panel .obj-menu-sub:not(.is-closed)'))
-      .map((s) => s.dataset.sub),
-    aria: [].slice.call(document.querySelectorAll('#obj-menu-panel .obj-menu-toggle'))
-      .map((t) => t.querySelector('.obj-menu-label').textContent + '=' + t.getAttribute('aria-expanded')),
-  }));
-  log(label + ' 3: å åpne «Flytt» lukker «Tidsplan» — kun én skuff av gangen',
-    oneOpen.apne.length === 1 && oneOpen.apne[0] === 'move' &&
-    oneOpen.aria.includes('Tidsplan=false') && oneOpen.aria.includes('Flytt=true'),
-    JSON.stringify(oneOpen));
+  await openSub(p, 'time');
+  const timeOpen = await p.evaluate(() => {
+    const vist = [...document.querySelectorAll('#obj-menu-panel .menu-page')].filter((s) => s.getClientRects().length);
+    return {
+      sider: vist.map((s) => s.dataset.page),
+      tittel: vist[0].querySelector('h2').textContent,
+      gjelder: vist[0].querySelector('.menu-page-subtitle').textContent,
+      datofelt: vist[0].querySelectorAll('input[type="date"]').length,
+      lasTider: !!vist[0].querySelector('.time-lock'),
+    };
+  });
+  log(label + ' 3: «Tidsplan» tar plassen til hovedmenyen og har hele tids-editoren (start + frist + tidslås)',
+    timeOpen.sider.join() === 'time' && timeOpen.tittel === 'Tidsplan' && timeOpen.gjelder === 'Handleliste' &&
+    timeOpen.datofelt === 2 && timeOpen.lasTider === true, JSON.stringify(timeOpen));
+  await back(p);
+  const chev = await p.evaluate(() => [...document.querySelectorAll('#obj-menu-panel [data-page="root"] .obj-menu-row')]
+    .map((r) => [r.querySelector('.obj-menu-label').textContent, !!r.querySelector('.obj-menu-chev')]));
+  log(label + ' 3: vinkelen står på radene som åpner en undermeny, og bare der',
+    chev.every(([navn, har]) => har === ['Ansvarlig', 'Tidsplan', 'Flytt'].includes(navn)), JSON.stringify(chev));
+  await openSub(p, 'move');
 
   /* ---------- 4) Flytt ---------- */
   const orderBefore = await p.evaluate(() => window.__huskis.state.universes[0].groups[0]
@@ -202,7 +201,16 @@ async function run(label, viewport, touchMode) {
   log(label + ' 4: «Flytt til …» åpner velger-modalen og lukker menyen',
     await p.evaluate(() => !document.getElementById('place-modal').hidden &&
       document.getElementById('obj-menu').hidden));
-  await p.keyboard.press('Escape'); await p.waitForTimeout(250);
+  await p.keyboard.press('Escape'); await settled(p, 'move');
+  log(label + ' 4: lukkes velgeren uten et valg, er man tilbake i «Flytt»',
+    await p.evaluate(() => document.getElementById('place-modal').hidden && !document.getElementById('obj-menu').hidden));
+  await p.keyboard.press('Escape'); await settled(p, 'root'); await p.keyboard.press('Escape');
+  await p.waitForTimeout(250);
+  const fokus = await p.evaluate(() => {
+    const a = document.activeElement, kort = a.closest('.card');
+    return a.classList.contains('obj-menu-btn') && kort ? kort.dataset.id : a.tagName;
+  });
+  log(label + ' 4: … og når menyen lukkes, går fokus til listens menyknapp', fokus === 'L1', fokus);
 
   /* ---------- 5) «Endre navn» på alle nivåer ---------- */
   for (const [what, host, editSel] of [
@@ -332,11 +340,10 @@ async function run(label, viewport, touchMode) {
   });
   await p.waitForTimeout(350);
 
-  /* ---------- 7) Skillelinjer rundt trekkspill-skuffene ---------- */
-  /* Linjen over et element tegnes enten som `border-top` (skuffene) eller som et
-     eget strøk i ::before (raden under en skuff — radene er avrundet, så en kant
-     på DEM ville buet i endene). Begge måles her, og `buet` fanger opp at en
-     linje har arvet radens hjørner i stedet for å ligge flat. */
+  /* ---------- 7) Skillelinjer mellom radene ---------- */
+  /* Linjen over en rad er et eget strøk i ::before: radene er avrundet, så en
+     kant på DEM ville buet i endene. `buet` fanger opp en linje som har arvet
+     radens hjørner i stedet for å ligge flat. */
   const maalLinjer = (pg) => pg.evaluate(() => {
     const linje = (el) => {
       const cs = getComputedStyle(el);
@@ -352,39 +359,34 @@ async function run(label, viewport, touchMode) {
     };
     const rows = [].slice.call(document.querySelectorAll('#obj-menu-panel .obj-menu-list > *'));
     return rows.map((el) => Object.assign({
-      type: el.classList.contains('obj-menu-group') ? 'skuff'
-        : el.classList.contains('obj-menu-sep') ? 'linje' : 'rad',
+      type: el.classList.contains('obj-menu-sep') ? 'linje' : 'rad',
       navn: (el.querySelector('.obj-menu-label') || {}).textContent || '',
     }, { linjeOver: linje(el).finnes, buet: linje(el).buet }));
   });
 
-  // Listens meny: to skuffer etter hverandre, skilt fra raden over.
+  // Listens meny: to undermenyrader etter hverandre, skilt fra raden over.
   await openMenu(p, '.card[data-id="L1"]');
   const seps = await maalLinjer(p);
   const tidsplan = seps.find((r) => r.navn === 'Tidsplan');
   const flytt = seps.find((r) => r.navn === 'Flytt');
-  log(label + ' 7: skuffene er skilt fra hverandre og fra raden over',
+  log(label + ' 7: undermenyradene er skilt fra hverandre og fra raden over',
     !!tidsplan && tidsplan.linjeOver === true &&
     !!flytt && flytt.linjeOver === true, JSON.stringify(seps));
   await closeMenu(p);
 
-  /* Raden UNDER en skuff finnes bare på område/mappe — «Deling og medlemmer»,
-     og det er nettopp den raden som fikk buet linje da den lå som `border-top`
-     på en avrundet rad. Området har den, så menyen måles i nav-modalen. */
+  // Området har også rader under undermenyene («Deling og medlemmer»).
   await p.evaluate(() => window.__huskis.openNavModal()); await p.waitForTimeout(400);
   await openMenu(p, '#nav-board .card[data-id="UNI"]');
   const uniSeps = await maalLinjer(p);
-  const uniFlytt = uniSeps.find((r) => r.type === 'skuff' && r.navn === 'Flytt');
-  const etterSkuff = uniSeps[uniSeps.indexOf(uniFlytt) + 1];
-  log(label + ' 7: raden under siste skuff har linje over seg',
-    !!uniFlytt && !!etterSkuff && etterSkuff.type === 'rad' &&
-    etterSkuff.linjeOver === true, JSON.stringify(uniSeps));
+  const uniFlytt = uniSeps.find((r) => r.navn === 'Flytt');
+  const etterFlytt = uniSeps[uniSeps.indexOf(uniFlytt) + 1];
+  log(label + ' 7: raden under «Flytt» har linje over seg',
+    !!uniFlytt && !!etterFlytt && etterFlytt.type === 'rad' &&
+    etterFlytt.linjeOver === true, JSON.stringify(uniSeps));
   log(label + ' 7: alle skillelinjene er flate — ingen arver radenes avrundede hjørner',
     seps.concat(uniSeps).every((r) => r.buet === false),
     JSON.stringify(seps.concat(uniSeps).filter((r) => r.buet)));
-  /* HVER rad er skilt fra naboen over seg, ikke bare de som tilfeldigvis står
-     ved en skuff. Linjene fulgte tidligere bare skuffene, og da rant rader
-     uten skuff mellom seg sammen til én blokk (docs/menus.md). Unntakene er
+  /* HVER rad er skilt fra naboen over seg (docs/menus.md). Unntakene er
      nøyaktig to: den første raden (hodet har sin egen linje under seg) og
      `.obj-menu-sep`, som ER en linje — og raden rett etter den, som allerede
      er skilt av den. */

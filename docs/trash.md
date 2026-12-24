@@ -208,7 +208,7 @@ ligget der lenge nok. Det gjelder ALLE kassene — de fire hierarkinivåene,
 idéene, de tre notatnivåene og dermed også oppskriftene.
 
 **Fristen er et kontovalg** (`user_metadata.trash_retention`, i sekunder), satt
-i konto-modalen under «Tøm søppelkassen automatisk etter»: 30 dager
+i kontomenyen («Søppelkasse») under «Tøm søppelkassen automatisk etter»: 30 dager
 (standarden), 7 dager, 24 timer, 1 time eller umiddelbart (0). Serveren leser
 den samme verdien (`trash_retention()`), og alt den ikke kjenner igjen — eller
 som er lengre enn standarden — gir standarden. Valget kan bare gjøre fristen

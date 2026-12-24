@@ -60,6 +60,7 @@
 const { chromium } = require(require('path').join(process.env.NODE_PATH ||
   require('child_process').execSync('npm root -g').toString().trim(), 'playwright'));
 const G = require('./dnd-gestures.js');
+const { openSub } = require('./menu-fixture');
 const BASE = process.env.HUSKIS_URL || 'http://localhost:8000';
 
 const results = [];
@@ -642,11 +643,10 @@ async function runOwner(navn, viewport, touch) {
 
   const menyFlytt = async (knapp, retning) => {
     await p.click(knapp);
-    await p.locator('.obj-menu-row.obj-menu-toggle', { hasText: 'Flytt' }).click();
-    await p.waitForTimeout(250);
+    await openSub(p, 'move');
     await p.click('.obj-menu-row[data-move="' + retning + '"]');
     await p.waitForTimeout(200);
-    await p.keyboard.press('Escape');
+    await p.locator('#obj-menu-panel .menu-close').click();
     await p.waitForTimeout(200);
   };
   await menyFlytt(sec('ing') + ' .recipe-sub:last-child .recipe-sub-head .cat-cog', '-1');
@@ -1119,8 +1119,8 @@ async function runSharedChapterOwner() {
   await c.evaluate(() => { window.__huskis.setMainTab('recipes'); window.__huskis.openRecipesNav(); });
   await c.waitForSelector('#recipes-nav-board .recipe-chapter[data-id="' + ids.C2 + '"] .cat-cog', { timeout: 8000 });
   await c.click('#recipes-nav-board .recipe-chapter[data-id="' + ids.C2 + '"] .cat-cog');
-  await c.waitForSelector('.obj-menu-row', { timeout: 8000 });
-  const rader = await c.evaluate(() => [...document.querySelectorAll('.obj-menu-row')].map((e) => e.textContent.trim()));
+  await c.waitForSelector('#obj-menu-panel .obj-menu-row', { timeout: 8000 });
+  const rader = await c.evaluate(() => [...document.querySelectorAll('#obj-menu-panel .obj-menu-row')].map((e) => e.textContent.trim()));
   log('kapitteleier uten boktilgang: menyen har ikke «Løs opp kapittelet» (men har «Slett»)',
     !rader.some((t) => /Løs opp/.test(t)) && rader.some((t) => /Slett/.test(t)), JSON.stringify(rader));
   await c.keyboard.press('Escape');
@@ -1186,8 +1186,8 @@ async function runDissolveStale() {
   await b.evaluate(() => { window.__huskis.setMainTab('recipes'); window.__huskis.openRecipesNav(); });
   await b.waitForSelector('#recipes-nav-board .recipe-chapter[data-id="' + ids.C1 + '"] .cat-cog', { timeout: 8000 });
   await b.click('#recipes-nav-board .recipe-chapter[data-id="' + ids.C1 + '"] .cat-cog');
-  await b.waitForSelector('.obj-menu-row', { timeout: 8000 });
-  const tilbys = await b.evaluate(() => [...document.querySelectorAll('.obj-menu-row')].some((e) => /Løs opp/.test(e.textContent)));
+  await b.waitForSelector('#obj-menu-panel .obj-menu-row', { timeout: 8000 });
+  const tilbys = await b.evaluate(() => [...document.querySelectorAll('#obj-menu-panel .obj-menu-row')].some((e) => /Løs opp/.test(e.textContent)));
   log('foreldet klient: medlemmet får tilbud om å løse opp kapittelet (alt er lov ennå)', tilbys);
 
   // Låsingen og klikket i SAMME tikk: klienten rekker ikke å hente de nye

@@ -1,9 +1,9 @@
-# Menyer: toppmeny (nav-knapp), toppkontrollene, navigasjonsmodalen, konto-modalen
+# Menyer: nestede menyer, objektmenyen, toppmenyen, navigasjonsmodalen, kontomenyen
 
-Les denne når oppgaven berører toppmenyen, toppkontrollene i hjørnet (søk,
-drakt, konto), navigasjonsknappen/-modalen (områder og mapper) eller
-konto-modalen. Selve søket og navigeringen til et objekt ligger i
-`docs/sok-og-navigering.md`.
+Les denne når oppgaven berører objektmenyen, toppmenyen, toppkontrollene i
+hjørnet (søk, drakt, konto), navigasjonsknappen/-modalen (områder og mapper)
+eller kontomenyen — eller når du lager en ny undermeny. Selve søket og
+navigeringen til et objekt ligger i `docs/sok-og-navigering.md`.
 
 Prinsipp: **all navigering, redigering, omrokkering og deling av områder og
 mapper skjer i ÉN felles modal** — hovedsiden har kun nav-knappen (hvor er jeg)
@@ -15,6 +15,88 @@ mappekategori en `.category`. Dermed arves hele kort-/rad-designet OG hele
 dra-og-slipp-POLITIKKEN. Selve motoren er en annen her enn på hovedsiden mens
 migreringen pågår: nav-modalen kjøres av dnd-kit — se `docs/drag-and-drop.md`
 («Nav-scopet kjører på dnd-kit»).
+
+## Nestede menyer (`createMenuNav`)
+
+**Autoritativt for hvordan en meny med undermenyer virker.** Kontomenyen og
+objektmenyene bruker den samme mekanikken, og en ny meny med undermenyer skal
+også gjøre det. (Trekkspill finnes fortsatt der innhold foldes ut på stedet, som
+notathistorikken og bokhyllehodet. De er ikke menyer.)
+
+En undermeny **tar plassen** til menyen den ble åpnet fra: hovedmenyen glir ut
+til venstre mens undermenyen kommer inn fra høyre (`MENU_SLIDE_MS`), og omvendt
+på vei tilbake. Det vises aldri to nivåer ved siden av hverandre, heller ikke på
+desktop. To nivåer er normalen; mekanikken er en stabel og tåler flere
+(Konto → KI-assistenter → Aktivitet).
+
+### Slik ser den ut
+
+- **Vinkelen til høyre (`.obj-menu-chev`) betyr «åpner en undermeny»**, og ingen
+  annen rad har den. Raden kan vise gjeldende verdi dempet (`.obj-menu-value`),
+  så man ser den uten å gå inn. Verdien bruker formateringen appen har fra før.
+- **Toppfeltet** (`.menu-page-head`): tilbake til venstre, tittel, lukk til
+  høyre. Det står fast mens innholdet (`.menu-page-body`) ruller. I objektmenyen
+  står objektets navn dempet under tittelen.
+- Bredden er den samme på alle nivåene. Høyden følger innholdet, og endrer seg i
+  takt med glidningen: én fremdriftsverdi driver begge sidene, høyden og
+  toppkanten. Toppkanten står fast så langt det er plass. Panelet holder seg i den
+  sikre sonen, og det som ikke får plass, ruller inni det.
+
+### Tilbake og lukk
+
+| Handling | Undermeny | Hovedmeny |
+|---|---|---|
+| Pilen, `←`, sveip til høyre | ett nivå tilbake | — |
+| Escape, Androids tilbakeknapp | ett nivå tilbake | lukker menyen |
+| ✕, trykk utenfor | lukker hele menyen | lukker hele menyen |
+
+`createMenuNav` har ingen egen Escape- eller tilbakelytter: stigen
+(`closeTopLayer`, «Modal-infrastruktur») spør `back()`, og lukker menyen når
+svaret er false. En dialog over menyen tar derfor alltid trykket først, og menyen
+står på samme nivå når den lukkes. En lukket meny åpner alltid i hovedmenyen.
+
+**Sveipet** er et tillegg, aldri den eneste veien. Det gjelder bare berøring, bare
+i en undermeny, og først når bevegelsen er tydelig vannrett. Det begynner ikke i
+kanten av skjermen (systemets egen tilbakegest), i felter og brytere
+(`MENU_SWIPE_IGNORE`) eller når tekst er merket. Et avbrutt sveip glir tilbake, og
+klikket nettleseren kan sende etter et sveip, spises.
+
+### Tilstand, fokus og skjermleser
+
+- Rullingen huskes per nivå. Fokuset går inn i undermenyen (siden selv, eller det
+  som bærer `data-menu-focus`), og tilbake til raden den ble åpnet fra.
+- Nivåer som ikke vises, er `hidden`; mens to glir, er den man forlater `inert`.
+- Siden er en navngitt `role="group"` med overskrift. `↑`/`↓` går mellom radene,
+  `→` åpner, `←` går tilbake. Et felt eier sine egne piltaster.
+- Med redusert bevegelse byttes siden uten glidning. Et trykk mens noe glir,
+  fullfører glidningen først. Knappene som farer forbi, tar ikke imot trykk;
+  trykket gjelder toppfeltet slik det blir stående. Raske trykk på pilen går
+  derfor ett nivå hver, som Escape. Et dobbelt- eller trippeltrykk på en rad
+  åpner undermenyen og velger ingenting i den (`MENU_MULTITAP_MS`).
+
+### Slik lager du en ny undermeny
+
+**I kontomenyen:** én `<section class="menu-page" data-page="…">` med
+`.menu-page-body` i `index.html`, og én linje i `ACCOUNT_PAGES` (`app.js`) med
+`id`, `label` (nøkkel i `i18n.js`) og `icon`, eventuelt `parent` (undermenyen den
+ligger under) og `value` (verdien på raden). Raden, vinkelen og toppfeltet bygges
+av tabellen. Skal noe hentes først når siden åpnes, gjøres det i
+`accountPageChanged`.
+
+**I objektmenyen:** ett objekt i `objMenuSubs(spec)` med `id`, `icon`, `label`,
+`body()` og eventuelt `value`, `enter()` (kjøres når siden åpnes) og `stamp()`
+(når siden har felter som ikke skal bygges på nytt mens noen skriver).
+
+**I en ny meny:** et `.menu-nav` med `createMenuNav({ overlay, panel, view, page,
+onChange, onSettled })`, `menuPageHead` og `menuRow`, og menyens lag i
+`closeTopLayer` med `back()` foran lukkingen.
+
+En undermeny er for flere valg, eller for ett valg som trenger en forklaring
+(Søppelkasse). En handling som er ferdig med ett trykk, er en rad uten vinkel.
+
+Tester: `tests/menu-navigation.test.js` (mekanikken, sveip, endringer utenfra),
+`tests/account-menu.test.js`, `tests/object-menu.test.js`. Hjelperne for å gå
+inn og ut av en undermeny ligger i `tests/menu-fixture.js`.
 
 ## Objektmenyen (`.obj-menu-btn` → `#obj-menu`)
 
@@ -70,25 +152,17 @@ knappene brukte, og feiler LUKKET — se `docs/rettigheter-og-deling.md`.
 | 7 | **Forlat …** | delt område, delt mappe | `leave` |
 | 8 | **Slett …** / **Løs opp …** | alle man kan fjerne | `delete` / `!frozen` |
 
-**Hver rad er skilt fra naboen over seg med en hårfin linje.** Skillet gjelder
-MELLOM valgene, ikke rundt skuffene: linjene fulgte tidligere bare skuffene, og
-da fikk en meny linjer der det tilfeldigvis sto en skuff og ingen der det ikke
-gjorde det — på notatsiden rant «Deling og medlemmer», «Lås», «Koblinger» og
-«Arkiver» sammen til én blokk mens radene over dem sto hver for seg. Linjen er
-det samme flate strøket i `::before` som raden under en skuff får, og av den
-samme grunnen: radene er avrundet, og en `border-top` på dem ville buet i
-endene. Alle skillelinjene i menyen skal være flate. Radene INNE i en skuff
-(«Flytt opp/ned», ansvarlig-radene) har den ikke — de er ett trinn ned og hører
-sammen.
+**Hver rad er skilt fra naboen over seg med en hårfin linje** (`::before`, flat i
+endene selv om radene er avrundet). Det gjelder både handlinger og rader som
+åpner en undermeny.
 
 **Alle radene har den SAMME polstringen, og den kommer fra ETT sted.**
 `--menu-row-pad-y`/`-x` i `styles.css` gjelder hele popover-familien —
 objektmenyens rader, menyhodet og ansvarlig-velgerens rader, som står i det
 samme `.switcher-panel`-skallet. Verdiene var tidligere skrevet om igjen i hver
 meny (8/9 her, 7/9 der): små nok forskjeller til at ingen enkeltmeny så gal ut,
-store nok til at to menyer ved siden av hverandre ikke leste likt. Skuffenes
-innrykk og hintets venstrekant regnes ut FRA tokenet, så de ikke kan komme i
-utakt med raden de skal flukte med.
+store nok til at to menyer ved siden av hverandre ikke leste likt. Hintets
+innrykk regnes ut FRA tokenet, så det flukter med etiketten.
 
 To ting hører derfor ikke hjemme som HINT, for hintet legger en linje til under
 etiketten og gjør raden halvannen gang så høy som naboene sine:
@@ -116,38 +190,36 @@ som om det er lista man deler, og den finnes derfor ikke — delingen gjøres de
 myndigheten ligger, i mappens meny. At mappen er delt vises fortsatt på
 listekortet med `.share-badge`.
 
-### Trekkspillet
+### Undermenyene
 
-«Flytt», «Ansvarlig» og «Tidsplan» er skuffer (`.obj-menu-sub`) under sin
-overskriftsrad. **Kun ÉN skuff kan være åpen om gangen** — å åpne en ny lukker
-den forrige, begge med animert høyde (`slideSub`, 180 ms; samme funksjon driver
-konto-modalens skuffer). Uten det ville menyen blitt lengre enn skjermen på
-mobil.
+«Ansvarlig», «Tidsplan» og «Flytt» er undermenyer («Nestede menyer», over).
+Raden viser gjeldende verdi: den ansvarliges navn (eller «Ingen») og tidene. En
+periode som trenger årstall, er for lang for raden, og da står bare fristen.
 
-Skuffene bærer den samme hårfine linjen som radene, men på en annen måte: den
-ligger som `border-top` på selve gruppen (ikke som et eget element), så
-nabo-faner deler én linje og ingen ekstra luft snik-legges inn mellom dem. En
-fane som kan folde seg ut er en egen blokk, ikke nok en rad i rekka.
-
-Innholdet i en skuff er rykket inn, så nivåene leses uten egne rammer. Radene
-(«Flytt opp», ansvarlig-radene) har sin egen polstring og får innrykket gratis;
-tids-editoren har det ikke, og får det derfor eksplisitt — samme venstrekant.
-
-- **Flytt** ▸ «Flytt opp» / «Flytt ned» (`keyboardReorder`, ett hakk per trykk,
+- **Ansvarlig** ▸ de samme radene som ansvarlig-velgeren, med det gjeldende valget
+  merket. Et valg lagres og går tilbake til hovedmenyen, som viser det nye navnet.
+- **Tidsplan** ▸ hele tids-editoren (`buildTimeEditor`) med påminnelsene — se
+  `docs/scheduling.md`. Den lagrer som før, felt for felt. Et halvutfylt
+  påminnelsesskjema overlever en tur ut i hovedmenyen så lenge menyen er åpen.
+- **Flytt** ▸ «Flytt opp» / «Flytt ned» (`keyboardReorder`, ett hakk per trykk;
   menyen blir stående så flere hakk kan tas etter hverandre) og «Flytt til …»
-  (`keyboardMoveTo`, åpner velger-modalen). Dette er dra-og-slippets motstykke
-  for den som ikke kan eller vil dra — se `docs/tilgjengelighet.md`.
-- **Ansvarlig** ▸ de samme radene som ansvarlig-velgeren, men inne i menyen: en
-  popover oppå en popover ville lagt to lag over samme knapp.
-- **Tidsplan** ▸ hele tids-editoren (`buildTimeEditor`) — se `docs/scheduling.md`.
+  (`keyboardMoveTo`, åpner velger-modalen; avbrytes den, står man igjen i
+  «Flytt»). Dette er dra-og-slippets motstykke for den som ikke kan eller vil
+  dra — se `docs/tilgjengelighet.md`.
 
-### Menyen tåler at DOM-en bygges om
+### Menyen følger det levende objektet
 
 Alt slås opp på id (`objMenuLive`), aldri på en fanget objektreferanse, og
 ankeret finnes igjen med selektor (`objMenuAnchor`) etter en rendring — en
-sortering fra menyen bygger jo board-et om under den. `repaintObjMenu()` maler
-radene på nytt (etter lås, ansvar, sortering) uten å lukke, og beholder den åpne
-skuffen. Forsvinner objektet, lukker menyen seg.
+sortering fra menyen bygger jo board-et om under den. Rendringen melder fra
+(`syncObjMenu`), og `refreshObjMenu()` bygger siden som vises på nytt og bytter
+den bare ut når den faktisk er en annen. Et åpent felt i tids-editoren byttes ikke
+ut mens noen skriver i det, med mindre låsen er endret.
+
+- Endres navn, ansvarlig eller tider av noen andre, viser menyen det nye.
+- Mister man retten til det undermenyen gjelder, er man tilbake i hovedmenyen,
+  uten raden.
+- Slettes objektet, eller forsvinner det ut av syne, lukker menyen seg.
 
 ## Sletting: dra objektet i søppelkassen
 
@@ -534,87 +606,47 @@ opp. Hodet har i tillegg **«Del alle»** (`#recipes-library-btn`, foran lukk):
 den lukker menyen og åpner delingsmodalen for hele kokebokbiblioteket, med
 tilbake til menyen. Detaljene står i [oppskrifter.md](oppskrifter.md).
 
-## Konto-modalen (`#account-modal`, kontoknappen)
+## Kontomenyen (`#account-modal`, kontoknappen)
 
-Modalen er et **trekkspill med seks skuffer** (`#account-acc`) — pluss to ting
-som står utenfor dem. Prinsippet er at man skal se HVA kontoen tilbyr uten å
-lese alt den inneholder: sammenslått er hele modalen seks overskrifter og
-språkvalget.
+En nestet meny (over) i et modalskall. Sidene ligger i `index.html`, og
+`ACCOUNT_PAGES` i `app.js` gir dem rad, tittel og verdi.
 
-Innhold (ovenfra og ned):
+Hovedmenyen, ovenfra og ned:
 
-1. **Invitasjons-innboksen** (`#menu-invites`, vises kun med innhold) — UTENFOR
-   trekkspillet, øverst. Badgen på kontoknappen sier at det ligger noe her, og
-   da skal det ikke måtte letes fram bak en lukket skuff.
-2. **«Rediger kontoopplysninger»** (`#acc-profile`) — fire seksjoner skilt med
-   hårfine linjer, i denne rekkefølgen:
-   - **Bilde** (`#menu-account`): avatar (profilbilde, ellers initialene) + navn
-     + knappene «Endre bilde»/«Fjern bilde». Selve avataren er OGSÅ knappen som
-     velger bilde (kamera-merke nederst til høyre); valget åpner
-     bilderedigereren (`#avatar-modal`). Se `docs/accounts.md`.
-   - **Navn** (`#account-name-form`): ett felt for hele navnet →
-     `profiles.display_name` (RLS: kun egen rad) + `user_metadata.display_name`
-     (fallback før første pull). Se `docs/accounts.md`.
-   - **E-post** (`#account-email-form`): `auth.updateUser({ email })` — ekte
-     Supabase sender bekreftelseslenke (meldingen sier «sjekk innboksen»);
-     mock-backenden endrer direkte. `handle_user_email_change`-triggeren speiler
-     til `profiles.email` etter bekreftelse. **E-postvarsel-toggelen**
-     (`#email-pref-toggle`, se `docs/accounts.md`) hører til adressen og står i
-     samme seksjon.
-   - **Logg inn på en annen enhet** (`#account-approve-form`): koden en ny
-     enhet viser → godkjenning (samme som å skanne QR-koden).
-   - **Passkeys** (`#account-passkeys`, bare der passkeys kan brukes): listen,
-     «Legg til passkey» og «Fjern». Se `docs/innlogging.md`.
-3. **«Utseende»** (`#acc-display`): **Visningsstørrelse** (`.stepper`: − prosent +;
-   trykk på prosenten gir 100 %) og **Skjul toppmenyen automatisk**. Begge gjelder
-   bare denne enheten og virker med en gang, med modalen åpen — se
-   [`visning.md`](visning.md).
-4. **«Tips»** (`#acc-tips`): **«Demonstrasjon av Huskis»** (`#menu-tour`, med
-   `#tour-restart` → «Vis på nytt» — demoen kjører i en simulering og rører aldri
-   innholdet på kontoen, se `docs/introduksjon.md`) og **tastatursnarveiene**
-   (`.menu-keys`). Det man går hit for å LÆRE, ikke for å endre.
-5. **«Enheter og økter»** (`#acc-devices`): innloggede enheter og fjern-utlogging
-   — se `docs/accounts.md`.
-6. **«KI-assistenter»** (`#acc-ai`): adressen og veiledningen for å koble til en
-   assistent, tilkoblingene med fullmakter og avgrensning, standardplasseringer
-   og Aktivitet med Angre. Lastes først når skuffen åpnes — se `docs/mcp.md`.
-7. **«Logg ut / slett konto»** (`#acc-session`): `.menu-account-actions` med
-   **«Logg ut»** (GUL, med bekreftelse) i venstre ende og **«Slett konto»**
-   (RØD, med søppelkasse-ikon) i høyre. Fargene skiller det reversible fra det
-   endelige; avstanden hindrer feiltrykk. Slett-knappen åpner
-   `#delete-account-modal` (advarsel + sveip-for-å-bekrefte) — se
-   `docs/accounts.md`. At de to ligger bak en lukket skuff er halve poenget:
-   ingen av dem er i veien for noe annet man kom hit for å gjøre.
-8. **Språk** (`#menu-language`) — UTENFOR trekkspillet, nederst: en
-   `.menu-setting`-rad med en `<select>` (Norsk/English). Etiketten står på
-   BEGGE språk («Språk · Language»), og raden er synlig uten å åpne noe. Den som
-   har havnet i feil språk skal ikke måtte gjette hvilken skuff valget ligger i,
-   eller lese en overskrift på et språk hen ikke kan. Valget gjelder både UI-et
-   og e-postene appen sender, og et bytte laster appen på nytt. Den samme
-   velgeren finnes nederst på innloggingsskjermen (`#auth-lang-select`) — det
-   eneste stedet språket kan velges før man har en konto. Se `docs/sprak.md`.
+1. **Invitasjonene** (`#menu-invites`, bare med innhold). Badgen på kontoknappen
+   sier at det ligger noe her, så de vises med en gang.
+2. **Profil** ▸ bilde (`#menu-account`; avataren er også knappen som velger bilde,
+   og valget åpner `#avatar-modal`), navn (`#account-name-form`) og e-post
+   (`#account-email-form`). Nederst, for seg selv og i rødt: **Slett konto**, som åpner
+   `#delete-account-modal` (advarsel + sveip-for-å-bekrefte). Se
+   `docs/accounts.md`.
+3. **Innlogging og sikkerhet** ▸ passkeys (`#account-passkeys`, bare der de kan
+   brukes), «Logg inn på en annen enhet» (`#account-approve-form`) og
+   innloggede enheter med fjern-utlogging. Listen hentes når siden åpnes. Se `docs/innlogging.md` og `docs/accounts.md`.
+4. **Utseende** ▸ visningsstørrelsen (`.stepper`) og «Skjul toppmenyen automatisk».
+   Begge virker med en gang, med menyen, nivået og fokuset i behold —
+   [`visning.md`](visning.md). Raden viser størrelsen i prosent.
+5. **Varsler** ▸ e-postvarselet ved deling (`#email-pref-toggle`), enhetene med
+   varsler, og raden «Varselinnstillinger», som åpner varselmodalens eget innstillingspanel (`openNotifModal({ settings: true })`).
+   Panelet finnes bare ett sted (`docs/varsler.md`); lukkes det, står man igjen
+   her.
+6. **KI-assistenter** ▸ fire undermenyer: tilkoblingsadressen med veiledning,
+   assistentene med fullmakter, standardplasseringene, og aktivitet med Angre.
+   Hentes først når noen går inn. Se `docs/mcp.md`.
+7. **Tips og veiledning** ▸ «Demonstrasjon av Huskis» (`#menu-tour`,
+   `docs/introduksjon.md`) og tastatursnarveiene (`.menu-keys`).
+8. **Søppelkasse** ▸ hvor lenge slettet innhold beholdes (`docs/trash.md`).
+9. **Språk · Language** (`#menu-language`) — en `<select>` rett i hovedmenyen, med
+   etiketten på BEGGE språk. Den som har havnet i feil språk, skal ikke måtte
+   gjette hvor valget ligger. Et bytte laster appen på nytt. Se `docs/sprak.md`.
+10. **Logg ut** (`#logout-btn`), bak en skillelinje og med bekreftelse.
 
-Drakten (lys/mørk) har IKKE en rad her lenger — den flyttet til en egen knapp
-i toppkontrollgruppen (`.theme-toggle-btn`, over) for et raskere bytte. Se
-`docs/mork-drakt.md`.
+Drakten (lys/mørk) har ingen rad her: den har sin egen knapp i
+toppkontrollgruppen (over, og `docs/mork-drakt.md`).
 
-### Skuffene
-
-Samme regel som i objektmenyen: **kun ÉN skuff er åpen om gangen** — å åpne en
-ny lukker den forrige, begge med animert høyde (`slideSub`, 180 ms, delt
-funksjon). **Modalen åpner alltid sammenslått**: `openAccount()` nullstiller
-skuffene FØR den viser modalen (en `display:none`-flate animerer ikke, så
-nullstillingen synes ikke), og en skuff man lot stå åpen overlever derfor ikke
-at modalen lukkes.
-
-Overskriften er en knapp (`.menu-acc-head`) med ikon, tekst og en vinkel som
-roterer 90° når skuffen åpner seg; `aria-expanded` + `aria-controls` peker på
-skuffen, som selv er en navngitt `role="region"`.
-
-En **lukket skuff får `inert`**. Uten det ville Tab gått rett gjennom feltene i
-den: høyden er 0 og innholdet usynlig, men elementene er fortsatt fokuserbare —
-`focusablesIn()` filtrerer derfor på `[inert]` ved siden av `[hidden]`. Se
-`docs/design-system.md` («Bevegelse og tilgjengelighet»).
+`openAccount(side)` åpner rett på en side, med riktig vei tilbake; uten side
+åpner menyen i hovedmenyen. Et felt som er endret og ikke lagret, males ikke over
+når noe annet på kontoen endrer seg (`paintAccountForms`).
 
 ## Del-modalens tilbakeknapp
 
@@ -651,7 +683,9 @@ skjer ingenting. Se `docs/drag-and-drop.md`.
   lag faktisk ble lukket. Escape er den ene inngangen, systemets tilbakeknapp den
   andre (under) — én stige, så de to kan ikke komme i utakt.
 - Escape lukker ikke midt i en inline-redigering; der avbryter den bare
-  redigeringen. Del-modalen lukkes HELT av Escape («lukk = ferdig»).
+  redigeringen. Del-modalen lukkes HELT av Escape («lukk = ferdig»). I en
+  undermeny går Escape ett nivå tilbake («Nestede menyer»); kode som skal rydde
+  bort hele laget, sender `whole`.
 - `.switcher-overlay`/`.switcher-panel`-skallet (popover på desktop, sentrert
   modal på mobil) brukes av objektmenyen, ansvarlig-velgeren og tids-popoveren.
 - Fokus inn/ut av en overlay håndteres av ÉN felles fokusfelle
@@ -666,6 +700,8 @@ skjer ingenting. Se `docs/drag-and-drop.md`.
    ellers ville et tilbaketrykk midt i en navngiving truffet laget bak;
 2. **del-modalen med `backTo`** går ETT NIVÅ tilbake til modalen den ble åpnet
    fra, altså det `#share-back` gjør. Escape lukker fortsatt helt.
+
+I en undermeny gjør begge det samme: ett nivå tilbake.
 
 Ett lag per trykk. Er ingenting åpent, svarer web-laget **false**, og OS tar
 trykket med den oppførselen plattformen selv har for et tilbaketrykk på

@@ -247,7 +247,7 @@ menyprikker) er uendret, `#c0c4c9`. Ingen av fyllene inverteres mellom drakter
 | Oppløs (bubbleBurst) | ingen fyllflate — kun svarte streker |
 | Dør inn (login) | dørfeltet hvitt |
 | Nøkkel (`key`, passkey) | hodet messing-gull `#c99a3f` som bjella, hullet hvitt |
-| Mobil med QR (`phoneQr`, logg inn med mobilen) | telefonen varm grå-tan `#a8967a` som i «Enheter», skjermen hvit med kodens hjørnefelt i svart |
+| Mobil med QR (`phoneQr`, logg inn med mobilen) | telefonen varm grå-tan `#a8967a`, skjermen hvit med kodens hjørnefelt i svart |
 | Hengelås | låst = klart rødt `#c15c56`, åpen = klart grønt `#5da172` |
 | Kalender (alle: starttid, frist, «Kommende hendelser», toppkontrollen) | hovedflaten hvit + det øverste feltet over topplinja terrakotta-rødt `#c96b45` — `.icon-pin-light` (styles.css) holder papiret hvitt i BEGGE drakter; streken er svart i lys og hvit i mørk drakt (smelter sammen med papiret der), se `mork-drakt.md` |
 | Klokke | flate hvit |
@@ -256,7 +256,6 @@ menyprikker) er uendret, `#c0c4c9`. Ingen av fyllene inverteres mellom drakter
 | Hånd-opp (ansvarlig) | person palettens blågrønne `#85adad` (samme som kontoikonet, se over) |
 | Vindu (kontomodalens «Utseende») | flaten hvit, topplinja himmelblå `#9db3d9` som månen |
 | Lyspære (introduksjon, konto-modalen, idéknappen) | pæra bleik glødegul `#f0d772`, sokkelen kun streker |
-| Enheter (kontomodalens «Enheter og økter») | skjermen slate-blå `#7a90ab`, telefonen varm grå-tan `#a8967a` |
 
 Unntak som beholder `currentColor` (rene glyfer på massive fargeknapper):
 `.btn-glyph` (dør-ut på «Logg ut» og «Forlat», søppelkasse på «Slett konto» og
@@ -500,11 +499,12 @@ Størrelse/form kommer fra egne klasser: `.btn` (modaler), `.btn-small`,
   konto-modalen (etikett over felt, Lagre-knapp på samme rad). «Bilde»-seksjonen
   bruker den samme klassen uten å være et `<form>` — mønsteret er etikett over
   innhold, ikke skjemaet.
-- `.menu-acc` (+ `-group`/`-head`/`-icon`/`-label`/`-chev`/`-sub`/`-body`):
-  trekkspillet i konto-modalen — overskriftsknapp med roterende vinkel og en
-  skuff som animerer på høyde. Kun ÉN skuff åpen om gangen, lukkede skuffer er
-  `inert`. Objektmenyen har sin egen form på det samme (`.obj-menu-group`), men
-  de deler animasjonen (`slideSub`). Se `docs/menus.md`.
+- `.menu-nav` + `.menu-page` (+ `-head`/`-title`/`-subtitle`/`-body`): den nestede
+  menyen, delt av kontomenyen og objektmenyene. Én side vises om gangen;
+  undermenyen har et fast toppfelt med tilbake, tittel og lukk. Radene er
+  `.obj-menu-row`, med `.obj-menu-value` (dempet verdi) og `.obj-menu-chev`
+  (vinkel, bare på rader som åpner en undermeny). Se `docs/menus.md` («Nestede
+  menyer»).
 - `.lang-select`: språkvelgeren, en `.field`-basert `<select>` (Norsk/English).
   Den finnes to steder med samme klasse — som kontroll i en `.menu-setting`-rad
   i konto-modalen, og i `.auth-lang` nederst på innloggingsskjermen. En
@@ -733,8 +733,8 @@ Størrelse/form kommer fra egne klasser: `.btn` (modaler), `.btn-small`,
   `input[type=range]` i appen.
 - `.item-cog` / `.card-cog` / `.cat-cog`: de tre flatene objektmenyknappen
   (`.obj-menu-btn`) bruker — dempet ikon på en rad, flate-knapp i et korthode
-  eller på en kategorioverskrift. `.obj-menu-panel` + `.obj-menu-row` +
-  `.obj-menu-sub`: selve menyen (popover/ark + rader + trekkspill-skuffer), se
+  eller på en kategorioverskrift. `.obj-menu-panel` + `.obj-menu-row`: selve
+  menyen (popover/ark + rader, nestet med `.menu-nav`), se
   `docs/menus.md`. `.trashcan.drag-trash` + `.to-trash`: søppelkassen som
   drop-mål mens et drag pågår (`docs/trash.md`).
   `.meta-row` + `.meta-chip`: indikator-chipene under navnet (delt/ansvarlig/
@@ -899,7 +899,7 @@ listeraden er romsligere fordi den står på hele modalens bredde og skal kunne
 bære to linjer. Verdiene var tidligere skrevet om igjen på hvert bruksted, med
 små avvik (8/9 mot 7/9) som ingen enkeltmeny led av, men som gjorde at to
 menyer ved siden av hverandre ikke leste likt. Alt som regnes ut FRA en rad —
-skuffenes innrykk, hintets venstrekant — leser tokenet i stedet for å gjenta
+hintets venstrekant — leser tokenet i stedet for å gjenta
 tallet.
 
 ## Flate-mønsteret
@@ -1069,8 +1069,8 @@ Det korte som gjelder når du lager en ny kontroll:
   dra-sone, så det som kan dras også kan flyttes med tastatur.
 - **Nye modaler**: ingenting å gjøre — fokusfellen kobles automatisk på alt som
   har klassen `.modal-overlay` eller `.switcher-overlay`.
-- **Skjult uten `hidden`** (en sammenslått trekkspillskuff: høyde 0 +
-  `overflow: hidden`) må ha attributtet `inert`. Elementene i den har fortsatt
+- **Skjult uten `hidden`** (høyde 0 + `overflow: hidden`, eller en menyside
+  på vei ut) må ha attributtet `inert`. Elementene i den har fortsatt
   en `offsetParent`, så uten `inert` tabber man rett inn i felter ingen ser.
   `focusablesIn()` filtrerer på `[hidden], [inert]`.
 - `.visually-hidden` er den eneste riktige måten å skjule noe som fortsatt skal

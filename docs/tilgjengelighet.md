@@ -135,7 +135,7 @@ koblet med `attachKeyHandle`. Nav-modalens board bygges med `keyboard: false`:
 dnd-kits egen tastatursensor ville kjempet om `Enter`/`Mellomrom`, som på et
 korthode og en mapperad allerede betyr noe annet. Snarveiene under er
 WCAG-alternativet til draget på ALLE nivåer, uansett hvilken motor som drar. Snarveiene virker på det som har fokus, og står
-oppført i konto-modalens Tips-skuff (`.menu-keys`, se `docs/menus.md`).
+oppført under Konto → Tips og veiledning (`.menu-keys`, se `docs/menus.md`).
 
 | Tast | Virkning |
 |---|---|
@@ -308,6 +308,9 @@ gulvet.
   modalene fra for mange steder til at en av dem kan holdes i synk manuelt.
   Åpne-kode som allerede flytter fokus selv (bekreftelsesdialogen, sveipefeltet,
   objektmenyen — som fokuserer sin første rad) får beholde sitt eget valg.
+- **Undermenyer** (`docs/menus.md`, «Nestede menyer»): fokus går inn i
+  undermenyen, og tilbake til raden den ble åpnet fra. Nivåer som ikke vises, kan
+  ikke nås.
   Fly-i-søpla-klonen (`ghostFrom`) strippes for `id`/`data-id`, ellers ville
   gjenopprettingen funnet KLONEN av det slettede objektet og mistet fokus for
   godt når den fjernes 600 ms senere.

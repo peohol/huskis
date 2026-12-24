@@ -7,7 +7,7 @@
 
   Poenget med fila er at regelen bor ÉTT sted — `setObjectTime()` — og at hver
   inngang i UI-et går gjennom den. Matrisen kjøres derfor gjennom setteren, og
-  BEGGE UI-veiene (objektmenyens tidsskuff og tids-popoveren fra chipen) kjøres
+  BEGGE UI-veiene (objektmenyens tidsplan og tids-popoveren fra chipen) kjøres
   som ekte klikk for å bevise at de faktisk lander samme sted.
 
   Dekker:
@@ -28,7 +28,7 @@
         dato-FØRST-inntasting virker: en dato som ennå kan reddes av et
         klokkeslett samme dag blir stående i feltet i stedet for å bli
         tilbakestilt, slik at neste halvdel av paret kan skrives inn.
-    10. UI-veiene: både objektmenyens tidsskuff og tids-popoveren avviser en
+    10. UI-veiene: både objektmenyens tidsplan og tids-popoveren avviser en
         ugyldig frist, tilbakestiller feltet til forrige gyldige verdi og sier
         fra i en toast — uten bekreftelsesmodal.
     11. ELDRE DATA: et eksisterende brudd lastes, vises og synkes uten å bli
@@ -46,6 +46,7 @@
     NODE_PATH=$(npm root -g) node tests/due-invariant.test.js
 */
 const { chromium } = require('playwright');
+const { openSub } = require('./menu-fixture');
 
 const BASE = process.env.HUSKIS_URL || 'http://localhost:8000';
 const results = [];
@@ -259,10 +260,10 @@ const clearToast = (p) => p.evaluate(() => {
   await p.waitForTimeout(300);
   await p.locator('.item[data-id="' + id.IMED + '"] > .obj-menu-btn').click();
   await p.waitForTimeout(250);
-  await p.locator('#obj-menu-panel .obj-menu-toggle', { hasText: 'Tidsplan' }).click();
+  await openSub(p, 'time');
   await p.waitForTimeout(400);
-  const dF = '#obj-menu-panel .obj-menu-sub .time-group:nth-of-type(2) input[type="date"]';
-  const tF = '#obj-menu-panel .obj-menu-sub .time-group:nth-of-type(2) input[type="time"]';
+  const dF = '#obj-menu-panel .time-group:nth-of-type(2) input[type="date"]';
+  const tF = '#obj-menu-panel .time-group:nth-of-type(2) input[type="time"]';
   await p.fill(dF, '2026-06-18');
   await p.locator(dF).blur();
   await p.waitForTimeout(250);
@@ -281,7 +282,7 @@ const clearToast = (p) => p.evaluate(() => {
   log('9e: en dato utenfor rekkevidde tilbakestilles fortsatt',
     (await p.inputValue(dF)) === '2026-06-18' && (await readDue(p, 'Plan', 'Medlem')) === '2026-06-18T16:00',
     (await p.inputValue(dF)) + ' / data ' + await readDue(p, 'Plan', 'Medlem'));
-  await p.keyboard.press('Escape');
+  await p.evaluate(() => window.__huskis.closeObjMenu());
   await clearToast(p);
   await p.waitForTimeout(200);
   // Taket løftes FØRST (dato uten klokkeslett varer ut døgnet), så barnet.
@@ -316,25 +317,25 @@ const clearToast = (p) => p.evaluate(() => {
   await clearToast(p);
   await p.waitForTimeout(200);
 
-  // 10d: objektmenyens tidsskuff på kategorien.
+  // 10d: objektmenyens tidsplan på kategorien.
   await p.locator('.category[data-id="' + id.CKAT + '"] > .cat-head > .obj-menu-btn').click();
   await p.waitForTimeout(250);
-  await p.locator('#obj-menu-panel .obj-menu-toggle', { hasText: 'Tidsplan' }).click();
+  await openSub(p, 'time');
   await p.waitForTimeout(400);
-  const dueField = '#obj-menu-panel .obj-menu-sub .time-group:nth-of-type(2) input[type="date"]';
+  const dueField = '#obj-menu-panel .time-group:nth-of-type(2) input[type="date"]';
   const menyFør = await p.inputValue(dueField);
   await p.fill(dueField, '2026-06-28');
   await p.locator(dueField).blur();
   await p.waitForTimeout(250);
   const menyEtter = await p.inputValue(dueField);
   const menyToast = await toastText(p);
-  log('10d: objektmenyens tidsskuff avviser den samme fristen — samme validering',
+  log('10d: objektmenyens tidsplan avviser den samme fristen — samme validering',
     (await readDue(p, 'Plan', 'Kat')) === '2026-06-18', await readDue(p, 'Plan', 'Kat'));
   log('10e: feltet tilbakestilles der også',
     menyEtter === menyFør && menyEtter === '2026-06-18', menyFør + ' → ' + menyEtter);
   log('10f: og beskjeden peker på listen som taket',
     !!menyToast && /Plan/.test(menyToast), menyToast);
-  await p.keyboard.press('Escape');
+  await p.evaluate(() => window.__huskis.closeObjMenu());
   await clearToast(p);
   await p.waitForTimeout(200);
 
@@ -361,15 +362,15 @@ const clearToast = (p) => p.evaluate(() => {
   await p.waitForTimeout(300);
   await p.locator('.card[data-id="' + id.LGML + '"] .item[data-id="' + id.IBRUDD + '"] > .obj-menu-btn').click();
   await p.waitForTimeout(250);
-  await p.locator('#obj-menu-panel .obj-menu-toggle', { hasText: 'Tidsplan' }).click();
+  await openSub(p, 'time');
   await p.waitForTimeout(400);
   const note = await p.evaluate(() => {
-    const n = document.querySelector('#obj-menu-panel .obj-menu-sub .time-note');
+    const n = document.querySelector('#obj-menu-panel .time-note');
     return n && !n.hidden ? { tekst: n.textContent, dempet: n.classList.contains('is-muted') } : null;
   });
   log('11f: tidseditoren viser bruddet som en tydelig, ikke-blokkerende beskjed',
     !!note && /Gammel/.test(note.tekst) && note.dempet === false, JSON.stringify(note));
-  await p.keyboard.press('Escape');
+  await p.evaluate(() => window.__huskis.closeObjMenu());
   await p.waitForTimeout(200);
 
   /* ---------- 11g) Synken tåler bruddet ---------- */

@@ -8,6 +8,7 @@
   det laget testene skal kunne ta i en feil.
 */
 const { chromium } = require('playwright');
+const { openSub } = require('./menu-fixture');
 
 const BASE = process.env.HUSKIS_URL || 'http://localhost:8000';
 const LONG = 'Et ganske langt listepunkt som brekker over flere linjer på en liten mobilskjerm';
@@ -104,8 +105,7 @@ async function wholeItems(p, vh) {
 }
 const openAppearance = async (p) => {
   await p.locator('#account-btn').click();
-  await p.locator('#acc-display-head').click();
-  await p.waitForTimeout(260);          // skuffens høydeanimasjon
+  await openSub(p, 'display');
 };
 
 module.exports = { chromium, BASE, open, login, seed, box, at, wholeItems, openAppearance, log, finish };

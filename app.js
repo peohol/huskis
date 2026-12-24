@@ -1116,9 +1116,8 @@
      `.modal-overlay`) og røres ikke her. */
   const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), ' +
     'select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
-  // `[inert]` teller som utenfor: en lukket trekkspillskuff har høyde 0 og er
-  // usynlig, men elementene i den har fortsatt en offsetParent. Uten dette
-  // ville Tab gått gjennom felter ingen kan se.
+  // `[inert]` teller som utenfor: menysiden som er på vei ut, tegnes fortsatt,
+  // men den kan ikke nås.
   function focusablesIn(root) {
     return [].slice.call(root.querySelectorAll(FOCUSABLE))
       .filter((el) => !el.closest('[hidden], [inert]') && el.offsetParent !== null);
@@ -1138,9 +1137,14 @@
   // (tids-popoveren, innstillingsmodalen) fokuserer sitt eget felt synkront på
   // veien. Da ville «hvor kom vi fra» allerede vært inne i overlayen.
   let lastOutsideFocus = null;
+  // … og siste element med fokus i det øverste laget: åpnes en dialog derfra,
+  // skal fokus tilbake dit, ikke til knappen bak begge.
+  let lastTopFocus = null;
   document.addEventListener('focusin', (ev) => {
     const t = ev.target;
     if (!t || t === document.body) return;
+    const top = overlayStack[overlayStack.length - 1];
+    if (top && top.contains(t)) lastTopFocus = { ov: top, el: t, sel: selectorForFocused(t) };
     if (t.closest && t.closest('.modal-overlay:not([hidden]), .switcher-overlay:not([hidden])')) return;
     lastOutsideFocus = { el: t, sel: selectorForFocused(t) };
   }, true);
@@ -1150,7 +1154,8 @@
     const prev = document.activeElement;
     const from = (prev && prev !== document.body && !ov.contains(prev))
       ? { el: prev, sel: selectorForFocused(prev) }
-      : lastOutsideFocus;
+      : lastTopFocus && !lastTopFocus.ov.hidden && lastTopFocus.ov === overlayStack[overlayStack.length - 1]
+        ? lastTopFocus : lastOutsideFocus;
     if (from && from.el && !ov.contains(from.el)) overlayReturn.set(ov, from);
     overlayStack.push(ov);
     // Flytt fokus inn — men bare hvis åpne-koden ikke allerede gjorde det selv
@@ -2048,6 +2053,7 @@
     // kan ha vært tomt — siste sjanse til å innfri ønsket før det forkastes.
     applyFocusIntent();
     focusIntent = null; // begge lagene har hatt sjansen; et ubrukt ønske skal ikke bli liggende
+    syncObjMenu();         // står en objektmeny åpen, følger den objektet sitt
   }
 
   // Kun hovedsidens board (+ toppmeny/filter/søppelkasse). Brukes etter et drag
@@ -2065,6 +2071,7 @@
     applyFocusIntent();
     paintNavFlash();       // markeringen av et navigasjonsmål overlever ombyggingen
     refreshEventsModal();  // en synk-runde kan ha endret hendelsene under modalen
+    syncObjMenu();
     scheduleChipTick();    // … og hvilke tids-chips som står på skjermen
     // Ombyggingen har byttet ut hvert eneste kort — og dermed hver eneste rad —
     // og dnd-kit sitter igjen med de gamle nodene. Meld den; samme grunn som
@@ -3201,6 +3208,7 @@
     if (!oldEl) return;
     oldEl.replaceWith(buildCard(cardData));
     scheduleRelayout(); // ny node → ny høyde, og den gamle observasjonen døde med den
+    syncObjMenu();
   }
 
   // Tøm kortets element-søppelkasse permanent: gravstein per slettet element.
@@ -3421,7 +3429,7 @@
   }
 
   /* DEN SENTRALE SETTEREN for start/frist. Alt som skriver `start` eller `due`
-     går gjennom denne — objektmenyens tidsskuff og tids-popoveren bygger begge
+     går gjennom denne — objektmenyens tidsplan og tids-popoveren bygger begge
      den samme editoren, og editoren committer her. Ligger valideringen ETT
      sted, kan ingen ny inngang gå utenom den.
 
@@ -10179,8 +10187,12 @@
      del-modalen: den har en egen ← tilbake til modalen den ble åpnet fra, og
      DET er ett nivå tilbake. Escape lukker fortsatt helt («lukk = ferdig»).
 
+     De nestede menyene (objektmenyene og kontomenyen) går ett nivå tilbake før
+     de lukkes — for Escape og tilbakeknappen likt. `whole` er for kode som skal
+     tømme skjermen: da lukkes hele menyen med en gang.
+
      Returnerer true når et lag faktisk ble lukket. */
-  function closeTopLayer(viaBack) {
+  function closeTopLayer(viaBack, whole) {
     if (notifSnoozeRow) { closeNotifSnooze(); return true; } // utsett-popoveren ligger over varselmodalen
     if (timeQuickOpen) { closeTimeQuick(); return true; } // tids-popoveren ligger øverst
     if (respOpen) { closeResponsible(); return true; } // ansvarlig-velgeren ligger øverst
@@ -10191,14 +10203,14 @@
     if (avatarModal && !avatarModal.hidden) { closeAvatarEditor(); return true; } // over konto-modalen
     const share = document.getElementById('share-modal');
     const place = document.getElementById('place-modal');
-    if (place && !place.hidden) { place.hidden = true; updateModalOpenClass(); return true; }
+    if (place && !place.hidden) { if (whole) dropPlace(); else closePlace(); return true; }
     if (share && !share.hidden) {
       const back = viaBack ? shareBackTo : null;
       closeShare(); // uten `backTo`: helt lukk — tilbake til hovedsiden
       if (back) back();
       return true;
     }
-    if (objMenuCtx) { closeObjMenu(); return true; }
+    if (objMenuCtx) { if (whole || !objMenuNav.back()) closeObjMenu(); return true; }
     const searchEl = document.getElementById('search-modal');
     if (searchEl && !searchEl.hidden) { closeSearchModal(); return true; }
     // Koblingsmodalen ligger på samme nivå som søket — den åpnes fra en
@@ -10215,7 +10227,7 @@
       /* Innstillingene er et NIVÅ inne i varselmodalen, ikke en egen modal: et
          tilbaketrykk der hører hjemme på varslene, ikke ute av modalen. Escape
          lukker fortsatt helt («lukk = ferdig»), som i del-modalen. */
-      if (viaBack && notifSettings) {
+      if (viaBack && notifSettings && !notifSettingsOnly) {
         notifSettings = false;
         refreshNotifModal(true);
         return true;
@@ -10227,7 +10239,7 @@
     if (!navModal.hidden) { closeNavModal(); return true; }
     if (notesNavModal && !notesNavModal.hidden) { closeNotesNav(); return true; }
     if (recipesNavOpen()) { closeRecipesNav(); return true; }
-    if (!accountModal.hidden) { closeAccount(); return true; }
+    if (!accountModal.hidden) { if (whole || !accountNav.back()) closeAccount(); return true; }
     /* Notat-editoren er et fullskjermsbilde over appflaten (den gjør resten av
        appen inert), men den ligger UNDER modalene: hver `.modal-overlay` er
        `z-index: 200`, editoren 60. Idémodalen og drakten er tilgjengelige fra
@@ -10332,73 +10344,530 @@
     navModal.hidden = true;
     updateModalOpenClass();
   }
-  /* ---------- Trekkspill-skuffer (delt mekanikk) ----------
-     Animert åpning/lukking: høyden måles, settes eksplisitt og ryddes bort
-     igjen etterpå, så en skuff som vokser (tidsfeltene, en feilmelding) ikke
-     blir stående klippet. Brukes både av objektmenyens skuffer og av
-     konto-modalens tre — se docs/menus.md. */
-  const SUB_MS = 180;
-  function slideSub(sub, open) {
-    const h = sub.scrollHeight;
-    sub.style.transition = 'none';
-    sub.style.height = (open ? 0 : h) + 'px';
-    void sub.offsetHeight;
-    sub.style.transition = '';
-    sub.classList.toggle('is-closed', !open);
-    sub.style.height = (open ? h : 0) + 'px';
-    if (open) setTimeout(() => { if (!sub.classList.contains('is-closed')) sub.style.height = ''; }, SUB_MS);
+  /* ============================================================
+     NESTEDE MENYER (delt mekanikk) — docs/menus.md, «Nestede menyer»
+     ------------------------------------------------------------
+     En undermeny tar plassen til menyen den ble åpnet fra: hovedmenyen glir ut
+     til venstre mens undermenyen kommer inn fra høyre, og omvendt på vei
+     tilbake. Kontomenyen og objektmenyene bruker den samme mekanikken.
+
+     `createMenuNav` eier stabelen av menysider, glidningen, høyden og plassen
+     til panelet, rullingen og fokuset per nivå, piltastene og sveipet. Den vet
+     ikke hva sidene inneholder, og den har ingen egen Escape- eller
+     tilbakelytter: stigen (`closeTopLayer`) spør `back()`.
+
+       overlay, panel  flaten menyen står på
+       view            `.menu-nav` inne i panelet; sidene (`.menu-page`) er barna
+       page(id)        → elementet for siden (bygget nå, eller hentet fra HTML)
+       onChange(id, fra)  en ny side vises (før den måles)
+       onSettled()     glidningen er ferdig
+     ============================================================ */
+  const MENU_SLIDE_MS = 200;
+  const MENU_MARGIN = 10;         // luften mellom en popover og skjermkanten
+  const MENU_MULTITAP_MS = 300;   // Androids grense for dobbelttrykk
+  const MENU_MULTITAP_PX = 24;
+  const MENU_SWIPE_SLOP = 12;     // så langt før et drag tolkes som et sveip
+  const MENU_SWIPE_EDGE = 24;     // kanten hører til systemets egen tilbakegest
+  const MENU_SWIPE_COMMIT = 0.35; // andel av bredden som må til
+  const MENU_SWIPE_FLICK = 0.5;   // … eller så mange px/ms
+  // Det som eier et sideveis drag selv, eller der et drag betyr «merk teksten».
+  const MENU_SWIPE_IGNORE = 'input, select, textarea, code, .stepper, .toggle-switch, ' +
+    '.confirm-swipe, [role="slider"], [contenteditable]';
+
+  function createMenuNav({ overlay, panel, view, page, onChange, onSettled }) {
+    let stack = [];      // [{ id, el, scroll }], rot først
+    let slide = null;    // glidningen som pågår, eller null
+    let swipe = null;    // fingeren som er nede, eller null
+    let pinned = false;  // toppkanten er låst (sentrerte flater)
+
+    let press = null;    // siste trykk med mus eller finger: { x, y, t }
+    let burst = null;    // trykket som byttet side, og de som følger rett etter: { x, y, t, forward }
+
+    const top = () => stack[stack.length - 1] || null;
+    const bodyOf = (el) => el.querySelector('.menu-page-body') || el;
+    const heightOf = (el) => el.getBoundingClientRect().height;
+    const isFixed = () => getComputedStyle(panel).position === 'fixed';
+
+    function entryFor(id) {
+      const el = page(id);
+      el.hidden = true;
+      if (el.parentNode !== view) view.appendChild(el);
+      return { id, el, scroll: 0 };
+    }
+
+    /* ---- Plassen ----
+       Toppkanten står fast når høyden endrer seg, og flyttes bare så langt det
+       trengs for at panelet skal få plass. En popover plasseres med `top`; et
+       ark som sentreres av overlayet får toppkanten låst med en marg. */
+    function field() {
+      if (isFixed()) {
+        const safe = safeInsets();
+        return { fixed: true, top: safe.top + MENU_MARGIN, bottom: window.innerHeight - safe.bottom - MENU_MARGIN };
+      }
+      const r = overlay.getBoundingClientRect();
+      const cs = getComputedStyle(overlay);
+      return { fixed: false, top: r.top + parseFloat(cs.paddingTop), bottom: r.bottom - parseFloat(cs.paddingBottom) };
+    }
+    function placeAt(y, f) {
+      if (f.fixed) { panel.style.top = y + 'px'; return; }
+      pinned = true;
+      panel.style.alignSelf = 'start';
+      panel.style.marginTop = (y - f.top) + 'px';
+    }
+    // Der toppkanten havner når panelet er `h` høyt og helst skal bli stående på `y`.
+    function fitTop(y, h, f) {
+      return Math.max(f.top, Math.min(y, f.bottom - h));
+    }
+    function unpin() {
+      pinned = false;
+      panel.style.alignSelf = '';
+      panel.style.marginTop = '';
+    }
+    // Innhold som lander sent (en liste fra serveren) kan gjøre panelet høyere.
+    // Panelet måles bare mens menyen er åpen (`reset`).
+    const panelRO = new ResizeObserver(() => {
+      if (slide || overlay.hidden || !(pinned || isFixed())) return;
+      const r = panel.getBoundingClientRect();
+      const f = field();
+      const y = fitTop(r.top, r.height, f);
+      if (Math.abs(y - r.top) > 0.5) placeAt(y, f);
+    });
+
+    /* ---- Glidningen ----
+       `p` går fra 0 (der vi er) til 1 (dit vi skal). Sidene, høyden og
+       plassen regnes av det SAMME tallet, så flaten beveger seg som én — også
+       når det er fingeren som flytter den. */
+    function beginSlide(from, to, dir) {
+      // En åpningsanimasjon som ennå går, skalerer panelet: målene ville løyet.
+      panel.getAnimations().forEach((a) => a.finish());
+      const y0 = panel.getBoundingClientRect().top;
+      const h0 = heightOf(view);
+      from.scroll = bodyOf(from.el).scrollTop;
+      // Den nye siden alene i flaten gir høyden vi skal til.
+      from.el.style.position = 'absolute';
+      to.el.hidden = false;
+      const f = field();
+      const h1 = heightOf(view);
+      const y1 = fitTop(y0, heightOf(panel), f);
+      from.el.style.position = '';
+      from.el.style.height = h0 + 'px';
+      to.el.style.height = h1 + 'px';
+      view.classList.add('is-sliding');
+      bodyOf(from.el).scrollTop = from.scroll;
+      bodyOf(to.el).scrollTop = to.scroll;
+      slide = { from, to, dir, h0, h1, y0, y1, f, p: 0, raf: 0 };
+      paintSlide(0);
+    }
+    function paintSlide(p) {
+      const s = slide;
+      s.p = p;
+      s.from.el.style.transform = 'translateX(' + (-s.dir * p * 100) + '%)';
+      s.to.el.style.transform = 'translateX(' + (s.dir * (1 - p) * 100) + '%)';
+      view.style.height = (s.h0 + (s.h1 - s.h0) * p) + 'px';
+      placeAt(s.y0 + (s.y1 - s.y0) * p, s.f);
+    }
+    function runSlide(target) {
+      const s = slide;
+      s.target = target;
+      const p0 = s.p;
+      const ms = MENU_SLIDE_MS * Math.abs(target - p0);
+      if (!ms || prefersReducedMotion()) { endSlide(); return; }
+      let t0 = null;
+      const step = (t) => {
+        if (slide !== s) return;
+        if (t0 == null) t0 = t;
+        const k = Math.min(1, (t - t0) / ms);
+        if (k >= 1) { endSlide(); return; }
+        paintSlide(p0 + (target - p0) * (1 - Math.pow(1 - k, 3)));
+        s.raf = requestAnimationFrame(step);
+      };
+      s.raf = requestAnimationFrame(step);
+    }
+    // Still flaten der glidningen skulle ende. Uten et mål (et avbrutt sveip): tilbake.
+    function endSlide() {
+      const s = slide;
+      if (!s) return;
+      cancelAnimationFrame(s.raf);
+      paintSlide(s.target ? 1 : 0);
+      slide = null;
+      const shown = s.target ? s.to : s.from;
+      const gone = s.target ? s.from : s.to;
+      view.classList.remove('is-sliding');
+      view.style.height = '';
+      [s.from.el, s.to.el].forEach((el) => {
+        el.style.transform = '';
+        el.style.height = '';
+        el.inert = false;
+      });
+      const at = bodyOf(shown.el).scrollTop;
+      gone.el.hidden = true;
+      bodyOf(shown.el).scrollTop = at;
+      if (onSettled) onSettled();
+    }
+    // Avbryt det som pågår, og la menyen stå stille der den hører hjemme.
+    function settle() { swipe = null; endSlide(); }
+
+    function focusIn(el) {
+      const target = el.querySelector('[data-menu-focus]') || el;
+      target.focus({ preventScroll: true });
+    }
+    // Fokuset tilbake til raden undermenyen ble åpnet fra.
+    function focusOpener(entry, id) {
+      const row = entry.el.querySelector('[data-nav="' + id + '"]');
+      (row || entry.el).focus({ preventScroll: true });
+    }
+
+    // Bare siden man er på vei TIL, kan nås mens de to glir.
+    function reachOnly(entry, other) { other.el.inert = true; entry.el.inert = false; }
+
+    // Sidebyttet kom av et trykk: de neste på samme sted hører til den samme gesten.
+    function startBurst(forward) {
+      burst = press && performance.now() - press.t < 50 ? Object.assign({ forward }, press) : null;
+    }
+
+    function goTo(id) {
+      settle();
+      const from = top();
+      if (!from || from.id === id) return;
+      startBurst(true);
+      const to = entryFor(id);
+      stack.push(to);
+      if (onChange) onChange(id, from.id);
+      beginSlide(from, to, 1);
+      reachOnly(to, from);
+      focusIn(to.el);
+      runSlide(1);
+    }
+    // Ett nivå tilbake. false når hovedmenyen allerede står der.
+    function back() {
+      settle();
+      if (stack.length < 2) return false;
+      startBurst(false);
+      const from = stack.pop();
+      const to = top();
+      if (onChange) onChange(to.id, from.id);
+      beginSlide(from, to, -1);
+      reachOnly(to, from);
+      focusOpener(to, from.id);
+      runSlide(1);
+      return true;
+    }
+    // Vis en sti direkte, uten glidning: åpning, dyplenke, lukking.
+    function reset(ids) {
+      settle();
+      const before = top();
+      [...view.children].forEach((el) => { el.hidden = true; });
+      stack = [];                 // ingen av de gamle sidene er i bruk lenger
+      stack = ids.map(entryFor);
+      const now = top();
+      if (!now) { panelRO.unobserve(panel); return; }
+      panelRO.observe(panel);
+      if (onChange) onChange(now.id, before && before.id);
+      now.el.hidden = false;
+      bodyOf(now.el).scrollTop = 0;
+    }
+    /* Bytt ut en side som er bygget på nytt. Rullingen og fokuset følger med:
+       kontrollene kjennes igjen på `data-key`. */
+    function replace(id, el) {
+      const entry = stack.find((e) => e.id === id);
+      if (!entry || slide) return;
+      const old = entry.el;
+      const active = old.contains(document.activeElement) ? document.activeElement : null;
+      const keyed = active && active.closest('[data-key]');
+      const at = old.hidden ? entry.scroll : bodyOf(old).scrollTop;
+      el.hidden = old.hidden;
+      old.replaceWith(el);
+      entry.el = el;
+      bodyOf(el).scrollTop = at;
+      if (!active) return;
+      const again = keyed && el.querySelector('[data-key="' + CSS.escape(keyed.dataset.key) + '"]');
+      (again || el).focus({ preventScroll: true });
+    }
+
+    /* ---- Tastaturet ----
+       Opp og ned flytter mellom radene i menyen som vises, høyre åpner en
+       undermeny og venstre går tilbake. Et felt eier sine egne piltaster. */
+    panel.addEventListener('keydown', (ev) => {
+      const now = top();
+      if (!now || ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
+      if (ev.target.closest('input, select, textarea, [role="slider"]')) return;
+      if (ev.key === 'ArrowLeft') { if (back()) ev.preventDefault(); return; }
+      if (ev.key === 'ArrowRight') {
+        const row = ev.target.closest('[data-nav]');
+        if (row) { ev.preventDefault(); goTo(row.dataset.nav); }
+        return;
+      }
+      if (ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp') return;
+      const rows = [...now.el.querySelectorAll('.obj-menu-row, .resp-row')].filter((r) => r.offsetParent !== null);
+      const i = rows.indexOf(document.activeElement);
+      if (!rows.length || (i < 0 && ![now.el, panel].includes(document.activeElement))) return;
+      ev.preventDefault();
+      const next = ev.key === 'ArrowDown' ? i + 1 : (i < 0 ? rows.length : i) - 1;
+      rows[(next + rows.length) % rows.length].focus();
+    });
+
+    /* ---- Dobbelt- og trippeltrykk ----
+       Gjentatte trykk på samme sted skal ikke velge det som tilfeldigvis lander
+       under fingeren på den nye siden. Toppfeltet er unntaket på vei tilbake:
+       der er hvert trykk på pilen ett nivå. Tastaturet (`detail` 0) går fritt. */
+    view.addEventListener('click', (ev) => {
+      if (!ev.detail) return;
+      const now = { x: ev.clientX, y: ev.clientY, t: performance.now() };
+      const same = burst && now.t - burst.t < MENU_MULTITAP_MS &&
+        Math.hypot(now.x - burst.x, now.y - burst.y) < MENU_MULTITAP_PX;
+      press = now;
+      if (!same) { burst = null; return; }
+      burst.t = now.t;
+      if (ev.target === view) return;               // noe glir: lytteren under
+      if (!burst.forward && ev.target.closest('.menu-page-head, .modal-head')) return;
+      ev.stopPropagation();
+      ev.preventDefault();
+    }, true);
+    // Et trykk mellom sidene skal ikke ta fokuset fra siden som kommer inn.
+    view.addEventListener('mousedown', (ev) => { if (slide && ev.target === view) ev.preventDefault(); });
+
+    /* ---- Et trykk mens noe glir ----
+       Knappene som farer forbi, tar ikke imot trykk (styles.css), ellers ville
+       krysset på siden som kommer inn, tatt et raskt nytt trykk på tilbakepilen.
+       Trykket gjelder toppfeltet slik det blir stående, som et nytt Escape.
+       På vei INN er et trykk der pilen kommer, bare et dobbeltrykk på raden. */
+    view.addEventListener('click', (ev) => {
+      if (!slide || !slide.target || ev.target !== view) return;
+      const forward = slide.dir > 0;
+      settle();
+      const hit = document.elementFromPoint(ev.clientX, ev.clientY);
+      const b = hit && view.contains(hit) && hit.closest('.menu-page-head button, .modal-head button');
+      if (b && !(forward && b.matches('.menu-back'))) b.click();
+    });
+
+    /* ---- Sveip til høyre = tilbake ----
+       Bare fra fingeren, bare i en undermeny, og først når bevegelsen er
+       tydelig vannrett: en loddrett bevegelse er rulling og slippes med en
+       gang. Kanten av skjermen er systemets. */
+    view.addEventListener('pointerdown', (ev) => {
+      if (swipe) { if (slide) runSlide(0); swipe = null; return; }   // en finger til: ikke et sveip
+      if (ev.pointerType !== 'touch' || !ev.isPrimary || slide || stack.length < 2) return;
+      const safe = safeInsets();
+      if (ev.clientX < safe.left + MENU_SWIPE_EDGE ||
+        ev.clientX > window.innerWidth - safe.right - MENU_SWIPE_EDGE) return;
+      if (ev.target.closest(MENU_SWIPE_IGNORE) || !window.getSelection().isCollapsed) return;
+      swipe = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, on: false, trail: [] };
+    });
+    view.addEventListener('pointermove', (ev) => {
+      const s = swipe;
+      if (!s || ev.pointerId !== s.id) return;
+      const dx = ev.clientX - s.x;
+      const dy = Math.abs(ev.clientY - s.y);
+      if (!s.on) {
+        if (dy > MENU_SWIPE_SLOP || dx < -MENU_SWIPE_SLOP) { swipe = null; return; }
+        if (dx < MENU_SWIPE_SLOP || dx < 1.5 * dy) return;
+        s.on = true;
+        s.x = ev.clientX;                                   // ingen hopp når den tar tak
+        s.width = view.getBoundingClientRect().width;
+        try { view.setPointerCapture(s.id); } catch (e) { /* fingeren er alt oppe */ }
+        beginSlide(top(), stack[stack.length - 2], -1);
+        reachOnly(slide.from, slide.to);
+        return;
+      }
+      s.trail.push({ x: ev.clientX, t: ev.timeStamp });
+      while (s.trail.length > 2 && ev.timeStamp - s.trail[0].t > 80) s.trail.shift();
+      paintSlide(Math.max(0, Math.min(1, dx / s.width)));
+    });
+    const endSwipe = (ev) => {
+      const s = swipe;
+      if (!s || ev.pointerId !== s.id) return;
+      swipe = null;
+      if (!s.on) return;
+      // Klikket nettleseren kan sende etter et sveip, hører ikke til noen rad.
+      const eat = (e) => { e.stopPropagation(); e.preventDefault(); };
+      view.addEventListener('click', eat, { capture: true, once: true });
+      setTimeout(() => view.removeEventListener('click', eat, true), 50);
+      const a = s.trail[0], b = s.trail[s.trail.length - 1];
+      const speed = a && b.t > a.t && ev.timeStamp - b.t < 80 ? (b.x - a.x) / (b.t - a.t) : 0;
+      const commit = ev.type === 'pointerup' && speed > -MENU_SWIPE_FLICK &&
+        (slide.p > MENU_SWIPE_COMMIT || speed > MENU_SWIPE_FLICK);
+      if (commit) {
+        const from = stack.pop();
+        if (onChange) onChange(top().id, from.id);
+        reachOnly(top(), from);
+        focusOpener(top(), from.id);
+      }
+      runSlide(commit ? 1 : 0);
+    };
+    view.addEventListener('pointerup', endSwipe);
+    view.addEventListener('pointercancel', endSwipe);
+
+    return {
+      goTo, back, reset, replace, settle, unpin,
+      current: () => (top() ? top().id : null),
+      has: (id) => stack.some((e) => e.id === id),
+      busy: () => !!slide,
+    };
   }
 
-  /* ---------- Konto-modalens trekkspill ----------
-     Modalen er delt i tre skuffer — kontoopplysninger, tips og logg ut/slett
-     konto — med invitasjons-innboksen og språkraden utenfor. Kun ÉN skuff er
-     åpen om gangen: å åpne en ny lukker den forrige.
-
-     En LUKKET skuff får `inert`. Uten det ville Tab gått rett gjennom feltene i
-     den: høyden er 0 og innholdet usynlig, men elementene er fortsatt
-     fokuserbare (`focusablesIn`). `inert` tar dem ut av både tabbrekkefølgen og
-     skjermleserens tre, uten å røre høyde-animasjonen. */
-  const accHeads = [].slice.call(document.querySelectorAll('#account-acc .menu-acc-head'));
-  function setAccordionOpen(key) {
-    /* «Enheter og økter» er den ene skuffen som spør SERVEREN når den åpnes:
-       listene er ferskvare, og de skal ikke hentes for enhver som bare åpner
-       konto-modalen. `devicesOpen` gjør dessuten at hver synk-runde holder en
-       ÅPEN liste i takt (`refreshOpenDevices`) uten å røre en lukket. */
-    devicesOpen = key === 'devices';
-    if (devicesOpen) { paintDevices(); loadDevices(); }
-    aiOpen = key === 'ai';
-    if (aiOpen) { paintAi(); loadAi(); }
-    accHeads.forEach((head) => {
-      const sub = document.getElementById(head.getAttribute('aria-controls'));
-      if (!sub) return;
-      const want = head.dataset.accHead === key;
-      const isOpen = !sub.classList.contains('is-closed');
-      if (want !== isOpen) slideSub(sub, want);
-      head.setAttribute('aria-expanded', want ? 'true' : 'false');
-      if (want) sub.removeAttribute('inert');
-      else sub.setAttribute('inert', '');
-    });
+  /* ---------- Byggeklossene i menyene ----------
+     Toppfeltet i en undermeny: tilbake, tittel og lukk. `subtitle` er hva menyen
+     gjelder, når det ikke går fram av tittelen. */
+  function menuPageHead({ title, subtitle, onBack, onClose }) {
+    const head = document.createElement('header');
+    head.className = 'menu-page-head';
+    const button = (key, icon, label, onClick) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'icon-btn menu-' + key;
+      b.dataset.key = key;
+      b.innerHTML = icon;
+      b.title = label;
+      b.setAttribute('aria-label', label);
+      b.addEventListener('click', onClick);
+      return b;
+    };
+    const text = document.createElement('div');
+    text.className = 'menu-page-title';
+    const h = document.createElement('h2');
+    h.textContent = title;
+    text.appendChild(h);
+    if (subtitle) {
+      const s = document.createElement('span');
+      s.className = 'menu-page-subtitle';
+      s.textContent = subtitle;
+      text.appendChild(s);
+    }
+    head.append(button('back', ICONS.arrowLeft, tr('common.back'), onBack), text,
+      button('close', ICONS.xmark, tr('common.close'), onClose));
+    return head;
   }
-  accHeads.forEach((head) => {
-    head.addEventListener('click', () => {
-      const open = head.getAttribute('aria-expanded') === 'true';
-      setAccordionOpen(open ? null : head.dataset.accHead);
-    });
+  // En menyside kan ta fokus selv, og leses da opp med navnet sitt.
+  function labelMenuPage(el, label) {
+    el.setAttribute('role', 'group');
+    el.setAttribute('aria-label', label);
+    el.tabIndex = -1;
+  }
+  /* Én menyrad: ikon, etikett og eventuelt en verdi, en teller, et hint og en
+     vinkel. `nav` er siden raden åpner, og er det ENESTE som gir vinkelen: en
+     direkte handling har den aldri. `key` er radens faste navn i DOM-en. */
+  function menuRow(icon, label, onClick, opts) {
+    opts = opts || {};
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'obj-menu-row' + (opts.danger ? ' is-danger' : '');
+    if (opts.role) b.setAttribute('role', opts.role);
+    if (opts.nav) {
+      b.dataset.nav = opts.nav;
+      b.setAttribute('aria-haspopup', 'true');
+    }
+    if (opts.key || opts.nav) b.dataset.key = opts.key || opts.nav;
+    const part = (cls, text) => {
+      const s = document.createElement('span');
+      s.className = cls;
+      s.textContent = text;
+      // Mellomrommet skiller delene i navnet skjermleseren leser.
+      b.append(' ', s);
+      return s;
+    };
+    const ic = document.createElement('span');
+    ic.className = 'obj-menu-icon';
+    ic.setAttribute('aria-hidden', 'true');
+    ic.innerHTML = icon || '';
+    b.appendChild(ic);
+    part('obj-menu-label', label);
+    if (opts.value != null) part('obj-menu-value', opts.value);
+    // Telleren står INNE i raden, etter etiketten — den endrer ikke radhøyden.
+    if (opts.count) part('obj-menu-count', String(opts.count));
+    if (opts.nav) {
+      const chev = part('obj-menu-chev', '');
+      chev.setAttribute('aria-hidden', 'true');
+      chev.innerHTML = ICONS.chevron;
+    }
+    /* Hintet er en FORKLARING på en egen linje under etiketten, og gjør raden
+       to linjer høy. Det er forbeholdt rader der handlingen trenger en setning
+       for å forstås (låsen); et tall eller en gjentakelse av etiketten hører
+       ikke hjemme her. */
+    if (opts.hint) part('obj-menu-hint', opts.hint);
+    b.addEventListener('click', onClick);
+    return b;
+  }
+
+  /* ---------- Kontomenyen ----------
+     Sidene ligger i index.html; tabellen under gir dem tittel, ikon, verdi og
+     plass. En ny undermeny er én `.menu-page` der og én linje her. */
+  const accountNavView = document.getElementById('account-nav');
+  const ACCOUNT_PAGES = [
+    { id: 'profile', label: 'account.profile', icon: ICONS.profile },
+    { id: 'security', label: 'account.security', icon: ICONS.key },
+    { id: 'display', label: 'display.section', icon: ICONS.display,
+      value: () => (DISPLAY.canScale ? tr('display.scaleValue', { n: DISPLAY.scale() }) : '') },
+    { id: 'notifications', label: 'notif.title', icon: ICONS.bell },
+    { id: 'ai', label: 'ai.section', icon: ICONS.assistant },
+    { id: 'tips', label: 'account.tips', icon: ICONS.lightbulb },
+    { id: 'trash', label: 'trash.title', icon: ICONS.trash, value: () => trashRetentionShort() },
+    { id: 'ai-connect', parent: 'ai', label: 'ai.connect', icon: ICONS.link },
+    { id: 'ai-grants', parent: 'ai', label: 'ai.grants', icon: ICONS.assistant,
+      value: () => (aiGrants ? String(aiGrants.length) : '') },
+    { id: 'ai-prefs', parent: 'ai', label: 'ai.prefs', icon: ICONS.folder },
+    { id: 'ai-activity', parent: 'ai', label: 'ai.activity', icon: ICONS.history },
+  ];
+  const ACCOUNT_ROWS = { root: 'account-rows', ai: 'account-ai-rows' };   // der radene til en side står
+  const accountPageEl = (id) => accountNavView.querySelector('[data-page="' + id + '"]');
+  const accountNav = createMenuNav({
+    overlay: accountModal,
+    panel: accountModal.querySelector('.modal'),
+    view: accountNavView,
+    page: accountPageEl,
+    onChange: accountPageChanged,
   });
+  ACCOUNT_PAGES.forEach((p) => {
+    const el = accountPageEl(p.id);
+    el.prepend(menuPageHead({ title: tr(p.label), onBack: () => accountNav.back(), onClose: closeAccount }));
+    labelMenuPage(el, tr(p.label));
+    const row = menuRow(p.icon, tr(p.label), () => accountNav.goTo(p.id),
+      { nav: p.id, value: p.value ? '' : null });
+    p.valueEl = row.querySelector('.obj-menu-value');
+    document.getElementById(ACCOUNT_ROWS[p.parent || 'root']).appendChild(row);
+  });
+  labelMenuPage(accountPageEl('root'), tr('account.title'));
+  const logoutRow = menuRow(ICONS.logout, tr('account.logout'), () => {});
+  logoutRow.id = 'logout-btn';
+  document.getElementById('account-exit').appendChild(logoutRow);
+  // Direkte inn i varselinnstillingene, som bor i varselpanelet.
+  document.getElementById('account-notif-rows').appendChild(
+    menuRow(ICONS.bell, tr('notif.settings'), () => openNotifModal({ settings: true })));
 
+  // Verdiene i radene («100 %», «30 dager») leses av det som gjelder nå.
+  function paintAccountValues() {
+    if (accountModal.hidden) return;
+    ACCOUNT_PAGES.forEach((p) => { if (p.valueEl) p.valueEl.textContent = p.value(); });
+  }
+  /* To av menyene spør SERVEREN når man går inn i dem: enhetslistene og
+     KI-assistentene er ferskvare, og skal ikke hentes for enhver som bare åpner
+     kontomenyen. `devicesOpen` gjør dessuten at hver synk-runde holder en liste
+     som VISES i takt (`refreshOpenDevices`). */
+  const DEVICE_PAGES = ['security', 'notifications'];
+  function accountPageChanged(id) {
+    const hadAi = aiOpen;
+    devicesOpen = DEVICE_PAGES.includes(id);
+    if (devicesOpen) { paintDevices(); loadDevices(); }
+    aiOpen = accountNav.has('ai');
+    if (aiOpen && !hadAi) { paintAi(); loadAi(); }
+    paintAccountValues();
+  }
+
+  // Menyen starter alltid i hovedmenyen. `section` er en undermeny noe annet i
+  // appen peker rett på (varselpanelets «Vis enheter»); tilbake derfra går opp.
   function openAccount(section) {
     paintAccountForms(true);
-    // Nullstill FØR modalen vises: en `display:none`-flate animerer ikke, så
-    // skuffene er lukket allerede i det modalen kommer opp. Menyen skal starte
-    // sammenslått hver gang — det er hele poenget med å dele den opp. Unntaket
-    // er når noen ÅPNER en bestemt skuff (varselpanelets «Vis enheter»): da er
-    // skuffen målet, ikke modalen.
-    setAccordionOpen(section || null);
+    accountNav.unpin();
     accountModal.hidden = false;
+    const path = [];
+    for (let id = section; id; id = (ACCOUNT_PAGES.find((p) => p.id === id) || {}).parent) path.unshift(id);
+    accountNav.reset(['root', ...path]);
     updateModalOpenClass();
   }
   function closeAccount() {
     accountModal.hidden = true;
+    accountNav.reset([]);
+    devicesOpen = false;
+    aiOpen = false;
     updateModalOpenClass();
   }
   navCrumbBtn.addEventListener('click', openNavModal);
@@ -11822,6 +12291,9 @@
     panel.style.top = Math.max(safe.top + 10, Math.min(r.top, maxY)) + 'px';
   }
   function repositionOpenPopovers() {
+    // De nestede menyenes låste toppkant hører også til det gamle viewportet.
+    accountNav.settle(); accountNav.unpin();
+    objMenuNav.settle(); objMenuNav.unpin();
     [[respSwitcherOverlay, respSwitcherPanel], [timeSwitcherOverlay, timeSwitcherPanel],
       [objMenuOverlay, objMenuPanel],
       [document.getElementById('notif-snooze-switcher'), document.getElementById('notif-snooze-panel')],
@@ -11872,7 +12344,6 @@
     stampContent(obj);
     refreshCard(live.card || findCard(target.card.id) || target.card);
     save();
-    repaintObjMenu(); // objektmenyen kan stå åpen på samme objekt
   }
   function openResponsible(target, shareRoot, rType, anchorBtn) {
     respSwitcherPanel.innerHTML = '';
@@ -12804,6 +13275,7 @@
   let notifJustRead = null;       // id-ene ÅPNINGEN merket lest — se `notifIsNew`
   let notifSnoozeFor = null;      // id-en som har utsett-valgene utfoldet
   let notifSettings = false;      // står panelet på preferansene?
+  let notifSettingsOnly = false;  // … og ble det åpnet rett dit?
   let notifSig = null;            // signaturen som er tegnet nå
   let notifTimer = null;          // vekking når et utsatt varsel forfaller
 
@@ -12952,7 +13424,7 @@
        fordi ingen løkke over en tilstand andre kan endre skal være det. */
     el.addEventListener('click', () => {
       clearNotifToasts();
-      for (let i = 0; i < 8 && closeTopLayer(false); i++) { /* tøm stigen */ }
+      for (let i = 0; i < 8 && closeTopLayer(false, true); i++) { /* tøm stigen */ }
       openNotifModal({ focusId: row.id });
     });
     /* Sveip til høyre lukker, som for den vanlige toasten — samme motor, bare
@@ -13406,7 +13878,7 @@
     sec.append(head, note);
     /* … og fra og med nå er tallet en INNGANG, ikke bare en opplysning:
        «hvilke andre?» er det naturlige neste spørsmålet, og svaret ligger i
-       konto-modalens «Enheter og økter» — det ene stedet begge listene bor
+       kontomenyens «Varsler» — det ene stedet begge listene bor
        (docs/accounts.md). */
     if (på && notifPushDevices > 0) {
       const åpne = document.createElement('button');
@@ -13554,9 +14026,19 @@
   function openNotifModal(opts) {
     const focusId = opts && opts.focusId;
     notifSig = null;
-    notifSettings = false;
+    notifSettingsOnly = !!(opts && opts.settings);
+    notifSettings = notifSettingsOnly;
     notifSnoozeFor = null;
     notifModal.hidden = false;
+    // Rett til innstillingene (fra kontomenyen): varslene vises ikke, så de er
+    // heller ikke lest, og tilbake går dit man kom fra.
+    if (notifSettingsOnly) {
+      notifJustRead = new Set();
+      refreshNotifModal(true);
+      refreshNotifChannelState();
+      updateModalOpenClass();
+      return;
+    }
     /* ÅPNINGEN MARKERER LEST — men bare det som faktisk sto der da modalen ble
        åpnet. Grensen er et sett av ID-er, ikke et tidspunkt: et varsel som
        ankommer (eller et utsatt som forfaller) mens modalen står åpen skal
@@ -15099,7 +15581,7 @@
     // Appen er kanskje ikke innlogget og synket ennå (kaldstart fra et varsel).
     // Da parkeres pekeren og tas når doc-et er inne.
     if (!authUser || !lastMy) { notifPendingTarget = { type: objType, id: objId }; return; }
-    closeTopLayer(false);
+    closeTopLayer(false, true);
     navigateToObject({ type: objType, id: objId });
   }
   function flushNotifPendingTarget() {
@@ -15279,6 +15761,7 @@
   }
   if (notifBackBtn) {
     notifBackBtn.addEventListener('click', () => {
+      if (notifSettingsOnly) { closeNotifModal(); return; }
       notifSettings = false;
       refreshNotifModal(true);
       // Fokus tilbake dit man kom fra: knappen som førte inn hit.
@@ -15323,16 +15806,16 @@
 
      FORM: popover forankret i menyknappen på desktop, sentrert ark på mobil —
      samme `.switcher-*`-skall som ansvarlig-velgeren og tids-popoveren, så det
-     finnes bare ÉN popover-mekanikk i appen. «Flytt», «Ansvarlig» og «Tidsplan»
-     er undermenyer i et TREKKSPILL: å åpne én lukker den andre, med animert
-     høyde, så menyen aldri blir lengre enn skjermen.
+     finnes bare ÉN popover-mekanikk i appen. «Ansvarlig», «Tidsplan» og «Flytt»
+     er undermenyer som tar plassen til hovedmenyen (`createMenuNav`).
 
      Menyen slår alltid opp det LEVENDE objektet på id, så den tåler en
      synk-rebuild mens den står åpen; ankeret finnes igjen på nytt etter en
      rendring (`objMenuAnchor`). */
   const objMenuOverlay = document.getElementById('obj-menu');
   const objMenuPanel = document.getElementById('obj-menu-panel');
-  let objMenuCtx = null;    // { spec, sub } mens menyen er åpen
+  const objMenuNavView = document.getElementById('obj-menu-nav');
+  let objMenuCtx = null;    // { spec } mens menyen er åpen
   let objMenuReturn = null; // knappen fokus skal tilbake til ved lukking
 
   // Det levende state-objektet + containeren det ligger i, slått opp på id.
@@ -15423,7 +15906,8 @@
     if (!objMenuCtx) return;
     markObjMenuAnchor(false);
     objMenuOverlay.hidden = true;
-    objMenuPanel.innerHTML = '';
+    objMenuNav.reset([]);
+    objMenuNavView.innerHTML = '';
     objMenuCtx = null;
     objMenuReturn = null;
     updateModalOpenClass();
@@ -15433,11 +15917,9 @@
   // markeringen som følger med, så knappen ikke ser «kald» ut under sin egen
   // popover. Ryddes ved lukking, også når en rendring har byttet ut noden.
   function markObjMenuAnchor(on) {
-    const btn = (objMenuCtx && objMenuAnchor(objMenuCtx.spec)) || objMenuReturn;
+    const btn = objMenuReturn && objMenuReturn.isConnected ? objMenuReturn
+      : objMenuCtx && objMenuAnchor(objMenuCtx.spec);
     if (btn) btn.setAttribute('aria-expanded', on ? 'true' : 'false');
-    if (btn && btn !== objMenuReturn && objMenuReturn) {
-      objMenuReturn.setAttribute('aria-expanded', on ? 'true' : 'false');
-    }
   }
   // Lukk menyen og kjør handlingen ETTERPÅ. Fokusfellen gir fokus tilbake til
   // menyknappen i en mikrotask (MutationObserver på `hidden`); en handling som
@@ -15445,162 +15927,197 @@
   // fratatt det i samme øyeblikk, og navnefeltet lukket seg på blur.
   function closeObjMenuThen(fn) { closeObjMenu(); setTimeout(fn, 0); }
 
-  // Bygg radene på nytt uten å lukke (etter lås/ansvar/sortering). Den åpne
-  // trekkspill-fanen beholdes.
-  function repaintObjMenu() {
-    if (!objMenuCtx) return;
-    const spec = objMenuCtx.spec;
-    const sub = objMenuCtx.sub;
-    const btn = objMenuAnchor(spec) || objMenuReturn;
-    if (!objMenuLive(spec.kind, spec.id)) { closeObjMenu(); return; }
-    objMenuReturn = btn && btn.isConnected ? btn : objMenuReturn;
-    paintObjMenu(spec, sub, false);
-    markObjMenuAnchor(true);
-  }
-
-  /* ---------- Byggeklosser ---------- */
-  function objMenuRow(icon, label, onClick, opts) {
-    opts = opts || {};
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'obj-menu-row' + (opts.danger ? ' is-danger' : '');
-    b.setAttribute('role', 'menuitem');
-    const ic = document.createElement('span');
-    ic.className = 'obj-menu-icon';
-    ic.setAttribute('aria-hidden', 'true');
-    ic.innerHTML = icon || '';
-    const tx = document.createElement('span');
-    tx.className = 'obj-menu-label';
-    tx.textContent = label;
-    b.append(ic, tx);
-    // Telleren står INNE i raden, etter etiketten — den endrer ikke radhøyden.
-    if (opts.count) {
-      const c = document.createElement('span');
-      c.className = 'obj-menu-count';
-      c.textContent = String(opts.count);
-      b.appendChild(c);
-    }
-    /* Hintet er en FORKLARING på en egen linje under etiketten, og gjør raden
-       to linjer høy. Det er forbeholdt rader der handlingen trenger en setning
-       for å forstås (låsen); et tall eller en gjentakelse av etiketten hører
-       ikke hjemme her. */
-    if (opts.hint) {
-      const h = document.createElement('span');
-      h.className = 'obj-menu-hint';
-      h.textContent = opts.hint;
-      b.appendChild(h);
-    }
-    b.addEventListener('click', onClick);
-    return b;
-  }
-  // Trekkspill-fane: overskriftsrad + skuff. Kun ÉN skuff er åpen om gangen —
-  // å åpne en ny lukker den forrige (begge animert). Selve høyde-animasjonen er
-  // felles med konto-modalens skuffer (`slideSub`).
-  function objMenuAccordion(key, icon, label, buildBody, openNow) {
-    const wrap = document.createElement('div');
-    wrap.className = 'obj-menu-group';
-    const head = objMenuRow(icon, label, () => toggleObjSub(key), {});
-    head.classList.add('obj-menu-toggle');
-    head.setAttribute('aria-expanded', openNow ? 'true' : 'false');
-    const chev = document.createElement('span');
-    chev.className = 'obj-menu-chev';
-    chev.setAttribute('aria-hidden', 'true');
-    chev.innerHTML = ICONS.chevron;
-    head.appendChild(chev);
-    const sub = document.createElement('div');
-    sub.className = 'obj-menu-sub';
-    sub.dataset.sub = key;
-    sub.appendChild(buildBody());
-    if (!openNow) { sub.style.height = '0px'; sub.classList.add('is-closed'); }
-    wrap.append(head, sub);
-    return wrap;
-  }
-  function toggleObjSub(key) {
-    if (!objMenuCtx) return;
-    const next = objMenuCtx.sub === key ? null : key;
-    objMenuPanel.querySelectorAll('.obj-menu-sub').forEach((sub) => {
-      const want = sub.dataset.sub === next;
-      const isOpen = !sub.classList.contains('is-closed');
-      if (want !== isOpen) slideSub(sub, want);
-      const head = sub.previousElementSibling;
-      if (head) head.setAttribute('aria-expanded', want ? 'true' : 'false');
-    });
-    objMenuCtx.sub = next;
-    // Panelet endrer høyde → forankringen på desktop må følge med.
-    if (objMenuIsPopover()) {
-      setTimeout(() => {
-        const a = objMenuAnchor(objMenuCtx ? objMenuCtx.spec : {}) || objMenuReturn;
-        if (objMenuCtx && a && a.isConnected) positionSwitcherPanel(objMenuPanel, a);
-      }, SUB_MS);
-    }
-  }
   function objMenuIsPopover() { return window.matchMedia('(min-width: 561px)').matches; }
 
-  /* ---------- Ansvarlig-skuffen (delt kontekst) ---------- */
-  // Samme rader som ansvarlig-velgeren, men INNE i menyen — en popover oppå en
-  // popover ville lagt to lag over hverandre på samme knapp.
-  function buildRespRows(target, shareRoot, rType) {
-    const wrap = document.createElement('div');
-    wrap.className = 'obj-menu-resp';
-    const key = rootKey(rType, shareRoot.id);
-    const paint = (group) => {
-      const live = liveTarget(target);
-      const cur = ((live || target).obj.responsible) || null;
-      wrap.innerHTML = '';
-      const mkRow = (person, index, isNone) => {
-        const row = document.createElement('button');
-        row.type = 'button';
-        row.className = 'resp-row' + (isNone ? ' resp-row-clear' : '');
-        row.setAttribute('role', 'menuitemradio');
-        const active = isNone ? !cur : cur === person.id;
-        row.setAttribute('aria-checked', active ? 'true' : 'false');
-        row.classList.toggle('active', active);
-        if (isNone) {
-          row.innerHTML = '<span class="resp-avatar resp-avatar-none">' + ICONS.handRaise + '</span>';
-        } else {
-          row.appendChild(respAvatar(person, index));
-        }
-        const nm = document.createElement('span');
-        nm.className = 'resp-row-name';
-        nm.textContent = isNone ? tr('resp.none') : person.name;
-        row.appendChild(nm);
-        row.addEventListener('click', () => {
-          setResponsible(target, isNone ? null : person.id);
-          paint(shareGroupCache.get(key) || group);
-        });
-        return row;
-      };
-      wrap.appendChild(mkRow(null, -1, true));
-      group.people.forEach((p, i) => wrap.appendChild(mkRow(p, i, false)));
-      if (!group.people.length) {
-        const p = document.createElement('p');
-        p.className = 'uni-empty';
-        p.textContent = tr('share.noMembers');
-        wrap.appendChild(p);
-      }
-    };
-    const cached = shareGroupCache.get(key);
-    if (cached) paint(cached);
-    else wrap.innerHTML = '<p class="uni-empty">' + tr('share.loadingMembers') + '</p>';
-    fetchShareGroup(rType, shareRoot.id).then((g) => {
-      shareGroupCache.set(key, g);
-      if (wrap.isConnected) paint(g);
-    }).catch(() => { /* behold det som står */ });
-    return wrap;
+  /* ---------- Undermenyene ----------
+     Hvilke undermenyer objektet har NÅ, med verdien hovedmenyen viser. Både
+     radene og sidene bygges herfra, så en rad kan aldri peke på en side som
+     ikke finnes — og mister man tilgangen mens siden står åpen, vet
+     `refreshObjMenu` det. Rettighetene er de samme som ellers i appen. */
+  function objMenuSubs(spec) {
+    const { kind, id } = spec;
+    const obj = objMenuLive(kind, id);
+    const subs = [];
+    const getT = () => liveTarget({ kind: kind, obj: { id: id } });
+    const target = kind === 'card' || kind === 'item' || kind === 'category' ? getT() : null;
+
+    /* Ansvarlig: bare i en delt kontekst. Frosset (låst for meg) liste → ingen
+       rad: serveren avviser innholds-endringen, og en optimistisk visning ville
+       bare blitt rullet tilbake ved neste synk. */
+    const shareRoot = target ? shareRootFor(target.card) : null;
+    if (shareRoot && shareRoot._shared && !frozen(target.card)) {
+      ensureShareGroup('group', shareRoot.id);
+      subs.push({
+        id: 'resp', icon: ICONS.handRaise, label: tr('menu.responsible'),
+        value: responsibleName(target.obj, shareRoot),
+        body: () => buildRespRows(target, shareRoot),
+        enter: () => loadRespRows(shareRoot),
+      });
+    }
+    // Tidsplan: hele tids-editoren, med påminnelsene.
+    if (target) {
+      subs.push({
+        id: 'time', icon: ICONS.calendar, label: tr('menu.schedule'),
+        value: scheduleSummary(target),
+        body: () => buildTimeEditor(getT),
+        stamp: () => timeEditorStamp(getT()),
+      });
+    }
+    /* Flytt — tastaturflyttingens knapper, for dem som ikke kan eller vil bruke
+       dra-og-slipp. `spec.move` er objektets egen flytting (oppskriftens linjer
+       og grupper); ellers tastaturflyttingen. */
+    if (spec.move || canReorderObj(kind, obj, objMenuCont(kind, obj))) {
+      subs.push({
+        id: 'move', icon: ICONS.moveArrows, label: tr('menu.move'),
+        body: () => buildMoveRows(kind, id),
+      });
+    }
+    return subs;
+  }
+  function responsibleName(obj, shareRoot) {
+    if (!obj.responsible) return tr('menu.none');
+    const group = shareGroupCache.get(rootKey('group', shareRoot.id));
+    const hit = group && group.byId.get(obj.responsible);
+    return hit ? hit.person.name : '';
+  }
+  /* Tidsplanen i to–tre ord. Med både start og frist sier dagene mest; med bare
+     den ene må det stå HVILKEN av dem det er. Tidene er de som GJELDER, også
+     når listen eller kategorien styrer dem. */
+  function scheduleSummary(t) {
+    const start = effectiveTime(t.card, t.obj, 'start').value;
+    const due = effectiveTime(t.card, t.obj, 'due').value;
+    const upper = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+    if (start && due) {
+      const from = fmtTimeRelDay(timeDatePart(start));
+      const to = fmtTimeRelDay(timeDatePart(due));
+      if (from === to) return upper(from);
+      // Med årstall blir perioden for lang for raden: da står fristen alene.
+      const thisYear = [start, due].every((v) => [-1, 0, 1].some((n) => timeDatePart(v) === dayOffsetStr(undefined, n)) ||
+        Number(timeDatePart(v).slice(0, 4)) === new Date().getFullYear());
+      if (thisYear) return upper(from + ' – ' + to);
+      return tr('menu.scheduleDue', { time: to });
+    }
+    if (due) return tr('menu.scheduleDue', { time: fmtTimeRelDay(due) });
+    if (start) return tr('menu.scheduleStart', { time: fmtTimeRelDay(start) });
+    const n = remindersFor(t.kind, t.obj.id).length;
+    return n ? countWord('reminder', n) : tr('menu.none');
   }
 
-  /* ---------- Selve menyen ---------- */
-  function paintObjMenu(spec, openSub, focusFirst) {
+  // Samme rader som ansvarlig-velgeren, men INNE i menyen. Et valg går tilbake
+  // til hovedmenyen, der navnet står i raden.
+  function buildRespRows(target, shareRoot) {
+    const wrap = document.createElement('div');
+    wrap.className = 'obj-menu-resp';
+    wrap.setAttribute('role', 'menu');
+    wrap.setAttribute('aria-label', tr('menu.responsible'));
+    const group = shareGroupCache.get(rootKey('group', shareRoot.id));
+    const note = (text) => {
+      const p = document.createElement('p');
+      p.className = 'uni-empty';
+      p.textContent = text;
+      wrap.appendChild(p);
+    };
+    if (!group) {
+      note(tr(objMenuCtx.respFailed ? 'share.membersFailed' : 'share.loadingMembers'));
+      return wrap;
+    }
+    const cur = target.obj.responsible || null;
+    const addRow = (person, index) => {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'resp-row' + (person ? '' : ' resp-row-clear');
+      row.setAttribute('role', 'menuitemradio');
+      const active = (person ? person.id : null) === cur;
+      row.setAttribute('aria-checked', active ? 'true' : 'false');
+      row.classList.toggle('active', active);
+      if (active) row.dataset.menuFocus = '';
+      row.dataset.key = 'person:' + (person ? person.id : '');
+      if (person) row.appendChild(respAvatar(person, index));
+      else row.innerHTML = '<span class="resp-avatar resp-avatar-none">' + ICONS.handRaise + '</span>';
+      const nm = document.createElement('span');
+      nm.className = 'resp-row-name';
+      nm.textContent = person ? person.name : tr('resp.none');
+      row.appendChild(nm);
+      row.addEventListener('click', () => {
+        setResponsible(target, person ? person.id : null);
+        objMenuNav.back();
+      });
+      wrap.appendChild(row);
+    };
+    addRow(null, -1);
+    group.people.forEach(addRow);
+    if (!group.people.length) note(tr('share.noMembers'));
+    return wrap;
+  }
+  // Medlemmene kan ha endret seg siden forrige gang: hent dem når menyen åpnes.
+  function loadRespRows(shareRoot) {
+    const epoch = shareGroupEpoch;
+    const ctx = objMenuCtx;
+    fetchShareGroup('group', shareRoot.id).then((g) => {
+      if (epoch === shareGroupEpoch) shareGroupCache.set(rootKey('group', shareRoot.id), g);
+    }).catch(() => { ctx.respFailed = true; }).then(refreshObjMenu);
+  }
+
+  /* «Flytt opp/ned» lar menyen stå, med fokus på den samme knappen, så flere
+     hakk kan tas etter hverandre. «Flytt til …» åpner velger-modalen; lukkes
+     den uten et valg, kommer man tilbake hit. */
+  function buildMoveRows(kind, id) {
+    const box = document.createElement('div');
+    box.className = 'obj-menu-list obj-menu-movebox';
+    box.setAttribute('role', 'menu');
+    box.setAttribute('aria-label', tr('menu.move'));
+    const step = (dir, icon, label) => {
+      const row = menuRow(icon, label, () => {
+        const move = objMenuCtx.spec.move;
+        if (move) move(dir);
+        else keyboardReorder(kind, id, dir);
+        refreshObjMenu();
+        const again = objMenuNavView.querySelector('[data-move="' + dir + '"]');
+        if (again) again.focus({ preventScroll: true });
+      }, { role: 'menuitem', key: 'move:' + dir });
+      row.dataset.move = String(dir);
+      return row;
+    };
+    const up = step(-1, ICONS.arrowUp, tr('menu.moveUp'));
+    up.dataset.menuFocus = '';
+    box.append(up, step(1, ICONS.arrowDown, tr('menu.moveDown')));
+    if (kind === 'card' || kind === 'item' || kind === 'group' || kind === 'recipe' || kind === 'recipeChapter') {
+      box.appendChild(menuRow(ICONS.folder, tr('menu.moveTo'), () => {
+        const { spec } = objMenuCtx;
+        const btn = objMenuReturn;
+        closeObjMenuThen(() => {
+          keyboardMoveTo(kind, id);
+          if (!placeModal.hidden) placeCancel = () => openObjMenu(spec, objMenuAnchor(spec) || btn, 'move');
+        });
+      }, { role: 'menuitem', key: 'moveTo' }));
+    }
+    return box;
+  }
+
+  // Alt tids-editoren viser som noen ANDRE kan endre. `lock` er om den kan brukes.
+  function timeEditorStamp(t) {
+    if (!t) return { lock: '', all: '' };
+    const { obj, card } = t;
+    const ctrl = t.kind === 'item' ? timeController(obj, card) : null;
+    const cat = t.kind === 'item' && obj.cat ? catOf(card, obj.cat) : null;
+    const times = (o) => (o ? [o.start || null, o.due || null, !!o.lockTimes, o.title || o.text || ''] : null);
+    const lock = JSON.stringify([ctrl && ctrl.id, frozen(card)]);
+    return { lock, all: lock + JSON.stringify([obj, card, cat, ctrl].map(times)) };
+  }
+
+  /* ---------- Sidene ---------- */
+  // Hovedmenyen: raden for hver handling objektet har.
+  function buildObjMenuRoot() {
+    const spec = objMenuCtx.spec;
     const kind = spec.kind;
     const obj = objMenuLive(kind, spec.id);
-    if (!obj) { closeObjMenu(); return; }
-    const cont = objMenuCont(kind, obj);
+    const name = nameOfAny(obj);
     // Serverens `p_type` for det objektet menyen står på. Notatsidens tre
     // nivåer er delbare på lik linje med område og mappe.
     const shareType = NOTE_SHARE_TYPE[kind] || (kind === 'universe' ? 'universe' : 'group');
     const shareable = kind === 'universe' || kind === 'group' || !!NOTE_KIND_SET[kind];
-    objMenuCtx = { spec, sub: openSub || null };
-    objMenuPanel.innerHTML = '';
+    const page = objMenuPageEl('root', tr('menu.forObject',
+      { kind: objMenuWord(kind) || tr('common.theObject'), name: quoted(name) }));
 
     // Overskrift: hvilket objekt menyen gjelder. Uten den er en popover som
     // dekker raden den kom fra umulig å plassere — særlig på mobil.
@@ -15615,91 +16132,43 @@
     }
     const hName = document.createElement('span');
     hName.className = 'obj-menu-head-name';
-    hName.textContent = nameOfAny(obj) || tr('common.noName');
+    hName.textContent = name || tr('common.noName');
     head.appendChild(hName);
-    objMenuPanel.appendChild(head);
-    objMenuPanel.setAttribute('aria-label', tr('menu.forObject',
-      { kind: objMenuWord(kind) || tr('common.theObject'), name: quoted(nameOfAny(obj)) }));
 
     const list = document.createElement('div');
-    list.className = 'obj-menu-list';
-    objMenuPanel.appendChild(list);
+    list.className = 'menu-page-body obj-menu-list';
+    list.setAttribute('role', 'menu');
+    page.append(head, list);
+    const add = (key, icon, label, onClick, opts) => list.appendChild(
+      menuRow(icon, label, onClick, Object.assign({ role: 'menuitem', key: key }, opts)));
+    /* Handlingen hentes fra spesifikasjonen i det raden TRYKKES: en synk kan ha
+       byttet den ut etter at raden ble bygget. */
+    const act = (pick) => () => {
+      const now = objMenuCtx.spec;
+      const fn = pick(now);
+      if (fn) closeObjMenuThen(fn);
+    };
 
     /* 1) Endre navn — lukker menyen og åpner navneredigereren på plassen.
           For områder, mapper og lister er dette den ENESTE veien inn (klikk på
           navnet der navigerer/kollapser nå); listepunkter og kategorier kan
           fortsatt omdøpes ved å klikke rett på navnet. */
     if (spec.rename) {
-      list.appendChild(objMenuRow(ICONS.pencil, tr('menu.rename'),
-        () => closeObjMenuThen(spec.renameFn || (() => renameFromObjMenu(spec)))));
+      add('rename', ICONS.pencil, tr('menu.rename'),
+        act((s) => s.renameFn || (() => renameFromObjMenu(s))));
     }
 
-    /* 2) Ansvarlig (liste/listepunkt/kategori i delt kontekst) — fra den gamle
-          innstillingsmodalen, nå som trekkspill-skuff. */
-    if (kind === 'card' || kind === 'item' || kind === 'category') {
-      const target = liveTarget({ kind: kind, obj: { id: spec.id } });
-      const shareRoot = target ? shareRootFor(target.card) : null;
-      // Frosset (låst for meg) liste → ingen ansvarlig-rader: serveren avviser
-      // innholds-endringen, og en optimistisk visning ville bare blitt rullet
-      // tilbake ved neste synk. Innstillingsknappen var avskrudd på samme vis.
-      if (target && shareRoot && shareRoot._shared && !frozen(target.card)) {
-        ensureShareGroup('group', shareRoot.id);
-        list.appendChild(objMenuAccordion('resp', ICONS.handRaise, tr('menu.responsible'),
-          () => buildRespRows(target, shareRoot, 'group'), objMenuCtx.sub === 'resp'));
-      }
-    }
+    // 2) Undermenyene: Ansvarlig, Tidsplan og Flytt.
+    objMenuSubs(spec).forEach((sub) => {
+      add(sub.id, sub.icon, sub.label, () => objMenuNav.goTo(sub.id), { nav: sub.id, value: sub.value });
+    });
 
-    /* 3) Tidsplan (liste/listepunkt/kategori) — hele tids-editoren fra den gamle
-          innstillingsmodalen, uendret, i en skuff. */
-    if (kind === 'card' || kind === 'item' || kind === 'category') {
-      const getT = () => liveTarget({ kind: kind, obj: { id: spec.id } });
-      if (getT()) {
-        list.appendChild(objMenuAccordion('time', ICONS.calendar, tr('menu.schedule'),
-          () => buildTimeEditor(getT), objMenuCtx.sub === 'time'));
-      }
-    }
-
-    /* 4) Flytt — tastaturflyttingens knapper, for dem som ikke kan eller vil
-          bruke dra-og-slipp. «Flytt opp/ned» lar menyen stå åpen så flere hakk
-          kan tas etter hverandre; «Flytt til …» åpner velger-modalen. */
-    // `spec.move` er objektets egen flytting (oppskriftens linjer og grupper);
-    // ellers tastaturflyttingen.
-    const canOrder = spec.move ? true : canReorderObj(kind, obj, cont);
-    const canRehome = kind === 'card' || kind === 'item' || kind === 'group' ||
-      kind === 'recipe' || kind === 'recipeChapter';
-    if (canOrder) {
-      list.appendChild(objMenuAccordion('move', ICONS.moveArrows, tr('menu.move'), () => {
-        const box = document.createElement('div');
-        box.className = 'obj-menu-movebox';
-        const step = (dir, icon, label) => objMenuRow(icon, label, () => {
-          if (spec.move) spec.move(dir);
-          else keyboardReorder(kind, spec.id, dir);
-          repaintObjMenu();
-          const again = objMenuPanel.querySelector('[data-move="' + dir + '"]');
-          if (again) again.focus();
-        });
-        const up = step(-1, ICONS.arrowUp, tr('menu.moveUp'));
-        up.dataset.move = '-1';
-        const down = step(1, ICONS.arrowDown, tr('menu.moveDown'));
-        down.dataset.move = '1';
-        box.append(up, down);
-        if (canRehome) {
-          box.appendChild(objMenuRow(ICONS.folder, tr('menu.moveTo'),
-            () => closeObjMenuThen(() => keyboardMoveTo(kind, spec.id))));
-        }
-        return box;
-      }, objMenuCtx.sub === 'move'));
-    }
-
-    /* 5) Deling og medlemmer — kun område og mappe. Det er de to nivåene som
+    /* 3) Deling og medlemmer — kun område og mappe. Det er de to nivåene som
           kan deles; alt under dem arver tilgangen og har ingen egen
           medlemsliste (docs/rettigheter-og-deling.md). */
-    if (spec.share) {
-      list.appendChild(objMenuRow(ICONS.people, tr('menu.sharing'),
-        () => closeObjMenuThen(spec.share)));
-    }
+    if (spec.share) add('share', ICONS.people, tr('menu.sharing'), act((s) => s.share));
 
-    /* 6) Lås (delte områder/mapper). Nærmeste eksplisitte tilstand vinner: en
+    /* 4) Lås (delte områder/mapper). Nærmeste eksplisitte tilstand vinner: en
           EGEN lås går foran en arvet, ellers tilbys unntaket. Samme skriving som
           del-modalens knapp (toggleObjLock) — de kan ikke gli fra hverandre. */
     if (shareable && obj._shared) {
@@ -15716,66 +16185,176 @@
         const hint = exception
           ? tr(on ? 'lock.exemptFromInherited' : 'lock.lockedByParent')
           : tr(on ? 'lock.othersCanView' : 'lock.everyoneCanEdit');
-        list.appendChild(objMenuRow(icon, label, () => {
-          toggleObjLock(shareType, spec.id, obj, exception, () => { render(); repaintObjMenu(); });
-        }, { hint: hint }));
+        add('lock', icon, label, () => {
+          const live = objMenuLive(kind, spec.id);
+          if (live) toggleObjLock(shareType, spec.id, live, exception, () => { render(); refreshObjMenu(); });
+        }, { hint: hint });
       }
     }
 
-    /* 7) Forlat (delte områder/mapper) — gir fra seg MIN tilgang, aldri innholdet. */
+    // 5) Forlat (delte områder/mapper) — gir fra seg MIN tilgang, aldri innholdet.
     if (shareable && cap(obj, 'leave', false)) {
-      list.appendChild(objMenuRow(ICONS.logout, tr('leave.title', { kind: objMenuWord(kind) }),
-        () => closeObjMenuThen(() => {
-          const live = objMenuLive(kind, spec.id);
-          if (live) leaveObject(kind, live);
-        })));
+      add('leave', ICONS.logout, tr('leave.title', { kind: objMenuWord(kind) }), act((s) => () => {
+        const live = objMenuLive(kind, s.id);
+        if (live) leaveObject(kind, live);
+      }));
     }
 
-    /* 7b) Radene objekttypen har HELT FOR SEG SELV. Notatsiden bruker dem til
-           «Koblinger» og «Arkiver» — begge er vanlige rader i den samme menyen,
-           ikke en ny kontrolltype ved siden av den (docs/notater-plan.md). */
-    (spec.extraRows || []).forEach((r) => {
-      if (!r) return;
-      list.appendChild(objMenuRow(r.icon, r.label, () => {
-        if (r.keepOpen) { r.fn(); repaintObjMenu(); return; }
-        closeObjMenuThen(r.fn);
-      }, { hint: r.hint, count: r.count }));
+    /* 6) Radene objekttypen har HELT FOR SEG SELV. Notatsiden bruker dem til
+          «Koblinger» og «Arkiver» — begge er vanlige rader i den samme menyen,
+          ikke en ny kontrolltype ved siden av den (docs/notater-plan.md). */
+    const extras = (s) => (s.extraRows || []).filter(Boolean);
+    extras(spec).forEach((r, i) => {
+      add('extra:' + i, r.icon, r.label, () => {
+        const now = extras(objMenuCtx.spec)[i];
+        if (!now) return;
+        if (now.keepOpen) { now.fn(); refreshObjMenu(); return; }
+        closeObjMenuThen(now.fn);
+      }, { hint: r.hint, count: r.count });
     });
 
-    /* 8) Sletting sist, bak en skillelinje og i rødt: den er den eneste raden
+    /* 7) Sletting sist, bak en skillelinje og i rødt: den er den eneste raden
           som fjerner noe, og den skal aldri ligge der fingeren treffer først. */
     if (spec.remove) {
       const sep = document.createElement('div');
       sep.className = 'obj-menu-sep';
+      sep.setAttribute('role', 'separator');
       list.appendChild(sep);
-      list.appendChild(objMenuRow(spec.removeIcon || ICONS.trash,
-        spec.removeLabel || tr('menu.delete'),
-        () => closeObjMenuThen(spec.remove), { danger: true }));
+      add('remove', spec.removeIcon || ICONS.trash, spec.removeLabel || tr('menu.delete'),
+        act((s) => s.remove), { danger: true });
     }
-
-    if (focusFirst) {
-      const first = list.querySelector('.obj-menu-row');
-      (first || objMenuPanel).focus();
+    return page;
+  }
+  function objMenuPageEl(id, label) {
+    const old = objMenuNavView.querySelector('[data-page="' + id + '"]');
+    if (old && !objMenuNav.has(id)) old.remove();
+    const el = document.createElement('section');
+    el.className = 'menu-page';
+    el.dataset.page = id;
+    labelMenuPage(el, label);
+    return el;
+  }
+  function buildObjMenuSub(sub) {
+    const name = nameOfAny(objMenuLive(objMenuCtx.spec.kind, objMenuCtx.spec.id)) || tr('common.noName');
+    const el = objMenuPageEl(sub.id, sub.label + ' – ' + name);
+    const body = document.createElement('div');
+    body.className = 'menu-page-body';
+    body.appendChild(sub.body());
+    el.append(menuPageHead({ title: sub.label, subtitle: name,
+      onBack: () => objMenuNav.back(), onClose: closeObjMenu }), body);
+    if (sub.stamp) {
+      // Egne endringer står allerede i editoren; de skal ikke bygge den på nytt.
+      const own = () => { el.__stamp = sub.stamp(); };
+      own();
+      ['change', 'click'].forEach((type) => el.addEventListener(type, own));
+      el.addEventListener('focusout', syncObjMenu);
     }
+    return el;
+  }
+  /* En side med egen tilstand (`stamp`: tids-editoren) bygges på nytt bare når
+     noen ANDRE har endret det den viser, og aldri mens brukeren holder på i den.
+     Unntaket er at den ikke lenger kan brukes: da skal den si det med en gang. */
+  function objMenuSubStale(sub, el) {
+    if (!sub.stamp) return true;
+    const now = sub.stamp();
+    if (now.all === el.__stamp.all) return false;
+    if (now.lock !== el.__stamp.lock) return true;
+    const a = document.activeElement;
+    const typing = el.contains(a) && a.matches('input, select, textarea');
+    return !typing && !el.querySelector('.remind-form:not([hidden])');
+  }
+  // Siden `createMenuNav` ber om. En undermeny med egen tilstand gjenbrukes så
+  // lenge menyen er åpen, så et halvutfylt skjema overlever en tur tilbake.
+  function objMenuPage(id) {
+    if (id === 'root') return buildObjMenuRoot();
+    const sub = objMenuSubs(objMenuCtx.spec).find((s) => s.id === id);
+    const old = objMenuNavView.querySelector('[data-page="' + id + '"]');
+    return old && !objMenuSubStale(sub, old) ? old : buildObjMenuSub(sub);
   }
 
-  function openObjMenu(spec, anchorBtn) {
+  /* Hold menyen i takt med det levende objektet mens den står åpen: verdiene,
+     radene, medlemmene og tidene. Objektet kan være endret, flyttet eller
+     slettet av en annen, og rettighetene kan være andre enn da den ble åpnet. */
+  function refreshObjMenu() {
+    if (!objMenuCtx || objMenuNav.busy()) return;   // `onSettled` kommer tilbake hit
+    const old = objMenuCtx.spec;
+    if (!objMenuLive(old.kind, old.id)) { closeObjMenu(); return; }
+    const btn = objMenuAnchor(old);
+    objMenuCtx.spec = (old.fresh && old.fresh()) || (btn && btn.__objMenuSpec) || old;
+    // Bare en knapp som er revet ut, får en etterfølger: menyen i et åpent notat
+    // eller en åpen oppskrift hører til knappen der, ikke til kortet bak.
+    if (btn && !(objMenuReturn && objMenuReturn.isConnected)) {
+      objMenuReturn = btn;
+      rememberAnchor(objMenuPanel, btn);
+    }
+    markObjMenuAnchor(true);
+    const at = objMenuNav.current();
+    const sub = objMenuSubs(objMenuCtx.spec).find((s) => s.id === at);
+    if (at !== 'root' && !sub) {                    // undermenyen gjelder ikke lenger
+      objMenuNav.reset(['root']);
+      objMenuNavView.querySelector('[data-page="root"]').focus({ preventScroll: true });
+      return;
+    }
+    // Et element som er likt, byttes ikke ut: et trykk som er i gang, skal treffe.
+    const update = (id, el) => {
+      const cur = objMenuNavView.querySelector('[data-page="' + id + '"]');
+      if (cur.innerHTML !== el.innerHTML) objMenuNav.replace(id, el);
+    };
+    update('root', buildObjMenuRoot());
+    if (!sub) return;
+    if (!sub.stamp) update(at, buildObjMenuSub(sub));
+    else if (objMenuSubStale(sub, objMenuNavView.querySelector('[data-page="' + at + '"]'))) {
+      objMenuNav.replace(at, buildObjMenuSub(sub));
+    }
+  }
+  // Etter en rendring; mange rendringer i samme runde gir én oppdatering.
+  let objMenuSyncQueued = false;
+  function syncObjMenu() {
+    if (!objMenuCtx || objMenuSyncQueued) return;
+    objMenuSyncQueued = true;
+    queueMicrotask(() => { objMenuSyncQueued = false; refreshObjMenu(); });
+  }
+
+  const objMenuNav = createMenuNav({
+    overlay: objMenuOverlay,
+    panel: objMenuPanel,
+    view: objMenuNavView,
+    page: objMenuPage,
+    onChange: (id, from) => {
+      if (!from) return;
+      if (id === 'root') refreshObjMenu();          // verdiene slik de er nå
+      const sub = objMenuCtx && objMenuSubs(objMenuCtx.spec).find((s) => s.id === id);
+      if (sub && sub.enter) sub.enter();
+    },
+    onSettled: () => {
+      if (demoRunning) placeTour();                 // panelet kan ha fått en ny høyde
+      syncObjMenu();
+    },
+  });
+
+  // `sub` åpner rett i en undermeny; ellers starter menyen alltid i hovedmenyen.
+  function openObjMenu(spec, anchorBtn, sub) {
     if (objMenuCtx) closeObjMenu();
+    const obj = objMenuLive(spec.kind, spec.id);
+    if (!obj) return;
+    objMenuCtx = { spec: spec };
     objMenuReturn = anchorBtn || null;
     rememberAnchor(objMenuPanel, anchorBtn);
+    objMenuPanel.setAttribute('aria-label', tr('menu.forObject',
+      { kind: objMenuWord(spec.kind) || tr('common.theObject'), name: quoted(nameOfAny(obj)) }));
     objMenuOverlay.hidden = false;
     objMenuPanel.style.top = '';
     objMenuPanel.style.left = '';
-    paintObjMenu(spec, null, false);
-    if (!objMenuCtx) { objMenuOverlay.hidden = true; return; } // objektet fantes ikke
+    objMenuNav.unpin();
+    objMenuNav.reset(sub && objMenuSubs(spec).some((s) => s.id === sub) ? ['root', sub] : ['root']);
     updateModalOpenClass();
     markObjMenuAnchor(true);
     if (anchorBtn && anchorBtn.isConnected && objMenuIsPopover()) {
       positionSwitcherPanel(objMenuPanel, anchorBtn);
     }
     if (demoRunning) placeTour(); // demokortet må vike for popoveren
-    const first = objMenuPanel.querySelector('.obj-menu-row');
-    (first || objMenuPanel).focus();
+    const page = objMenuNavView.querySelector('.menu-page:not([hidden])');
+    (page.querySelector('.obj-menu-row') || page).focus();
   }
 
   // Kobler menyknappen på et objekt. `spec` beskriver KUN det byggeren vet
@@ -15788,6 +16367,7 @@
     // annet).
     btn.dataset.dndIgnore = '';
     btn.innerHTML = ICONS.menuDots;
+    btn.__objMenuSpec = spec;   // en åpen meny henter den ferske her (`refreshObjMenu`)
     btn.addEventListener('click', (ev) => {
       ev.stopPropagation();
       openObjMenu(spec, btn);
@@ -15795,16 +16375,6 @@
   }
 
   objMenuOverlay.addEventListener('click', (ev) => { if (ev.target === objMenuOverlay) closeObjMenu(); });
-  // Piltaster mellom de synlige radene (menyen er en `menu`, ikke et skjema).
-  objMenuPanel.addEventListener('keydown', (ev) => {
-    if (ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp') return;
-    const rows = [...objMenuPanel.querySelectorAll('.obj-menu-row, .resp-row')]
-      .filter((r) => r.offsetParent !== null);
-    const i = rows.indexOf(document.activeElement);
-    if (i < 0) return;
-    ev.preventDefault();
-    rows[(i + (ev.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length].focus();
-  });
 
   /* ---------------- Tids-editoren (deles av modalen og popoveren) ----------------
      getTarget() slår opp det levende objektet per interaksjon. opts.only
@@ -15972,7 +16542,7 @@
 
     updateNote();
     wrap.appendChild(note);
-    /* Påminnelsene står bare i fullvisningen (menyens tidsplan-skuff). De
+    /* Påminnelsene står bare i fullvisningen (menyens «Tidsplan»). De
        følger tidene: en ny frist gir nye forslag og en ny forekomst. */
     if (!opts.only) {
       const rem = buildReminderSection(getTarget);
@@ -15985,7 +16555,7 @@
   }
 
   /* ---------------- Påminnelser i tidseditoren ----------------
-     Den samme skuffen som start og frist, under sin egen overskrift. Alle som
+     Den samme siden som start og frist, under sin egen overskrift. Alle som
      kan SE objektet kan ha påminnelser på det — de er personlige og endrer
      ingenting for andre — så seksjonen står også når tidene er låst eller
      objektet er skrivebeskyttet. Hver påminnelse er én linje som sier hva den
@@ -22880,16 +23450,20 @@
            notatet er da ute av visningen, og et fullskjermsbilde på et
            bortlagt notat er et blindspor. */
         const id = noteOpenId;
-        const spec = noteObjMenuSpec('note', id, () => { try { noteTitleInput.focus(); noteTitleInput.select(); } catch (e) { /* ignorer */ } });
-        /* Slett/arkiver går gjennom den TRYGGE lukkingen: de legger notatet
-           bort, og skal ikke bety «kast det jeg nettopp skrev». Lukkingen
-           avvises, avvises handlingen med — og velger brukeren «Lukk likevel»,
-           kjøres den etterpå, som hen ba om. */
-        const wrap = (fn) => () => { closeNoteEditor({ etterpå: fn }); };
-        spec.extraRows = spec.extraRows.map((r) =>
-          (r && r.icon === ICONS.archive) ? Object.assign({}, r, { fn: wrap(r.fn) }) : r);
-        spec.remove = wrap(() => deleteNoteObject('note', id));
-        openObjMenu(spec, noteMenuBtn);
+        const build = () => {
+          const spec = noteObjMenuSpec('note', id, () => { try { noteTitleInput.focus(); noteTitleInput.select(); } catch (e) { /* ignorer */ } });
+          /* Slett/arkiver går gjennom den TRYGGE lukkingen: de legger notatet
+             bort, og skal ikke bety «kast det jeg nettopp skrev». Lukkingen
+             avvises, avvises handlingen med — og velger brukeren «Lukk likevel»,
+             kjøres den etterpå, som hen ba om. */
+          const wrap = (fn) => () => { closeNoteEditor({ etterpå: fn }); };
+          spec.extraRows = spec.extraRows.map((r) =>
+            (r && r.icon === ICONS.archive) ? Object.assign({}, r, { fn: wrap(r.fn) }) : r);
+          spec.remove = wrap(() => deleteNoteObject('note', id));
+          spec.fresh = build;
+          return spec;
+        };
+        openObjMenu(build(), noteMenuBtn);
       });
     }
     noteTitleInput.addEventListener('input', scheduleNoteSave);
@@ -25036,9 +25610,13 @@
         const id = recipeOpenId;
         // Inne i flaten er «Endre navn» tittelfeltet, og «Slett» lukker flaten
         // først — et fullskjermsbilde av noe som ligger i kassen er et blindspor.
-        const spec = recipeObjMenuSpec('recipe', id, () => setRecipeEditing(true));
-        if (spec.remove) spec.remove = () => { closeRecipe(); deleteRecipeObject('recipe', id); };
-        openObjMenu(spec, recipeMenuBtn);
+        const build = () => {
+          const spec = recipeObjMenuSpec('recipe', id, () => setRecipeEditing(true));
+          if (spec.remove) spec.remove = () => { closeRecipe(); deleteRecipeObject('recipe', id); };
+          spec.fresh = build;
+          return spec;
+        };
+        openObjMenu(build(), recipeMenuBtn);
       });
     }
     window.addEventListener('pagehide', flushRecipeSave);
@@ -25756,7 +26334,7 @@
   let devicesRows = null;      // siste svar, eller null før første runde
   let devicesBusy = false;     // ett kall om gangen
   let devicesError = false;
-  let devicesOpen = false;     // skuffen er den åpne i trekkspillet
+  let devicesOpen = false;     // en meny med enhetsliste vises (`accountPageChanged`)
   /* Bumpes ved hver inn- og utlogging. Et kall som allerede var i lufta da
      kontoen byttet, bærer den FORRIGE brukerens økter og enheter — og ville
      ellers landet i listene til den nye. Samme grep som `shareGroupEpoch`.
@@ -25921,11 +26499,14 @@
     if (sOthers) sOthers.hidden = andreØkter === 0;
     if (pOthers) pOthers.hidden = andrePush === 0;
 
-    const feil = document.getElementById('devices-error');
-    if (feil) {
-      feil.hidden = !devicesError;
-      feil.textContent = devicesError ? tr('devices.loadFailed') : '';
-    }
+    paintLoadError('[data-devices-error]', devicesError ? tr('devices.loadFailed') : '');
+  }
+  // Feilen står på hver side som viser det som ikke kunne hentes.
+  function paintLoadError(selector, text) {
+    accountNavView.querySelectorAll(selector).forEach((el) => {
+      el.hidden = !text;
+      el.textContent = text;
+    });
   }
 
   /* ============================================================
@@ -26353,8 +26934,8 @@
     }
     const more = document.getElementById('ai-activity-more');
     if (more) more.hidden = !aiActivityMore;
-    const err = document.getElementById('ai-error');
-    if (err) { err.hidden = !aiError; err.textContent = aiError ? tr('ai.loadFailed') : ''; }
+    paintLoadError('[data-ai-error]', aiError ? tr('ai.loadFailed') : '');
+    paintAccountValues();
   }
 
   async function revokeAiGrant(g) {
@@ -26691,7 +27272,7 @@
         showToast(tr('ai.consentExpired'));
         return;
       }
-      closeTopLayer(false);
+      closeTopLayer(false, true);
       const ex = data.existing;
       openAiGrantModal({
         mode: 'consent', requestId: data.id, host: data.redirect_host || '',
@@ -26838,25 +27419,16 @@
   /* En SYNLIG liste følger synk-runden, som del-modalen gjør
      (`refreshOpenShare` i docs/accounts.md): slår en annen enhet av varslene
      sine, eller logger den seg ut, skal raden forsvinne herfra uten at
-     brukeren må lukke og åpne skuffen.
-
-     Synlig betyr BEGGE deler: skuffen er den åpne i trekkspillet OG modalen
-     står oppe. `devicesOpen` alene holder ikke — trekkspillet nullstilles
-     først neste gang konto-modalen åpnes, så en bruker som åpnet skuffen og
-     lukket modalen ville fått et `list_my_devices`-kall hvert femte sekund,
-     resten av økten, for en liste ingen ser. */
-  function devicesPanelVisible() {
-    return devicesOpen && !accountModal.hidden;
-  }
+     brukeren må lukke og åpne menyen. */
   function refreshOpenDevices() {
-    if (devicesPanelVisible()) loadDevices();
+    if (devicesOpen) loadDevices();
   }
 
   // Veien inn fra varselpanelet: lukk varselmodalen, åpne konto-modalen på
-  // riktig skuff. Ett sted for begge listene — ikke to halve.
+  // riktig undermeny.
   function openDevicesPanel() {
     closeNotifModal();
-    openAccount('devices');
+    openAccount('notifications');
   }
 
   /* ØKTEN MELDER SEG LEVENDE — og får samtidig vite om den fortsatt finnes.
@@ -27575,7 +28147,7 @@
 
   /* ---- Godkjenne en innlogging på en annen enhet ----
      To veier inn til det samme: QR-koden er en lenke til `?login=<kode>`, og
-     Konto › «Logg inn på en annen enhet» tar koden som tekst. Lenken er en
+     Konto › Innlogging og sikkerhet tar koden som tekst. Lenken er en
      ADRESSE, og hvem som helst kan sende en adresse — også en kode de selv har
      laget for å få offeret til å logge DERES enhet inn på offerets konto. Derfor:
        • lenken virker bare i en fane som ALLEREDE var innlogget da den ble
@@ -27631,8 +28203,8 @@
     const code = loginLink.code;
     if (!code || !loginLink.settled || !authUser || !lastMy) return;
     loginLink.code = null;
-    closeTopLayer(false);
-    openAccount('profile');
+    closeTopLayer(false, true);
+    openAccount('security');
     accountApproveCode.value = formatLoginCode(code);
     setApproveMsg(tr('account.approveFromLink'), true);
     try { accountApproveForm.scrollIntoView({ block: 'nearest' }); } catch (e) { /* ignorer */ }
@@ -29714,25 +30286,27 @@
     el.classList.toggle('error', !!isError);
   }
   const setAccountMsg = (msg, isError) => setMsgEl(accountMsgEl, msg, isError);
-  // «Logg inn på en annen enhet» melder ved sitt eget skjema: kontoens felles
-  // meldingslinje står nederst i skuffen, utenfor skjermen på en mobil.
+  // Passkeyene og «Logg inn på en annen enhet» melder hver for seg, der de står.
+  const setPasskeyMsg = (msg, isError) => setMsgEl(document.getElementById('passkey-msg'), msg, isError);
   const setApproveMsg = (msg, isError) => setMsgEl(accountApproveMsg, msg, isError);
-  // Fyll feltene fra kontoen. Uten force røres ikke et felt brukeren står i
-  // (en synk-runde skal ikke overskrive halvskrevet input).
+  // Fyll feltene fra kontoen. Uten force røres ikke et felt med noe brukeren har
+  // skrevet og ennå ikke lagret: en synk-runde skal ikke overskrive det, heller
+  // ikke når hen har gått tilbake til hovedmenyen og kommer igjen.
   function paintAccountForms(force) {
     if (!authUser) return;
     if (force) setAccountMsg('');
     const prof = (lastMy && lastMy.user) || {};
-    if (force || document.activeElement !== accountNameInput) {
-      accountNameInput.value = prof.display_name ||
-        (authUser.meta && authUser.meta.display_name) || '';
-    }
-    if (force || document.activeElement !== accountEmailInput) {
-      accountEmailInput.value = authUser.email || '';
-    }
+    const fill = (input, value) => {
+      const edited = input.value !== (input.__painted || '');
+      if (!force && (edited || document.activeElement === input)) return;
+      input.value = input.__painted = value;
+    };
+    fill(accountNameInput, prof.display_name || (authUser.meta && authUser.meta.display_name) || '');
+    fill(accountEmailInput, authUser.email || '');
     if (force) {
       accountApproveCode.value = '';
       setApproveMsg('');
+      setPasskeyMsg('');
       refreshPasskeys();
     }
   }
@@ -29749,6 +30323,7 @@
       // Hold user_metadata i takt (brukes som fallback før første pull).
       try { await acli().auth.updateUser({ data: { display_name: name } }); } catch (e) { /* uviktig */ }
       authUser.meta = Object.assign({}, authUser.meta, { display_name: name });
+      accountNameInput.__painted = accountNameInput.value;   // lagret, ikke lenger et utkast
       if (lastMy && lastMy.user) lastMy.user.display_name = name;
       updateInbox(lastMy); // avatar + navnelinjen øverst
       setAccountMsg(tr('account.nameUpdated'));
@@ -29769,6 +30344,7 @@
       if (useMock()) {
         // Mock-backenden endrer direkte (ingen e-postbekreftelse i test).
         authUser.email = email;
+        accountEmailInput.__painted = accountEmailInput.value;
         if (lastMy && lastMy.user) lastMy.user.email = email;
         updateInbox(lastMy);
         setAccountMsg(tr('account.emailUpdated'));
@@ -29837,15 +30413,15 @@
     try {
       const { error } = await acli().auth.passkey.delete({ passkeyId: id });
       if (error) throw error;
-      setAccountMsg(tr('account.passkeyRemoved'));
+      setPasskeyMsg(tr('account.passkeyRemoved'));
     } catch (e) {
-      setAccountMsg(friendlyAuthError(e), true);
+      setPasskeyMsg(friendlyAuthError(e), true);
     }
     refreshPasskeys();
   }
   passkeyAddBtn.addEventListener('click', async () => {
     if (!authUser) return;
-    setAccountMsg('');
+    setPasskeyMsg('');
     passkeyAddBtn.disabled = true;
     try {
       const { data, error } = await passkeyCeremony(acli(), 'create');
@@ -29856,16 +30432,16 @@
       if (data && data.id && !data.friendly_name && device) {
         try { await acli().auth.passkey.update({ passkeyId: data.id, friendlyName: device }); } catch (e) { /* bare et navn */ }
       }
-      setAccountMsg(tr('account.passkeyCreated'));
+      setPasskeyMsg(tr('account.passkeyCreated'));
     } catch (e) {
-      if (!passkeyCancelled(e)) setAccountMsg(friendlyAuthError(e), true);
+      if (!passkeyCancelled(e)) setPasskeyMsg(friendlyAuthError(e), true);
     } finally {
       passkeyAddBtn.disabled = false;
     }
     refreshPasskeys();
   });
 
-  // Konto › «Logg inn på en annen enhet»: samme godkjenning som QR-lenken.
+  // Konto › Innlogging og sikkerhet: samme godkjenning som QR-lenken.
   const accountApproveForm = document.getElementById('account-approve-form');
   const accountApproveCode = document.getElementById('account-approve-code');
   const accountApproveMsg = document.getElementById('account-approve-msg');
@@ -30106,6 +30682,7 @@
   });
   DISPLAY.onChange((what) => {
     paintDisplay();
+    paintAccountValues();
     if (what !== 'autohide') return;
     if (!DISPLAY.autoHideActive()) setMenuOpen(false);
     syncTopChrome();
@@ -30165,11 +30742,13 @@
     return TRASH_RETENTION.find((o) => o.secs === v) || TRASH_RETENTION[0];
   }
   const trashImmediate = () => trashRetention().secs === 0;
-  function trashRetentionNote() {
+  // Hva valget betyr, og i kassene også hvor det endres.
+  function trashRetentionEffect() {
     const o = trashRetention();
-    return o.secs === 0 ? tr('trash.retentionNoteNow')
-      : tr('trash.retentionNote', { time: tr(o.span) });
+    return o.secs === 0 ? tr('trash.retentionEffectNow')
+      : tr('trash.retentionEffect', { time: tr(o.span) });
   }
+  const trashRetentionNote = () => trashRetentionEffect() + ' ' + tr('trash.retentionWhere');
   function paintTrashRetention() {
     if (!trashRetentionSelect) return;
     const icon = document.getElementById('trash-retention-icon');
@@ -30185,7 +30764,11 @@
         () => setTrashRetention(Number(trashRetentionSelect.value)));
     }
     trashRetentionSelect.value = String(trashRetention().secs);
+    document.getElementById('trash-retention-note').textContent = trashRetentionEffect();
+    paintAccountValues();
   }
+  // Verdien slik den står i kontomenyen.
+  const trashRetentionShort = () => tr(trashRetention().span || trashRetention().label);
   /* Optimistisk, som e-postvarselet — men SERIALISERT, for her kan en
      forsinket skriving slette noe for godt: velger man «Umiddelbart» og så
      «30 dager» før det første kallet er ferdig, må kontoen ende på 30 dager.
@@ -30639,13 +31222,24 @@
   const placeModal = document.getElementById('place-modal');
   const placeBody = document.getElementById('place-body');
   const placeClose = document.getElementById('place-close');
-  function closePlace() { placeModal.hidden = true; updateModalOpenClass2(); }
+  let placeCancel = null;   // det som skjer når velgeren lukkes uten et valg
+  function dropPlace() {
+    placeCancel = null;
+    placeModal.hidden = true;
+    updateModalOpenClass();
+  }
+  function closePlace() {
+    const cancelled = placeCancel;
+    dropPlace();
+    if (cancelled) cancelled();
+  }
   placeClose && placeClose.addEventListener('click', closePlace);
   placeModal && placeModal.addEventListener('click', (ev) => { if (ev.target === placeModal) closePlace(); });
   function updateModalOpenClass2() { updateModalOpenClass(); }
   // Generisk liste-velger: hint + klikkbare rader. Brukes av flytt-liste-velgeren
   // (DnD på 📁-breadcrumben).
   function openPicker(hintText, options, emptyMsg, onPick) {
+    placeCancel = null;
     placeBody.innerHTML = '';
     const hint = document.createElement('p');
     hint.className = 'place-hint';
@@ -30660,7 +31254,7 @@
     options.forEach((o) => {
       const b = document.createElement('button');
       b.className = 'place-option'; b.type = 'button'; b.textContent = o.label;
-      b.addEventListener('click', () => { closePlace(); onPick(o.id); });
+      b.addEventListener('click', () => { dropPlace(); onPick(o.id); });
       placeBody.appendChild(b);
     });
     placeModal.hidden = false;
@@ -32006,7 +32600,7 @@
        av å bli lagt inn DER — ikke av å bli husket her. Taket er ikke fordi
        stigen kan være uendelig, men fordi ingen løkke over en tilstand andre
        kan endre skal være det. */
-    for (let i = 0; i < 16 && closeTopLayer(false); i++) { /* tøm stigen */ }
+    for (let i = 0; i < 16 && closeTopLayer(false, true); i++) { /* tøm stigen */ }
   }
 
   // Dyplenke fra en delings-e-post til en UREGISTRERT mottaker: ?signup=<e-post>

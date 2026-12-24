@@ -284,7 +284,7 @@ gjør at den kan konsentrere seg om det bare en telefon kan svare på.
 | Område | Dekkes automatisk av |
 |---|---|
 | auth-flyten, returadresser, sesjon | `auth-redirect`, `nav-modal`, `passwordless-login`, `account-avatar`, `delete-account` |
-| språk og kontoinnstillinger | `language`, `i18n`, `account-menu-accordion`, `passwordless-login`, `account-avatar` |
+| språk og kontoinnstillinger | `language`, `i18n`, `menu-navigation`, `account-menu`, `passwordless-login`, `account-avatar` |
 | opprette/endre navn/flytte/omorganisere alle nivåer | `item-creation`, `nav-modal`, `group-move`, `object-menu`, `locked-group-creation` |
 | dra-og-slipp og trykk-og-hold, begge scope | `dnd-*` (11 filer, mobil-viewport med `hasTouch`) |
 | sletting, angre, gjenoppretting, tømming | `trash-modal-layout`, `dnd-trash`, `restore-all-done` |
@@ -466,7 +466,7 @@ gjerne punkt 1 og 6 i begge for å se at gesten oppfører seg likt.
 |---|---|---|
 | 1 | Åpne nav-modalen. Tilbake. | Modalen lukkes. Appen står fortsatt åpen på hovedsiden. |
 | 2 | Åpne nav-modalen → objektmenyen på et områdekort. Tilbake, tilbake. | Først lukkes menyen (nav-modalen står), så nav-modalen. |
-| 3 | Åpne objektmenyen på en liste → «Flytt» → «Flytt til …». Tilbake. | Velgeren lukkes, objektmenyen står igjen. |
+| 3 | Åpne objektmenyen på en liste → «Flytt» → «Flytt til …». Tilbake, tilbake, tilbake. | Velgeren lukkes og «Flytt» står igjen, så hovedmenyen, så lukkes menyen. |
 | 4 | Åpne «Deling og medlemmer» fra en mappe i nav-modalen. Tilbake. | Del-modalen lukkes og nav-modalen kommer tilbake — samme sted som ← i overskriften. |
 | 5 | Start en omdøping (menyen → «Endre navn»), skriv litt. Tilbake til tastaturet er borte, så tilbake igjen. | Første trykk lukker tastaturet (Android selv). Neste avbryter redigeringen — det gamle navnet står, og ingen modal bak ble lukket. |
 | 6 | Stå på hovedsiden uten noe åpent. Tilbake. | Appen forlates som en vanlig Android-app; oppgaven ligger igjen, og et nytt trykk på ikonet tar deg rett tilbake — fortsatt innlogget, samme sted. |

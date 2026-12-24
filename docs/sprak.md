@@ -38,10 +38,9 @@ To steder, samme kontroll (`<select class="lang-select">`, fylt av
 
 - **innloggingsskjermen**, nederst — det eneste stedet valget kan tas før man
   har en konto, og det første en ny bruker ser;
-- **konto-modalen**, som en `.menu-setting`-rad NEDERST, utenfor trekkspillet
-  (`docs/menus.md`). Alt annet i den modalen ligger i skuffer; språkraden gjør
-  det ikke, for den som har havnet i feil språk kan ikke lese overskriftene på
-  skuffene og ville måttet åpne dem på måfå.
+- **kontomenyen**, som en `.menu-setting`-rad rett i hovedmenyen
+  (`docs/menus.md`), ikke i en undermeny: den som har havnet i feil språk, kan
+  ikke lese radene og ville måttet åpne dem på måfå.
 
 Draktvelgeren (lys/mørk) står begge steder ved siden av språkvelgeren og har
 samme form, men er en annen slags innstilling: den lagres KUN på enheten, og et

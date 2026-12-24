@@ -36,6 +36,7 @@
     NODE_PATH=$(npm root -g) node tests/onboarding.test.js
 */
 const { chromium } = require('playwright');
+const { openSub } = require('./menu-fixture');
 
 const BASE = process.env.HUSKIS_URL || 'http://localhost:8000';
 
@@ -601,8 +602,8 @@ async function runSimulation() {
 
   /* --- «Vis på nytt» på en konto med innhold --- */
   await p.locator('#account-btn').click();
-  // «Demonstrasjon av Huskis» ligger i Tips-skuffen (docs/menus.md).
-  await p.locator('#acc-tips-head').click();
+  // «Demonstrasjon av Huskis» ligger i «Tips og veiledning» (docs/menus.md).
+  await openSub(p, 'tips');
   await p.locator('#menu-tour').waitFor({ state: 'visible' });
   await p.locator('#tour-restart').click();
   await waitStep(p, 'welcome');

@@ -235,6 +235,7 @@ async function desktop(b) {
     await F.openAppearance(p);
     const m = await F.box(p, '#account-modal .modal');
     log(`10: ${s} %: konto-modalen får plass i 390 px høyde`, m.y >= 0 && m.y + m.height <= 390.5, m);
+    await p.keyboard.press('Escape');                  // Utseende → hovedmenyen
     await p.keyboard.press('Escape');
   }
   log('ingen JS-feil (desktop)', p.errs.length === 0, p.errs);

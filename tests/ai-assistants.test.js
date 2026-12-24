@@ -33,6 +33,7 @@
     NODE_PATH=$(npm root -g) node tests/ai-assistants.test.js
 */
 const { chromium } = require('playwright');
+const { openSub, back } = require('./menu-fixture');
 
 const BASE = process.env.HUSKIS_URL || 'http://localhost:8000';
 const SHOTS = process.env.HUSKIS_SHOTS || '';
@@ -222,7 +223,8 @@ async function run(navn, viewport, mobil) {
   await p.goto(BASE + '/?mock=1');
   await p.waitForFunction(() => window.__huskis && window.__huskis.lastMy, null, { timeout: 15000 });
   await p.click('#account-btn');
-  await p.click('#acc-ai-head');
+  await openSub(p, 'ai');
+  await openSub(p, 'ai-grants');
   await p.waitForSelector('#ai-grant-list .ai-grant-row', { timeout: 5000 });
   const url = await p.textContent('#ai-mcp-url');
   log(tag('adressen å lime inn er huskis.no/mcp'), url === 'https://huskis.no/mcp', url);
@@ -244,6 +246,8 @@ async function run(navn, viewport, mobil) {
   log(tag('endringen lagres'), m.grants.find((x) => x.id === s.ids.GR).perms.join(',') === 'read,create,edit');
 
   // ---- 4. standardplassering ----
+  await back(p);
+  await openSub(p, 'ai-prefs');
   await p.selectOption('#ai-pref-shopping_list', s.ids.LA);
   await p.waitForTimeout(300);
   m = await mcpDb(p);
@@ -265,6 +269,8 @@ async function run(navn, viewport, mobil) {
   log(tag('nullstilling, kokebok og tidssone lagres'), pr.note_folder === null && pr.recipe_book === s.ids.KB && pr.tz === 'Europe/Oslo', JSON.stringify(pr));
 
   // ---- 5. aktivitet + angring ----
+  await back(p);
+  await openSub(p, 'ai-activity');
   const acts = await p.$$eval('#ai-activity-list .ai-activity-row', (els) => els.map((e) => e.textContent));
   log(tag('aktiviteten vises'), acts.length === 5 && /Endret punkter/.test(acts[0]) && /melk/.test(acts[0]), acts.join(' | '));
   log(tag('det brukeren selv angret, står som «Du»'), /^Angret.*Du, /.test(acts[2]) && !/KI-assistent/.test(acts[2]), acts[2]);
@@ -314,6 +320,8 @@ async function run(navn, viewport, mobil) {
     !m.activity.find((x) => x.id === s.ids.A5).undone_at && !m.activity.some((x) => x.undo_of === s.ids.A5));
 
   // Frakobling.
+  await back(p);
+  await openSub(p, 'ai-grants');
   await p.locator('#ai-grant-list .ai-grant-row', { hasText: 'Claude' }).locator('button', { hasText: 'Koble fra' }).click();
   await p.waitForSelector('#confirm-modal:not([hidden])');
   await p.click('#confirm-ok');
