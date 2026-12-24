@@ -266,6 +266,30 @@ async function shared(label, browser, vp, mobile) {
   await p.locator(OBJ + ' .resp-row', { hasText: 'Ola Hansen' }).click(); await settled(p, 'root');
   log(label + ' 8: et valg av ansvarlig går tilbake, og raden viser navnet',
     start.join() === 'Ingen,Ingen' && await val('resp') === 'Ola Hansen' && await focusName(p) === 'rad:resp', [start, await val('resp')]);
+  /* Et trippeltrykk på «Ansvarlig» åpner den, og velger ingenting der inne. */
+  const trippel = async (q, ms) => {
+    const r = await q.locator(OBJ + ' [data-nav="resp"]').boundingBox();
+    // Der «Ingen ansvarlig» kommer til å ligge: det verste stedet å treffe.
+    await openSub(q, 'resp');
+    const ingen = await q.locator(OBJ + ' .resp-row').first().boundingBox();
+    await back(q); await q.waitForTimeout(450);
+    const x = r.x + 60, y = Math.min(r.y + r.height - 4, Math.max(r.y + 4, ingen.y + ingen.height / 2));
+    for (let i = 0; i < 3; i++) {
+      if (mobile) await q.touchscreen.tap(x, y); else await q.mouse.click(x, y);
+      await q.waitForTimeout(ms);
+    }
+    await settled(q);
+    const ut = await pageOf(q, OBJ);
+    if (ut === 'resp') await back(q);
+    const truffet = y >= ingen.y && y <= ingen.y + ingen.height;
+    return [ut, truffet, await q.locator(OBJ + ' [data-nav="resp"] .obj-menu-value').textContent()].join();
+  };
+  const tre = [await trippel(p, 0), await trippel(p, 90), await trippel(p, 220)];
+  await p.emulateMedia({ reducedMotion: 'reduce' });
+  tre.push(await trippel(p, 60));
+  await p.emulateMedia({ reducedMotion: 'no-preference' });
+  log(label + ' 5: et trippeltrykk på «Ansvarlig» åpner den uten å endre den ansvarlige',
+    tre.every((t) => t === 'resp,true,Ola Hansen'), tre);
   await openSub(p, 'time');
   const iMorgen = await p.evaluate(() => { const d = new Date(); d.setDate(d.getDate() + 1);
     return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); });

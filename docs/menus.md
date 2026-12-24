@@ -71,7 +71,8 @@ klikket nettleseren kan sende etter et sveip, spises.
 - Med redusert bevegelse byttes siden uten glidning. Et trykk mens noe glir,
   fullfører glidningen først. Knappene som farer forbi, tar ikke imot trykk;
   trykket gjelder toppfeltet slik det blir stående. Raske trykk på pilen går
-  derfor ett nivå hver, som Escape.
+  derfor ett nivå hver, som Escape. Et dobbelt- eller trippeltrykk på en rad
+  åpner undermenyen og velger ingenting i den (`MENU_MULTITAP_MS`).
 
 ### Slik lager du en ny undermeny
 
