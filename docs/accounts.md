@@ -529,6 +529,24 @@ tømmes hele statusen (`syncStatus.stop()`): den skal ikke stå igjen og påstå
 om en konto som ikke er logget inn lenger. Dekkes av
 `tests/sync-status.test.js`.
 
+### Bufferen skrives ferdig før siden forsvinner
+
+Buffer-skrivingen er debouncet (120 ms). En ventende skriving fullføres derfor
+med én gang (`flushCacheWrite`) når
+
+- siden forlates eller skjules (`pagehide`, `visibilitychange` → `wireLeaveFlush`).
+  Lytterne registreres sist, etter dem som selv lagrer på vei ut (buffrede
+  slettinger, åpent notat, åpen oppskrift) — en ny slik lytter må registreres før.
+  Bare en skriving med brukerens endringer (`cacheDirty`) fullføres her; synkens
+  egen bokføring hentes igjen fra serveren;
+- kontoen logges ut eller byttes, før minnet tømmes. Skrivingen leser `state`
+  først når den fyrer, og ville ellers lagret det TOMME treet i kontoens post —
+  og dermed slettet alt der som ennå ikke var synket. Åpne editorer lagres først
+  (`flushEditors`), og bufferen skrives sist, etter at en eventuell demo er
+  avviklet. Alt skjer mens `authUser` fortsatt er kontoen som skrev.
+
+Dekkes av `tests/leave-flush.test.js`.
+
 ### Gjenoppstandelse: hvorfor basen lagres og gravsteinene håndheves
 
 `cloudBase` levde tidligere bare i minnet. Hver oppstart begynte derfor med en
