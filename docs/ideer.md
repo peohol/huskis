@@ -11,9 +11,9 @@ aldri — en idé har ett felt (teksten) og én knapp (slett).
 ## Veien inn
 
 **Idéknappen** (`.corner-btn.ideas-btn`, `#ideas-btn`) står i
-toppkontrollgruppen, rett til venstre for draktknappen
+toppkontrollgruppen, rett til venstre for innstillingsknappen
 ([`menus.md`](menus.md)). Ikonet er lyspæren — den samme tegningen «Tips» har i
-konto-modalen ([`design-system.md`](design-system.md)). Knappen åpner
+innstillingsmenyen ([`design-system.md`](design-system.md)). Knappen åpner
 `#ideas-modal`, som ligger i den felles Escape-/tilbake-stigen
 (`closeTopLayer`) som alle andre modaler.
 

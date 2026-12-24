@@ -359,7 +359,7 @@ async function dialogs(browser) {
   await p.keyboard.press('Escape');
   await p.evaluate(() => window.__huskis.cloudCycle());
   await back(p); await openSub(p, 'profile');
-  log('9: avbrutt sletting går tilbake til «Profil», og et ulagret navn blir stående',
+  log('9: avbrutt sletting går tilbake til «Konto», og et ulagret navn blir stående',
     await pageOf(p, ACCOUNT) === 'profile' && await p.locator('#account-name-input').inputValue() === 'Halvferdig');
   await p.mouse.click(5, 5);
   log('9: et trykk utenfor lukker hele menyen', await pageOf(p, ACCOUNT) === 'lukket');

@@ -1,5 +1,5 @@
 /*
-  Regresjonstest: VISNINGSSTØRRELSEN (Konto → Utseende, docs/visning.md).
+  Regresjonstest: VISNINGSSTØRRELSEN (Innstillinger → Utseende, docs/visning.md).
 
   Dekker:
     1. 100 % er appen urørt: ingen zoom, og nettleserens egne funksjoner står

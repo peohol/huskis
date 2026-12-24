@@ -62,7 +62,7 @@ PR 1 — MCP-grunnmuren og alle innholdstyper:
       standardplasseringer.
 - [x] Bekreftelse for vesentlige handlinger (store slettinger, umiddelbar
       tømming, flytting mellom ulike delingsforhold, masseendringer).
-- [x] UI: Konto → «KI-assistenter»: tilkoblinger (navn, tid, siste aktivitet,
+- [x] UI: Innstillinger → «KI-assistenter»: tilkoblinger (navn, tid, siste aktivitet,
       fullmakter, avgrensning, endre, koble fra), standardplasseringer,
       tilkoblingsveiledning med kopierbar adresse, Aktivitet med angre.
       Samtykkesiden for OAuth. Begge drakter, mobil, språk.
@@ -135,7 +135,7 @@ sist til det tynne verktøyet `manage_reminders` over RPC-ene `reminder_upsert`,
   sjekket. Arkitekturen over valgt. Arbeidet startet på grenen
   `claude/project-thread-8claiu`.
 - 2026-12-15: Leveranse 1 ferdig på grenen: skjema og RPC-er, OAuth-serveren,
-  alle verktøyene, Konto → KI-assistenter og samtykket, utrulling i
+  alle verktøyene, Innstillinger → KI-assistenter og samtykket, utrulling i
   `release.yml` (jobben `mcpfunksjon`) og rewrites i `vercel.json`. Tester:
   serveren 29/29 (Deno mot ekte PostgreSQL), SQL-suiten med `test-mcp.sql`,
   nettlesertesten `ai-assistants` 38/38. Lærdom: `jsonb`-parametere må sendes

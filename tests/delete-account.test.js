@@ -3,7 +3,7 @@
 
   Dekker:
     1. «Logg ut» står sist i hovedmenyen; «Slett konto» (rød) står nederst i
-       Profil, bak en skillelinje.
+       Konto, bak en skillelinje.
     2. Advarselen: modalen forklarer konsekvensene og har ingen OK-knapp.
        Avbryt/Escape lukker uten å slette.
     3. Sveipet: et for kort sveip spretter tilbake og sletter INGENTING; et
@@ -153,7 +153,7 @@ async function run(label, vp, mobile) {
 
   await loadAs(p, db, ids.uD, 'd@x.no', vp);
 
-  /* ---------- 1) Slettingen står for seg selv, nederst i Profil ---------- */
+  /* ---------- 1) Slettingen står for seg selv, nederst i Konto ---------- */
   await p.evaluate(() => window.__huskis.openAccount());
   await p.waitForTimeout(300);
   const ut = await p.evaluate(() => {
@@ -175,7 +175,7 @@ async function run(label, vp, mobile) {
   });
   log(label + ' 1: «Slett konto» er rød, med ikon og tekst',
     /btn-red/.test(btns.delCls) && btns.delText === 'Slett konto' && btns.delHasIcon, btns.delText);
-  log(label + ' 1: den står nederst i Profil, bak en skillelinje',
+  log(label + ' 1: den står nederst i Konto, bak en skillelinje',
     btns.last && btns.line, JSON.stringify(btns));
 
   /* ---------- 2) Advarselen ---------- */

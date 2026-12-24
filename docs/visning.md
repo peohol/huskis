@@ -1,6 +1,6 @@
 # Visning: størrelsen på appen, og enhetens egne visningsvalg
 
-Les denne når oppgaven berører **Konto → Utseende**, `display.js`, eller kode som
+Les denne når oppgaven berører **Innstillinger → Utseende**, `display.js`, eller kode som
 regner med vindusmål, rektangler, pekerkoordinater eller mediespørringer.
 
 To valg bor her, uavhengige av hverandre:
@@ -10,7 +10,7 @@ To valg bor her, uavhengige av hverandre:
 | **Visningsstørrelse**, 70–130 % i steg på 10 | `huskis-scale` | 100 |
 | **Skjul toppmenyen automatisk** | `huskis-autohide-menu` (`1`/`0`) | av |
 
-Begge er **enhetens, ikke kontoens** — som drakten ([`mork-drakt.md`](mork-drakt.md)):
+Begge er **enhetens, ikke kontoens** — som temaet ([`mork-drakt.md`](mork-drakt.md)):
 ingen `user_metadata`, ingen synk, og de overlever utlogging. En verdi som ikke er
 et av de sju trinnene, betyr 100 %. Hvordan den skjulte menyen oppfører seg, står i
 [`menus.md`](menus.md) («Automatisk skjult toppmeny»); resten av fila er størrelsen.

@@ -43,8 +43,8 @@ Vindusmål skrives `calc(70 * var(--vh))`, ikke `70vh` — også `--vw` og `--dv
 kjenner ikke visningsstørrelsen. Se [`visning.md`](visning.md).
 
 Alle knapper i samme knapperad har identisk høyde/radius/flate (`--control-h`
-/ `--control-radius`). Gjelder ＋-knapper, søppelkasser, breadcrumb-knappene,
-kontoknappen og draktknappen.
+/ `--control-radius`). Gjelder ＋-knapper, søppelkasser, breadcrumb-knappene
+og innstillingsknappen.
 
 **Ingen hardkodet flate-, linje- eller ikonfarge.** Alt som skifter mellom lys
 og mørk drakt er tokens: `--surface*` (paneler/felt), `--line`, `--wash*`
@@ -76,7 +76,7 @@ i mobilappen, og bare fordi `index.html` ber om å få tegne under systemfeltene
 fremmedfarget stripe øverst og nederst.
 
 **Regelen: alt som ligger `position: fixed` mot en viewport-kant legger sonen PÅ
-sin egen avstand.** Det gjelder toppmenyen (`padding`), kontoknappen
+sin egen avstand.** Det gjelder toppmenyen (`padding`), innstillingsknappen
 (`top`/`right`), modal- og popover-skallet (`padding` på overlayet), board-ets
 side- og bunn-padding, og de tre bunn-pillene: toasten, lagringsstatusen og
 oppdateringsbanneret. Et panel som klemmes mot viewporthøyden
@@ -252,10 +252,11 @@ menyprikker) er uendret, `#c0c4c9`. Ingen av fyllene inverteres mellom drakter
 | Kalender (alle: starttid, frist, «Kommende hendelser», toppkontrollen) | hovedflaten hvit + det øverste feltet over topplinja terrakotta-rødt `#c96b45` — `.icon-pin-light` (styles.css) holder papiret hvitt i BEGGE drakter; streken er svart i lys og hvit i mørk drakt (smelter sammen med papiret der), se `mork-drakt.md` |
 | Klokke | flate hvit |
 | Bjelle (varsler: toppkontrollen og varselmodalens tittel) | klokkeflaten messing-gull `#c99a3f`; kolv og kant kun strek |
-| Sol/måne (draktknappen) | sol-oransje `#f0a83a` / himmelblå `#9db3d9` — to egne toner, ikke lenger samme farge |
+| Sol/måne (temaet) | sol-oransje `#f0a83a` / himmelblå `#9db3d9` — to egne toner; «System» er én skive delt mellom dem |
+| Tannhjul (Innstillinger) | den nøytrale grå `#c0c4c9` med hvitt nav |
 | Hånd-opp (ansvarlig) | person palettens blågrønne `#85adad` (samme som kontoikonet, se over) |
-| Vindu (kontomodalens «Utseende») | flaten hvit, topplinja himmelblå `#9db3d9` som månen |
-| Lyspære (introduksjon, konto-modalen, idéknappen) | pæra bleik glødegul `#f0d772`, sokkelen kun streker |
+| Vindu (innstillingsmenyens «Utseende») | flaten hvit, topplinja himmelblå `#9db3d9` som månen |
+| Lyspære (introduksjon, innstillingsmenyen, idéknappen) | pæra bleik glødegul `#f0d772`, sokkelen kun streker |
 
 Unntak som beholder `currentColor` (rene glyfer på massive fargeknapper):
 `.btn-glyph` (dør-ut på «Logg ut» og «Forlat», søppelkasse på «Slett konto» og
@@ -362,7 +363,7 @@ Størrelse/form kommer fra egne klasser: `.btn` (modaler), `.btn-small`,
 
 - `.panel-head` + `.panel-title` + `.panel-actions`: overskrift («ALLE
   OMRÅDER»/«INVITASJONER» osv., uppercase via CSS) på egen linje + knapperad
-  under. Brukes i område-/mappe-/konto-modalen og toppmenyens
+  under. Brukes i område-/mappe-/innstillingsmenyen og toppmenyens
   listefunksjoner.
 - `.crumb-btn`: navigasjonsknappen i toppmenyen — ÉN knapp med begge nivåene
   (bare navn, uten ikoner, på flate-mønsteret; `.crumb-name` med ellipsis);
@@ -393,7 +394,7 @@ Størrelse/form kommer fra egne klasser: `.btn` (modaler), `.btn-small`,
   som GLIR mellom segmentene (`::before` på beholderen), ikke en bakgrunn som
   tones inn på det ene og ut på det andre — da ville den lest som to knapper
   som blinker. Flaten flyttes med `transform` i den samme timingen som knotten
-  i konto-modalens av/på-brytere (`--switch-motion`), og reduced-motion slår
+  i innstillingsmenyens av/på-brytere (`--switch-motion`), og reduced-motion slår
   bevegelsen av.
 
   Segmentene er LIKE BREDE (`display: inline-grid` + `grid-auto-columns: 1fr`),
@@ -454,7 +455,7 @@ Størrelse/form kommer fra egne klasser: `.btn` (modaler), `.btn-small`,
   `.is-gone` og en avskrudd knapp — raden skal kunne ses og fjernes, ikke
   forsvinne.
 - `.corner-controls` + `.corner-btn`: toppkontrollgruppen i øvre høyre hjørne
-  (varsler, kalender, søk, drakt, konto). ÉN fast flex-gruppe med
+  (varsler, kalender, søk, idéer, innstillinger). ÉN fast flex-gruppe med
   flate-mønsteret på hver knapp;
   en ny knapp legges FØRST i gruppen og trenger ingen egen posisjonsregel.
   Bredden gruppen legger beslag på måles i JS (`--corner-btns-w`) — se
@@ -463,9 +464,8 @@ Størrelse/form kommer fra egne klasser: `.btn` (modaler), `.btn-small`,
   varselmodalen, `docs/varsler.md`), `.events-btn` (åpner «Kommende hendelser»,
   `docs/kommende-hendelser.md`), `.search-btn` (åpner søkemodalen,
   `docs/sok-og-navigering.md`),
-  `.theme-toggle-btn` (sol-/måneikon for aktiv drakt, `docs/mork-drakt.md`) og
-  `.account-btn` (person-ikon + `.menu-badge` som invitasjons-teller).
-  Innloggingsskjermens draktknapp bruker den samme `.corner-btn`-flaten inline
+  `.ideas-btn` og `.account-btn` (tannhjul + `.menu-badge` som invitasjons-teller).
+  Innloggingsskjermens draktknapp (`.theme-toggle-btn`, `docs/mork-drakt.md`) bruker den samme `.corner-btn`-flaten inline
   i språkraden.
 - `.search-modal` (+ `.search-body`/`-results`/`-result`/`-note`):
   søkemodalen — feltet står i ro og resultatlisten ruller. Den aktive raden
@@ -496,18 +496,18 @@ Størrelse/form kommer fra egne klasser: `.btn` (modaler), `.btn-small`,
   alene. `.modal-head-actions` holder tannhjulet og lukkeknappen sammen i enden
   av modalhodet. Se `docs/varsler.md`.
 - `.account-form` (+ `-label`/`-row`) og `.account-msg`: endre navn/e-post i
-  konto-modalen (etikett over felt, Lagre-knapp på samme rad). «Bilde»-seksjonen
+  innstillingsmenyen (etikett over felt, Lagre-knapp på samme rad). «Bilde»-seksjonen
   bruker den samme klassen uten å være et `<form>` — mønsteret er etikett over
   innhold, ikke skjemaet.
 - `.menu-nav` + `.menu-page` (+ `-head`/`-title`/`-subtitle`/`-body`): den nestede
-  menyen, delt av kontomenyen og objektmenyene. Én side vises om gangen;
+  menyen, delt av innstillingsmenyen og objektmenyene. Én side vises om gangen;
   undermenyen har et fast toppfelt med tilbake, tittel og lukk. Radene er
   `.obj-menu-row`, med `.obj-menu-value` (dempet verdi) og `.obj-menu-chev`
   (vinkel, bare på rader som åpner en undermeny). Se `docs/menus.md` («Nestede
   menyer»).
 - `.lang-select`: språkvelgeren, en `.field`-basert `<select>` (Norsk/English).
   Den finnes to steder med samme klasse — som kontroll i en `.menu-setting`-rad
-  i konto-modalen, og i `.auth-lang` nederst på innloggingsskjermen. En
+  i innstillingsmenyen, og i `.auth-lang` nederst på innloggingsskjermen. En
   `<select>` og ikke to knapper: den er tastatur- og skjermlestertilgjengelig
   uten en linje ekstra kode, og den vokser når det kommer et tredje språk. Se
   `sprak.md`.
@@ -549,7 +549,7 @@ Størrelse/form kommer fra egne klasser: `.btn` (modaler), `.btn-small`,
 - `.menu-toggle`: ≡/✕ for den skjulte toppmenyen — glassflate, minst 44 px på
   skjermen ([`menus.md`](menus.md)).
 - `.toggle-switch` + `.toggle-knob`: av/på-bryteren (varseltypene, varselkanalen,
-  e-postsamtykket i konto-modalen). Den kan DRAS på nøyaktig samme vis som den
+  e-postsamtykket i innstillingsmenyen). Den kan DRAS på nøyaktig samme vis som den
   segmenterte: grip knotten, før den, slipp — den snapper til nærmeste ende.
   Knottens plassering er en BRØK av vandringen (`--knob-p` i hvile, `--knob-drag`
   under et drag), så den samme egenskapen bærer begge. `role="switch"` +
@@ -829,7 +829,7 @@ alle med tilgang, gruppert etter rollekategori med `.share-section-title`;
 siden av e-postfeltet (`.share-role-select`) vises kun for den som kan invitere
 eiere. «Forlat» og «Slett for alle» ligger sammen i `.share-actions` — begge kan
 være aktuelle samtidig. Begge innledes med en glyf, som «Logg ut» og «Slett
-konto» i konto-modalen: «Forlat» bruker dør-ut-ikonet (`ICONS.logout`), «Slett
+konto» i innstillingsmenyen: «Forlat» bruker dør-ut-ikonet (`ICONS.logout`), «Slett
 … for alle» søppelkassen (`ICONS.trashGlyph`). Hver har sitt eget `aria-label`,
 så skjermlesere aldri forveksler dem — og de fire endelige/reversible
 handlingene i appen får samme form uansett hvilken modal de står i.
@@ -864,7 +864,7 @@ oppskriftssiden.
 - Linjen er delt i tre: `.note-back` (Huskis' vanlige `.btn`-flate, ikke
   verktøyenes) alene til venstre, `.note-tools` sentrert i midten, og
   `.note-editor-aside` til høyre med lagringsstatusen, idéknappen og
-  draktknappen — de to siste er hjørnegruppens knapper, i editorens egen linje.
+  draktknappen — idéknappen er hjørnegruppens, i editorens egen linje.
 - `.note-tools` BRYTER over flere linjer når den ikke får plass. Den ruller
   aldri vannrett: et verktøy man må lete etter er et verktøy man ikke bruker.
   På telefon i portrett får den hele bredden på sin egen rad.
@@ -905,8 +905,7 @@ tallet.
 ## Flate-mønsteret
 
 Hvile = halvgjennomsiktig hvit (`--control-bg`), hover = helt ugjennomsiktig
-hvit. Gjelder søppelkasser, breadcrumb-knappene, kontoknappen og
-draktknappen.
+hvit. Gjelder søppelkasser, breadcrumb-knappene og innstillingsknappen.
 
 ## `[hidden]`-regelen
 
@@ -916,7 +915,7 @@ overstyre `hidden`-attributtet, og tomme søppelkasser ville vises likevel.
 
 ## Delelinjer i modaler
 
-Delelinjer (f.eks. skillene i område-/mappe-/konto-modalen) skal se ut som
+Delelinjer (f.eks. skillene i område-/mappe-/innstillingsmenyen) skal se ut som
 `.modal-head`s `border-bottom` — kant-til-kant, IKKE en innrykket `<hr>` med
 vanlig margin (den ville stoppe ved `.modal-body`s side-padding og se kortere
 ut enn linja over). Bruk `border-bottom: 1px solid var(--line)` + negativ

@@ -137,7 +137,7 @@ Brukes av Supabase Auth-kallene som tar en returadresse, og av QR-koden for
 | Kall | Sted | Opsjon |
 |---|---|---|
 | `auth.signInWithOtp` | innlogging og registrering med kode | `options.emailRedirectTo` |
-| `auth.updateUser({ email })` | endre e-post (konto-modalen) | `options` (2. argument) → `emailRedirectTo` |
+| `auth.updateUser({ email })` | endre e-post (innstillingsmenyen) | `options` (2. argument) → `emailRedirectTo` |
 | QR-koden (`loginApproveUrl`) | logg inn med mobilen | `authRedirectUrl() + '?login=<kode>'` |
 
 Innloggingskoden i e-posten er en KODE, ikke en lenke; returadressen brukes

@@ -1,6 +1,6 @@
 /*
   Regresjonstest: TOPPKONTROLLGRUPPEN i øvre høyre hjørne
-  (`.corner-controls` — varsler, kalender, søk, drakt, konto). Se
+  (`.corner-controls` — varsler, kalender, søk, idéer, innstillinger). Se
   docs/menus.md («Toppkontrollene») og docs/design-system.md.
 
   Gruppen erstattet to knapper som hver hadde sin egen `right:`-utregning.
@@ -10,7 +10,7 @@
 
   Dekker:
      1. Gruppen finnes, og knappene ligger i rekkefølgen varsler → kalender →
-        søk → idéer → drakt → konto (DOM og visuelt), med kontoknappen ytterst.
+        søk → idéer → innstillinger (DOM og visuelt), med kontoknappen ytterst.
      2. Alle knappene har kontrollhøyden, samme overkant og lik luft mellom seg
         — ingen av dem er mindre enn berøringsmålet — og HELE headeren bruker
         den samme luft-verdien i begge retninger (`--topbar-gap`): mellom
@@ -47,7 +47,7 @@ const results = [];
 const log = (n, ok, x = '') => { results.push(ok); console.log((ok ? 'PASS' : 'FAIL') + ' — ' + n + (x ? '  [' + x + ']' : '')); };
 const nær = (a, b, slack = 1) => Math.abs(a - b) <= slack;
 // Knappene radvis, øverste rad først — gruppen er ÉN rad på bred skjerm og to
-// på smal (drakt+konto øverst, kalender+søk under).
+// på smal (idéer+innstillinger øverst, varsler+kalender+søk under).
 const radvis = (kids) => {
   const byTop = new Map();
   kids.forEach((k) => { if (!byTop.has(k.top)) byTop.set(k.top, []); byTop.get(k.top).push(k); });
@@ -214,8 +214,8 @@ async function run(label, viewport, mobile) {
   /* ---------- 1–2) Rekkefølge, størrelse, luft ---------- */
   const g = await geo(p);
   const ids = g.kids.map((k) => k.id);
-  log(label + ' 1a: gruppen holder varsler, kalender, søk, idéer, drakt og konto i den rekkefølgen',
-    JSON.stringify(ids) === JSON.stringify(['notif-btn', 'events-btn', 'search-btn', 'ideas-btn', 'theme-toggle-btn', 'account-btn']),
+  log(label + ' 1a: gruppen holder varsler, kalender, søk, idéer og innstillinger i den rekkefølgen',
+    JSON.stringify(ids) === JSON.stringify(['notif-btn', 'events-btn', 'search-btn', 'ideas-btn', 'account-btn']),
     JSON.stringify(ids));
   const rader0 = radvis(g.kids);
   log(label + ' 1b: kontoknappen ligger ytterst til høyre i sin rad',
@@ -226,12 +226,12 @@ async function run(label, viewport, mobile) {
     g.kids.every((k) => nær(k.w, g.kontrollH) && nær(k.h, g.kontrollH)),
     JSON.stringify(g.kids.map((k) => k.w + 'x' + k.h)) + ' vs ' + g.kontrollH);
   /* Oppsettet er ULIKT i de to bredene, med vilje: på bred skjerm står alle
-     seks på én linje, på smal deles gruppen i to rader. Delingen gjøres av
+     fem på én linje, på smal deles gruppen i to rader. Delingen gjøres av
      `wrap-reverse`, ikke av `order`: flex fyller den første linjen med de tre
      første i DOM-en, og `wrap-reverse` legger den SISTE linjen øverst. */
   const forventet = mobile
-    ? [['ideas-btn', 'theme-toggle-btn', 'account-btn'], ['notif-btn', 'events-btn', 'search-btn']]
-    : [['notif-btn', 'events-btn', 'search-btn', 'ideas-btn', 'theme-toggle-btn', 'account-btn']];
+    ? [['ideas-btn', 'account-btn'], ['notif-btn', 'events-btn', 'search-btn']]
+    : [['notif-btn', 'events-btn', 'search-btn', 'ideas-btn', 'account-btn']];
   log(label + ' 2b: knappene står i forventet rad-oppsett',
     JSON.stringify(rader0.map((rad) => rad.map((k) => k.id))) === JSON.stringify(forventet),
     JSON.stringify(rader0.map((rad) => rad.map((k) => k.id))));

@@ -1,7 +1,7 @@
 /* ============================================================
    Huskis — theme.js
 
-   Drakten i UI-et: lys eller mørk. Hele draktmodellen — hvor valget lagres og
+   Drakten i UI-et: lys, mørk eller som systemet. Hele draktmodellen — hvor valget lagres og
    hvordan fargene snur — er beskrevet i docs/mork-drakt.md, som er
    autoritativ.
 
@@ -16,9 +16,9 @@
    Den er noen få hundre byte og hentes fra samme opphav, så
    render-blokkeringen er ikke målbar.
 
-   TO VERDIER, INGEN «FØLG SYSTEMET»: brukeren velger eksplisitt lys eller
-   mørk, og det lagrede valget er alltid det som gjelder — ingen live-følging
-   av operativsystemets `prefers-color-scheme`. Standarden er lys.
+   TRE VERDIER: `light`, `dark` og `system`. Med `system` gjelder operativ-
+   systemets `prefers-color-scheme`, også når det skifter mens appen er åpen.
+   Et eksplisitt valg røres aldri av systemet. Standarden er lys.
 
    VALGET ER ENHETENS, ikke kontoens — i motsetning til språket (docs/sprak.md).
    Drakten avhenger av skjermen og lyset man sitter i, ikke av hvem man er, og
@@ -28,7 +28,7 @@
 (function () {
   'use strict';
 
-  var MODES = ['light', 'dark'];
+  var MODES = ['light', 'dark', 'system'];
   var DEFAULT = 'light';
   var STORAGE_KEY = 'huskis-theme';
 
@@ -51,18 +51,29 @@
 
   var current = stored();
 
-  // Det gjeldende valget ER drakten som males — ingen «system» å løse opp
-  // lenger. Funksjonen beholdes som API (samme kontrakt som før) fordi
-  // app.js/tester leser gjennom den.
+  // Systemets eget valg. `null` der nettleseren ikke kan svare: da er det lyst.
+  var systemDark = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+
+  // Drakten som faktisk males: alltid 'light' eller 'dark'.
   function effective() {
-    return current;
+    if (current !== 'system') return current;
+    return systemDark && systemDark.matches ? 'dark' : 'light';
   }
 
   function apply() {
-    document.documentElement.setAttribute('data-theme', current);
+    var eff = effective();
+    document.documentElement.setAttribute('data-theme', eff);
     var meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', THEME_COLOR[current]);
-    return current;
+    if (meta) meta.setAttribute('content', THEME_COLOR[eff]);
+    return eff;
+  }
+
+  // Mal drakten som gjelder nå, og si fra til lytterne.
+  function repaint() {
+    var eff = apply();
+    for (var i = 0; i < listeners.length; i++) {
+      try { listeners[i](eff, current); } catch (e) { /* en lytter skal ikke velte de andre */ }
+    }
   }
 
   /* Setter drakten for DENNE fanen: attributtet males med én gang, og
@@ -76,10 +87,7 @@
     current = normalize(m);
     var saved = false;
     try { localStorage.setItem(STORAGE_KEY, current); saved = true; } catch (e) { /* privat modus */ }
-    var eff = apply();
-    for (var i = 0; i < listeners.length; i++) {
-      try { listeners[i](eff, current); } catch (e) { /* en lytter skal ikke velte de andre */ }
-    }
+    repaint();
     return saved;
   }
 
@@ -88,6 +96,9 @@
   }
 
   apply();
+  if (systemDark && systemDark.addEventListener) {
+    systemDark.addEventListener('change', function () { if (current === 'system') repaint(); });
+  }
 
   window.HUSKIS_THEME = {
     MODES: MODES,

@@ -468,7 +468,7 @@ async function run(label, vp, mobile) {
   const kontoKnapp = await p.locator('#account-btn').boundingBox();
   log(label + ' 12: siste steg peker på kontoknappen og sier at turen kan tas igjen',
     !fin.arrowHidden && apart(fin.cardRect, kontoKnapp) &&
-    /kontosiden/i.test(await p.locator('#tour-text').innerText()));
+    /Innstillinger › Tips og veiledning/.test(await p.locator('#tour-text').innerText()));
   log(label + ' 12b: framdriften er full på siste steg',
     fin.progress === 100 && fin.index === fin.steps - 1,
     JSON.stringify({ progress: fin.progress, index: fin.index, steps: fin.steps }));

@@ -897,7 +897,6 @@
   // innloggingsskjermen — se paintThemeToggle().
   const cornerControls = document.getElementById('corner-controls');
   const menuToggleBtn = document.getElementById('menu-toggle');
-  const themeToggleBtn = document.getElementById('theme-toggle-btn');
   const authThemeToggleBtn = document.getElementById('auth-theme-toggle-btn');
   const accountBtn = document.getElementById('account-btn');
   const accountModal = document.getElementById('account-modal');
@@ -10371,7 +10370,7 @@
   const MENU_SWIPE_COMMIT = 0.35; // andel av bredden som må til
   const MENU_SWIPE_FLICK = 0.5;   // … eller så mange px/ms
   // Det som eier et sideveis drag selv, eller der et drag betyr «merk teksten».
-  const MENU_SWIPE_IGNORE = 'input, select, textarea, code, .stepper, .toggle-switch, ' +
+  const MENU_SWIPE_IGNORE = 'input, select, textarea, code, .stepper, .seg, .toggle-switch, ' +
     '.confirm-swipe, [role="slider"], [contenteditable]';
 
   function createMenuNav({ overlay, panel, view, page, onChange, onSettled }) {
@@ -10590,7 +10589,7 @@
     panel.addEventListener('keydown', (ev) => {
       const now = top();
       if (!now || ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
-      if (ev.target.closest('input, select, textarea, [role="slider"]')) return;
+      if (ev.target.closest('input, select, textarea, [role="slider"], [role="radiogroup"]')) return;
       if (ev.key === 'ArrowLeft') { if (back()) ev.preventDefault(); return; }
       if (ev.key === 'ArrowRight') {
         const row = ev.target.closest('[data-nav]');
@@ -10788,7 +10787,7 @@
     return b;
   }
 
-  /* ---------- Kontomenyen ----------
+  /* ---------- Innstillingsmenyen (`account` i koden) ----------
      Sidene ligger i index.html; tabellen under gir dem tittel, ikon, verdi og
      plass. En ny undermeny er én `.menu-page` der og én linje her. */
   const accountNavView = document.getElementById('account-nav');
@@ -10871,8 +10870,7 @@
     updateModalOpenClass();
   }
   navCrumbBtn.addEventListener('click', openNavModal);
-  themeToggleBtn.addEventListener('click', () => setTheme(THEME.mode() === 'dark' ? 'light' : 'dark'));
-  authThemeToggleBtn.addEventListener('click', () => setTheme(THEME.mode() === 'dark' ? 'light' : 'dark'));
+  authThemeToggleBtn.addEventListener('click', toggleTheme);
   accountBtn.addEventListener('click', () => openAccount());
   const logoutOthersBtn = document.getElementById('logout-others-btn');
   const pushOffOthersBtn = document.getElementById('push-off-others-btn');
@@ -11542,6 +11540,20 @@
     });
   }
 
+  /* Piltastene i en `radiogroup`: valget flytter seg med fokus, og går rundt i
+     endene. Klikket er den vanlige veien inn, så lytterne er de samme. */
+  function onSegKey(ev) {
+    const step = ev.key === 'ArrowRight' || ev.key === 'ArrowDown' ? 1
+      : ev.key === 'ArrowLeft' || ev.key === 'ArrowUp' ? -1 : 0;
+    if (!step) return;
+    ev.preventDefault();
+    const btns = [...ev.currentTarget.querySelectorAll('.seg-btn')];
+    const i = btns.findIndex((b) => b.classList.contains('is-active'));
+    const next = btns[(i + step + btns.length) % btns.length];
+    next.click();
+    next.focus();
+  }
+
   function setSearchScope(scope) {
     searchScope = SEARCH_SCOPES.indexOf(scope) > -1 ? scope : 'all';
     paintSeg(searchScopeEl, '.seg-btn', (b) => b.dataset.scope === searchScope);
@@ -12077,20 +12089,9 @@
         b.addEventListener('click', () => setEventsHorizon(h.key));
         eventsHorizonEl.appendChild(b);
       });
-      eventsHorizonEl.addEventListener('keydown', onEventsHorizonKey);
+      eventsHorizonEl.addEventListener('keydown', onSegKey);
     }
     paintSeg(eventsHorizonEl, '.seg-btn', (b) => b.dataset.horizon === valgt);
-  }
-  function onEventsHorizonKey(ev) {
-    const steg = ev.key === 'ArrowRight' || ev.key === 'ArrowDown' ? 1
-      : ev.key === 'ArrowLeft' || ev.key === 'ArrowUp' ? -1 : 0;
-    if (!steg) return;
-    ev.preventDefault();
-    const i = EVENT_HORIZONS.findIndex((h) => h.key === eventsHorizon());
-    const neste = EVENT_HORIZONS[(i + steg + EVENT_HORIZONS.length) % EVENT_HORIZONS.length];
-    setEventsHorizon(neste.key);
-    const knapp = eventsHorizonEl.querySelector('[data-horizon="' + neste.key + '"]');
-    if (knapp) knapp.focus();
   }
   /* Bytt horisont. Valget skrives på KONTOEN (og speiles i minnet med én gang,
      så modalen kan males om før serveren har svart). */
@@ -23542,9 +23543,7 @@
     // Idéer og drakt: de SAMME funksjonene og den samme tilstanden som
     // hjørnegruppens knapper — ingen egen kopi av noen av delene.
     if (noteIdeasBtn) noteIdeasBtn.addEventListener('click', openIdeasModal);
-    if (noteThemeBtn) noteThemeBtn.addEventListener('click', () => {
-      setTheme(THEME.mode() === 'dark' ? 'light' : 'dark');
-    });
+    if (noteThemeBtn) noteThemeBtn.addEventListener('click', toggleTheme);
     // Verktøylinjen skal ALDRI stjele markeringen: mister dokumentet
     // markeringen i det knappen får fokus, har execCommand ingenting å virke på.
     noteToolsEl.addEventListener('mousedown', (ev) => {
@@ -25598,9 +25597,7 @@
         renderRecipeView();
       }, 0);
     });
-    if (recipeThemeBtn) recipeThemeBtn.addEventListener('click', () => {
-      setTheme(THEME.mode() === 'dark' ? 'light' : 'dark');
-    });
+    if (recipeThemeBtn) recipeThemeBtn.addEventListener('click', toggleTheme);
     if (recipeMenuBtn) {
       recipeMenuBtn.dataset.dndIgnore = '';
       recipeMenuBtn.innerHTML = ICONS.menuDots;
@@ -28147,7 +28144,7 @@
 
   /* ---- Godkjenne en innlogging på en annen enhet ----
      To veier inn til det samme: QR-koden er en lenke til `?login=<kode>`, og
-     Konto › Innlogging og sikkerhet tar koden som tekst. Lenken er en
+     Innstillinger › Innlogging og sikkerhet tar koden som tekst. Lenken er en
      ADRESSE, og hvem som helst kan sende en adresse — også en kode de selv har
      laget for å få offeret til å logge DERES enhet inn på offerets konto. Derfor:
        • lenken virker bare i en fane som ALLEREDE var innlogget da den ble
@@ -30441,7 +30438,7 @@
     refreshPasskeys();
   });
 
-  // Konto › Innlogging og sikkerhet: samme godkjenning som QR-lenken.
+  // Innstillinger › Innlogging og sikkerhet: samme godkjenning som QR-lenken.
   const accountApproveForm = document.getElementById('account-approve-form');
   const accountApproveCode = document.getElementById('account-approve-code');
   const accountApproveMsg = document.getElementById('account-approve-msg');
@@ -30565,19 +30562,34 @@
      (invitasjons-e-postene er på kontoens språk). Autoritativt:
      docs/mork-drakt.md.
 
-     ÉN kontroll, malt to steder: draktknappen (`#theme-toggle-btn`, fast rett
-     til venstre for kontoknappen) er det raske valget når man først er inne.
-     Innloggingsskjermens knapp (`#auth-theme-toggle-btn`) er SAMME knapp —
-     samme klasse, samme ikon, samme `paintThemeToggle()` — bare inline i
-     språkraden i stedet for fast i hjørnet, siden det ikke finnes noen
-     kontoknapp å stå ved siden av FØR man har en konto. Begge bytter lys ↔
-     mørk i ETT trykk. Ingen «følg systemet» — THEME.MODES er bare
-     `['light', 'dark']`.
+     VALGET har tre verdier (lyst, mørkt, følg systemet) og bor i Innstillinger →
+     Utseende (`#theme-seg`, bygget av THEME.MODES). HURTIGKNAPPENE står der man
+     ikke når innstillingene: på innloggingsskjermen og i de to editorene. De
+     bytter lys ↔ mørk i ETT trykk, og er dermed alltid et eksplisitt valg.
 
      Ingen omlasting, i motsetning til et språkbytte: drakten bor i CSS-tokens
      og i kortfargene, og begge deler kan males på nytt der de står. */
+  const themeSegEl = document.getElementById('theme-seg');
+  const THEME_OPTIONS = {
+    light: { icon: ICONS.sun, label: 'theme.light' },
+    dark: { icon: ICONS.moon, label: 'theme.dark' },
+    system: { icon: ICONS.sunMoon, label: 'theme.system' },
+  };
+  THEME.MODES.forEach((mode) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'seg-btn';
+    b.setAttribute('role', 'radio');
+    b.dataset.mode = mode;
+    b.innerHTML = THEME_OPTIONS[mode].icon;
+    b.append(tr(THEME_OPTIONS[mode].label));
+    b.addEventListener('click', () => setTheme(mode));
+    themeSegEl.appendChild(b);
+  });
+  themeSegEl.addEventListener('keydown', onSegKey);
   function paintTheme() {
     paintThemeToggle();
+    paintSeg(themeSegEl, '.seg-btn', (b) => b.dataset.mode === THEME.mode());
   }
   // Knappene viser drakten som ER aktiv (sol i lys, måne i mørk), og
   // tittelen/aria-label sier hvilken handling ETT trykk utfører. INGEN
@@ -30586,12 +30598,12 @@
   // som om selve handlingen sto «trykket inn» — se ARIA APG om toggle-
   // knapper med stabilt navn + `aria-pressed` versus handlingsnavn uten.
   function paintThemeToggle() {
-    const dark = THEME.mode() === 'dark';
+    const dark = THEME.effective() === 'dark';
     const icon = dark ? ICONS.moon : ICONS.sun;
     const label = tr(dark ? 'theme.toLight' : 'theme.toDark');
     // Oppskriftsflatens knapp slås opp her: den er deklarert lenger ned, og
     // drakten males før den linjen har kjørt.
-    [themeToggleBtn, authThemeToggleBtn, noteThemeBtn,
+    [authThemeToggleBtn, noteThemeBtn,
       document.getElementById('recipe-theme-btn')].forEach((btn) => {
       if (!btn) return;
       btn.innerHTML = icon;
@@ -30599,6 +30611,7 @@
       btn.setAttribute('aria-label', label);
     });
   }
+  function toggleTheme() { setTheme(THEME.effective() === 'dark' ? 'light' : 'dark'); }
   function setTheme(mode) {
     if (mode === THEME.mode()) return;
     const saved = THEME.setMode(mode);   // maler data-theme + varsler lytterne

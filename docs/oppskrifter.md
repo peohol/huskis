@@ -370,7 +370,7 @@ med en feil som kan prøves igjen — aldri en ventende lås utenfor rekkefølge
   avviser en endring av `library_share_id` eller `library_base_role` utenom de
   privilegerte veiene. Ellers kunne hen beholdt tilgangen etter avslutningen.
 - **Invitasjonen** venter på svar, som de vanlige: i mottakerens innboks
-  (kontomenyen) og øverst i bibliotekmodalen, med Godta/Avslå begge steder.
+  (innstillingsmenyen) og øverst i bibliotekmodalen, med Godta/Avslå begge steder.
   Avsenderen ser bare adressen til den har godtatt — en invitasjon røper aldri
   om en adresse har en Huskis-konto. Det sendes ingen e-post om den.
 - **Samtykke til nøyaktig det mottakeren så.** «Godta» åpner først en

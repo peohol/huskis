@@ -5,7 +5,7 @@
   eller en mappe, og de rendres av det samme rad-maskineriet som en liste.
   Filen dekker nettopp de to påstandene, og alt som følger av dem:
 
-     1. Knappen finnes i toppkontrollgruppen, RETT TIL VENSTRE for draktknappen,
+     1. Knappen finnes i toppkontrollgruppen, RETT TIL VENSTRE for innstillingene,
         og åpner modalen.
      1b. Tom-tilstanden («Ingen idéer ennå …») står med LIK luft på alle fire
         sider — den tomme beholderens minstehøyde og hyllegapet la seg ellers
@@ -143,8 +143,8 @@ async function run(label, viewport, touch) {
 
   /* ---- 1. Knappen: plass og virkning ---- */
   const rekkefølge = await p.$$eval('#corner-controls .corner-btn', (els) => els.map((e) => e.id));
-  log(label + ': idéknappen ligger rett til VENSTRE for draktknappen',
-    rekkefølge.indexOf('ideas-btn') === rekkefølge.indexOf('theme-toggle-btn') - 1,
+  log(label + ': idéknappen ligger rett til VENSTRE for innstillingene',
+    rekkefølge.indexOf('ideas-btn') === rekkefølge.indexOf('account-btn') - 1,
     rekkefølge.join(' > '));
   log(label + ': idéknappen har lyspære-ikonet (samme motiv som «Tips» i kontomodalen)',
     await p.$eval('#ideas-btn svg path', (el) => el.getAttribute('d').indexOf('M12 3.2a5.8 5.8 0') === 0));

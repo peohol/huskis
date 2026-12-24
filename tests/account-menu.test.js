@@ -1,5 +1,5 @@
 /*
-  Regresjonstest: KONTOMENYEN (docs/menus.md → «Kontomenyen»).
+  Regresjonstest: INNSTILLINGSMENYEN (docs/menus.md → «Innstillingsmenyen»).
 
   Mekanikken (glidning, tilbake, fokus, sveip) dekkes av
   `menu-navigation.test.js`; her er det INNHOLDET som sjekkes:
@@ -87,7 +87,7 @@ async function run(label, vp, mobile) {
     };
   });
   log(label + ' 1: radene står i avtalt rekkefølge, med verdier og vinkel',
-    rot.rader.join(' / ') === 'Profil| / Innlogging og sikkerhet| / Utseende|100 % / Varsler| / KI-assistenter| / ' +
+    rot.rader.join(' / ') === 'Konto| / Innlogging og sikkerhet| / Utseende|100 % / Varsler| / KI-assistenter| / ' +
       'Tips og veiledning| / Søppelkasse|30 dager' && rot.alleVinkel, rot.rader);
   log(label + ' 1: språket står rett i hovedmenyen, på begge språk, med det valgte synlig',
     rot.lang === 'Språk · Language' && rot.langValgt === 'Norsk', rot);
@@ -108,7 +108,7 @@ async function run(label, vp, mobile) {
   const innhold = {
     profile: ['account-avatar', 'account-name-form', 'account-email-form', 'delete-account-btn'],
     security: ['account-approve-form', 'session-list'],
-    display: ['scale-setting', 'autohide-toggle'],
+    display: ['theme-seg', 'scale-setting', 'autohide-toggle'],
     notifications: ['email-pref-toggle', 'push-device-list'],
     tips: ['tour-restart'],
     trash: ['trash-retention-select'],
@@ -155,6 +155,12 @@ async function run(label, vp, mobile) {
   await p.waitForTimeout(150);
   const str = await p.evaluate(() => ({ zoom: window.HUSKIS_DISPLAY.scale(), fokus: document.activeElement.id,
     side: !document.querySelector('[data-page="display"]').hidden }));
+  await p.evaluate(() => window.HUSKIS_DISPLAY.setScale(130));
+  const tema = await p.evaluate(() => [...document.querySelectorAll('#theme-seg .seg-btn')]
+    .map((b) => { const r = document.createRange(); r.selectNodeContents(b.lastChild);
+      const n = r.getBoundingClientRect(), k = b.getBoundingClientRect(); return n.left >= k.left && n.right <= k.right; }));
+  log(label + ' 4: temanavnene får plass i segmentene, også i 130 %', tema.length === 3 && tema.every(Boolean), tema);
+  await p.evaluate(() => window.HUSKIS_DISPLAY.setScale(80));
   await back(p);
   const verdi = (id) => p.locator('[data-nav="' + id + '"] .obj-menu-value').textContent();
   log(label + ' 4: størrelsen virker med en gang, med menyen og fokuset i ro',

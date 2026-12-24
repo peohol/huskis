@@ -234,14 +234,16 @@ const snapshot = (p) => p.evaluate(() => {
 
 /* Treffbarhet må måles på en rad som FAKTISK er synlig: `elementFromPoint` på et
    punkt utenfor scroll-klippet svarer med det som ligger der, ikke med knappen.
-   Hver rad rulles derfor inn i midten av lista før den treffpunkt-testes. */
+   KNAPPEN rulles derfor inn i midten av lista, ikke raden: en rad med langt navn
+   er høyere enn lista på den smaleste skjermen (219 mot 165 px), og sentrert på
+   raden lå knappens midtpunkt bare 4 px innenfor klippet. */
 const hitTest = (p) => p.evaluate(async () => {
   const rows = [...document.querySelectorAll('#trash-list .trash-row')];
   const out = [];
   for (const row of rows) {
-    row.scrollIntoView({ block: 'center', behavior: 'instant' });
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     const btn = row.querySelector('button');
+    btn.scrollIntoView({ block: 'center', behavior: 'instant' });
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     const b = btn.getBoundingClientRect();
     const hit = document.elementFromPoint((b.left + b.right) / 2, (b.top + b.bottom) / 2);
     out.push({

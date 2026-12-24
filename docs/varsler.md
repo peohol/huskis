@@ -1591,7 +1591,7 @@ build la igjen, altså nettopp den situasjonen opprydningen finnes for.
 ### Enhetene med varsler
 
 Panelet sier hvor mange enheter som har varsler på, og «Vis enheter» åpner
-listen i kontomenyen ([`accounts.md`](accounts.md), «Enheter og økter»).
+listen i innstillingsmenyen ([`accounts.md`](accounts.md), «Enheter og økter»).
 Brukeren skal ikke trenge å vite hva et endepunkt, en service worker eller et
 origin er; raden sier «Chrome · Android», verten, og når den sist ble sett.
 
@@ -2242,7 +2242,7 @@ De to henger sammen på nøyaktig ett punkt, og ellers ikke:
   gjeninnfører «send begge for sikkerhets skyld».
 - `supabase/tests/test-notifications.sql` — RLS, idempotent logging, markøren,
   preferansene og kontosletting.
-- `tests/devices-sessions.test.js` — de to listene i konto-modalen, KJØRT:
+- `tests/devices-sessions.test.js` — de to listene i innstillingsmenyen, KJØRT:
   preview-porten (produksjonsdomenet og `huskis.vercel.app` slipper gjennom, en
   flyktig preview-host og et `preview`-stempel gjør det ikke), at et abonnement
   som ALLEREDE lå på en forhåndsvisning ryddes når siden åpnes — meldt av,

@@ -3,9 +3,9 @@
 Les denne når oppgaven berører fargevalg, `styles.css`-tokens, ikonfarger eller
 palettfargene på kort og rader.
 
-Appen har to drakter: **lys** (som før) og **mørk**. Brukeren velger selv, også
-før innlogging. Det finnes ingen «følg systemet» — bare de to eksplisitte
-valgene.
+Appen har to drakter: **lys** og **mørk**. Brukeren velger selv, også før
+innlogging, eller lar appen følge systemet. I appen heter det «tema»; «drakt» er
+ordet i koden og dokumentene.
 
 ## Valget
 
@@ -13,11 +13,13 @@ valgene.
 |---|---|
 | `light` (standard) | lys drakt |
 | `dark` | mørk drakt |
+| `system` | den operativsystemet står på (`prefers-color-scheme`), også når det skifter mens appen er åpen |
 
-`THEME.MODES` i `theme.js` er `['light', 'dark']` — nøyaktig disse to, i denne
-rekkefølgen. Standarden er lys: appen leser IKKE operativsystemets
-`prefers-color-scheme` noe sted, verken som standard eller løpende — et
-eksplisitt valg er det eneste som styrer.
+`THEME.MODES` i `theme.js` er de tre, i denne rekkefølgen, og velgeren bygges av
+den. `mode()` er valget; `effective()` er drakten som males, og alltid `light`
+eller `dark`. Kode som spør «er det mørkt nå», bruker `effective()`. Standarden er
+lys, så den som aldri har valgt, ser det samme som før. Et eksplisitt valg røres
+aldri av systemet, og der nettleseren ikke kan svare, er `system` lys.
 
 Valget ligger i `localStorage['huskis-theme']` og **bare der**. Det er
 enhetens, ikke kontoens — i motsetning til språket
@@ -26,22 +28,14 @@ det til invitasjons-e-postene. Drakten hører til skjermen man sitter foran og
 lyset i rommet; den har ingen serverside-effekt, og to enheter kan gjerne stå
 forskjellig. Derfor ingen `user_metadata`, ingen synk og ingen fletting.
 
-Kontrollen er SAMME knapp to steder, avhengig av om kontoknappen finnes å stå
-ved siden av:
+**Valget tas i Innstillinger → Utseende → Tema** (`#theme-seg`): appens segmenterte
+bryter med Lyst, Mørkt og System, som `radiogroup` ([`menus.md`](menus.md)).
 
-- **Draktknappen** (`.corner-btn.theme-toggle-btn`, `#theme-toggle-btn`) — i
-  toppkontrollgruppen i øvre høyre hjørne, utenfor toppmenyens flyt, skjult før
-  innlogging (`body.no-auth`) sammen med resten av gruppen
-  (`docs/menus.md`).
-- **Innloggingsskjermens egen** (`.corner-btn.theme-toggle-btn.auth-theme-toggle-btn`,
-  `#auth-theme-toggle-btn`) — den eneste veien inn FØR man har en konto, siden
-  toppkontrollene ikke finnes der ennå. Samme klasser og samme ikon som
-  headerens knapp, malt av samme `paintThemeToggle()` — bare inline i
-  språkraden (`.auth-lang`) i stedet for i hjørnegruppen.
-
-Begge er ÉTT trykk som bytter mellom de to verdiene; ikonet viser drakten som
-ER aktiv (sol i lys, måne i mørk), ikke den du bytter til. Dette er appens
-eneste kontroll for drakt — se [`menus.md`](menus.md).
+**Hurtigknappene** står der man ikke når innstillingene: innloggingsskjermen
+(`#auth-theme-toggle-btn`), notat- og oppskriftseditoren (`#note-theme-btn`,
+`#recipe-theme-btn`) og den offentlige oppskriftssiden (`#pub-theme`). Ett trykk
+bytter fra drakten man SER til den andre, og er alltid et eksplisitt valg — også når
+`system` var valgt. Ikonet viser drakten som er aktiv, ikke den du bytter til.
 
 Et bytte laster **ikke** siden på nytt — drakten bor i CSS-tokens og i
 kortfargene, og begge deler males på plassen sin.
@@ -196,7 +190,7 @@ se `design-system.md` → «Fargekart» for hvilket som er hvilket — står ALL
 uendret i begge drakter. Motivfargene er valgt til å lese godt mot mørk flate
 på egen hånd (ikke avledet fra et L-sett); palettfyllene er fortsatt den lyse
 palettens sett (S=20 %, L=60). Skiftet til den mørke rekka ville gjort
-ikonene grumsete uten å vinne noe. Draktknappens eget ikon er et eksempel på
+ikonene grumsete uten å vinne noe. Temaikonene er et eksempel på
 en motivfarge: sola er oransje, halvmånen himmelblå — to ulike, faste farger,
 ikke «papir» som snur.
 
@@ -403,11 +397,10 @@ båndet og glyfene hadde hver sin kilde. Vakten står i
 `tests/capacitor-android.test.js`, med begrunnelsen skrevet ut i begge
 retninger: låses glyfene igjen, må vindusbakgrunnen låses i samme slengen.
 
-Appens EGEN drakt leser aldri `prefers-color-scheme` — se «Valget» over, det
-finnes ingen «følg systemet» i `theme.js`. Fra targetSdk 33 utleder WebView
-den CSS-egenskapen av appens tema (`isLightTheme`), ikke av telefonens
-nattmodus, men det er uten betydning for oss: DayNight trengs likevel, for
-koblingen mellom bånd og glyfer over.
+Med `system` valgt leser appens egen drakt `prefers-color-scheme`. Fra targetSdk 33
+utleder WebView den av appens tema (`isLightTheme`), ikke direkte av telefonens
+nattmodus, så DayNight er en forutsetning også her: med et permanent lyst tema ville
+svaret alltid vært «light».
 
 Nettleseren er upåvirket: der er `<meta name="theme-color">` det eneste som sier
 noe om rammen, og `theme.js` holder den i takt med `--bg`.
@@ -417,7 +410,7 @@ noe om rammen, og `theme.js` holder den i takt med `--bg`.
 | Fil | Dekker |
 |---|---|
 | `tests/a11y-contrast.test.js` | kontraktstallene i begge drakter, inkludert kortsubtreets `color-mix()`-blandede flater (`--plate*`, `--chip-bg`, `--card-face`, `--card-head-face`, `--cat-face`) og avkryssingskanten/aksentstripen (`--card-accent`, speilet fra `paintCardColor()` i `app.js`) |
-| `tests/dark-mode.test.js` | attributtet før første maling, begge draktknappene (headeren og innloggingsskjermen), varighet over omlasting, speilingen av kortfargene, `color-scheme` og `theme-color`, at et draktbytte ikke river ned en pågående navngiving, og at kortflaten faktisk males om (en regel som stille slutter å gjelde ser ut som «før») uten å posisjonere kortet |
+| `tests/dark-mode.test.js` | attributtet før første maling, temavalget i innstillingene og innloggingsskjermens knapp, «System» (oppstart, live bytte, omlasting), varighet over omlasting, speilingen av kortfargene, `color-scheme` og `theme-color`, at et draktbytte ikke river ned en pågående navngiving, og at kortflaten faktisk males om (en regel som stille slutter å gjelde ser ut som «før») uten å posisjonere kortet |
 | `tests/dnd-viewport-clamp.test.js` | at ingen drakt-regel forskyver dra-geometrien: pekerforankringen måles i mørk drakt på alle fem nivåene (område, mappe, liste, kategori, listepunkt) |
 | `tests/build-version.test.js` | at `theme.js` versjoneres og langtidscaches som de andre klientfilene |
 | `tests/capacitor-android.test.js` | at Android-skallet står på DayNight, at night-variantene snur glyfene, og at `SystemBars.style` er `DEFAULT` |

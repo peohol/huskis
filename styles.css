@@ -13,7 +13,7 @@
      samme lys ovenfra som de nedoverforskjøvne skyggene forutsetter.
    • Delte klasser: .panel-head/.panel-title/.panel-actions (menyoverskrift +
      knapperad), .btn-add (grønn ＋), .trashcan (hvit søppelkasse),
-     .corner-controls/.corner-btn (toppkontrollgruppen: varsler, kalender, søk, drakt, konto),
+     .corner-controls/.corner-btn (toppkontrollgruppen: varsler, kalender, søk, idéer, innstillinger),
      .crumb-btn (navigasjonsknappen), delte sletteknapp-, placeholder- og
      håndtak-regler.
    • Flate-mønster: halvgjennomsiktig hvit (--control-bg) som hviletilstand,
@@ -1164,17 +1164,17 @@ body {
 }
 
 /* Telefon i portrett (samme grense som resten av appen): gruppen deles i TO
-   rader — drakt og konto øverst, de tre innholdsknappene (varsler, kalender,
-   søk) under. Gruppen er dermed to rader uansett om den har fire eller fem
+   rader — idéer og innstillinger øverst, de tre innholdsknappene (varsler, kalender,
+   søk) under. Gruppen er dermed to rader uansett om den har fire, fem eller seks
    knapper, og board-ets klaring står stille når en ny kommer til. Panelet er
    også to rader så smalt, så den andre gruppe-raden legger seg ved siden av
    listefunksjonene i stedet for å skyve panelet nedover — se
    `--corner-btns-overflow` ved `.topbar`.
 
    DELINGEN GJØRES AV `wrap-reverse`, ikke av `order`. DOM-rekkefølgen er
-   fortsatt den brede (varsler → kalender → søk → drakt → konto): flex fyller
-   den første linjen med de tre første, den andre med drakt og konto — og
-   `wrap-reverse` legger den SISTE linjen øverst. Da havner drakt og konto i
+   fortsatt den brede (varsler → kalender → søk → idéer → innstillinger): flex fyller
+   den første linjen med de tre første, den andre med idéer og innstillinger — og
+   `wrap-reverse` legger den SISTE linjen øverst. Da havner innstillingene i
    hjørnet, innholdsknappene på raden under, og regelen «en ny knapp legges
    FØRST i gruppen» holder fortsatt uten en eneste ny utregning. Et usynlig
    bruddelement ville kostet en ekstra flex-linje — altså høyde. */
@@ -1185,7 +1185,7 @@ body {
   }
 }
 
-/* Felles flate for hjørneknappene (varsler, kalender, søk, drakt, konto): flate-mønsteret —
+/* Felles flate for hjørneknappene (varsler, kalender, søk, idéer, innstillinger): flate-mønsteret —
    halvgjennomsiktig hvit → hvit ved hover, samme høyde/radius som resten av
    kontrollene. Innloggingsskjermens draktknapp bruker den samme klassen inline
    i språkraden. */
@@ -2481,7 +2481,7 @@ body.is-dragging * {
 .menu-modal .obj-menu-row:has(.obj-menu-value) .obj-menu-label { flex: 1 1 0; max-width: none; }
 @media (max-width: 350px) { .menu-modal .menu-page-body { padding-inline: 12px; } .menu-modal .menu-divider { margin-inline: -12px; } }
 /* Så smalt er det ikke plass til begge, og da er det navnet som teller. */
-@media (max-width: 310px) { .menu-modal .obj-menu-value { display: none; } }
+@media (max-width: 310px) { .menu-modal .obj-menu-value { display: none; } .menu-modal .modal-head h2 { font-size: var(--fs-md); } }
 .account-list .menu-setting {
   margin: 0;
   padding: 6px var(--menu-row-pad-x);
@@ -2490,7 +2490,7 @@ body.is-dragging * {
   background: none;
 }
 .account-list .menu-setting-label { gap: 10px; font-size: var(--fs-md); }
-/* Kontoslettingen står for seg selv nederst i Profil. */
+/* Kontoslettingen står for seg selv nederst i Konto. */
 .account-delete { margin-top: 14px; padding-top: 18px; border-top: 1px solid var(--line); }
 
 /* Tastatursnarveier i konto-modalen: definisjonsliste i to kolonner, tastene
@@ -3773,11 +3773,11 @@ body.tour-demo .trash-row button:not(.tour-live) { opacity: 0.35; }
        må IKKE flyttes uten at utregningen flyttes med — flagget her er kun
        CSS-sidens kopi av det samme svaret.
      • Toppmenyens grense er ren plass på ÉN linje, og den avhenger av hvor
-       bred hjørnegruppen er. Gruppen har seks knapper (`docs/menus.md`), og
-       med den reserven (`--corner-btns-w`) tar breadcrumben, listefunksjonene
+       bred hjørnegruppen er. Med seks knapper tok breadcrumben, listefunksjonene
        og gruppen mer enn 560 px til sammen: breadcrumben krympet til null og
-       listefunksjonene la seg OPPÅ den. En knapp til flytter grensen igjen —
-       tallet er en konsekvens av gruppens bredde, ikke et designvalg.
+       listefunksjonene la seg OPPÅ den. Gruppen har nå fem (`docs/menus.md`),
+       og grensen er beholdt: den ekstra plassen går til navnene. En knapp til
+       krever en ny måling.
 
    Under grensen legges listefunksjonene på raden under. Panelet blir én
    kontrollhøyde høyere — det er byttet mot at navnene ikke kappes bort.
@@ -3817,6 +3817,7 @@ body.tour-demo .trash-row button:not(.tour-live) { opacity: 0.35; }
   .menu-page-title h2, .menu-setting-label { overflow-wrap: anywhere; hyphens: auto; }
   /* Fire scope på ~200 px: skriften viker, så navnene ikke renner sammen. */
   .seg.search-scope .seg-btn { font-size: 11px; padding-inline: 1px; }
+  .theme-seg.seg .seg-btn { font-size: 12px; padding-inline: 1px; }
   /* Dato og klokkeslett får hver sin linje; ellers ble klokka klippet bort. */
   .time-editor .time-row { flex-wrap: wrap; }
   .time-editor .time-date { flex-basis: 100%; }
@@ -4152,6 +4153,13 @@ body.no-auth .corner-controls { display: none; }
 .menu-setting-wrap { flex-wrap: wrap; row-gap: 8px; }
 .menu-setting-wrap .menu-setting-label { flex: 1 1 11em; }
 .menu-setting-wrap > select { margin-left: auto; }
+/* Temaet: tre like brede segmenter ved siden av etiketten, eller på en egen
+   linje i full bredde der det er trangt. Like høye som trinnvelgeren under. */
+.menu-setting-wrap:has(> .theme-seg) .menu-setting-label { flex: 1 1 4em; }
+.menu-setting > .theme-seg { flex: 4 1 17em; min-width: 0; }
+.theme-seg .seg-btn { min-height: max(var(--touch), calc(var(--touch) / var(--ui-scale))); padding-inline: 4px; }
+.theme-seg .icon { font-size: 20px; }
+@media (max-width: 350px) { .theme-seg .icon { display: none; } }   /* navnet teller mest */
 /* Trinnvelgeren (visningsstørrelsen): − verdi +. Verdien er selv en knapp —
    tilbake til standard. Flaten er feltenes (`.field`), så den leses som ETT
    valg. */
