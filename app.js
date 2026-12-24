@@ -10356,13 +10356,14 @@
       panel.style.marginTop = '';
     }
     // Innhold som lander sent (en liste fra serveren) kan gjøre panelet høyere.
-    new ResizeObserver(() => {
+    // Panelet måles bare mens menyen er åpen (`reset`).
+    const panelRO = new ResizeObserver(() => {
       if (slide || overlay.hidden || !(pinned || isFixed())) return;
       const r = panel.getBoundingClientRect();
       const f = field();
       const y = fitTop(r.top, r.height, f);
       if (Math.abs(y - r.top) > 0.5) placeAt(y, f);
-    }).observe(panel);
+    });
 
     /* ---- Glidningen ----
        `p` går fra 0 (der vi er) til 1 (dit vi skal). Sidene, høyden og
@@ -10484,7 +10485,8 @@
       stack = [];                 // ingen av de gamle sidene er i bruk lenger
       stack = ids.map(entryFor);
       const now = top();
-      if (!now) return;
+      if (!now) { panelRO.unobserve(panel); return; }
+      panelRO.observe(panel);
       if (onChange) onChange(now.id, before && before.id);
       now.el.hidden = false;
       bodyOf(now.el).scrollTop = 0;
