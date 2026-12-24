@@ -31749,6 +31749,15 @@
 
   /* ---------------- Start/stopp av kontomodus ---------------- */
   function cacheKey() { return authUser ? STORAGE_KEY + ':' + authUser.id : STORAGE_KEY; }
+  /* Editorenes egne debouncer, skrevet inn i `state` og bestilt til bufferen.
+     Må kjøres mens `authUser` fortsatt er den som skrev: posten skrivingen
+     havner i, velges idet den bestilles. En feil her skal aldri stoppe en
+     utlogging. */
+  function flushEditors() {
+    [flushNoteSave, flushRecipeSave].forEach((flush) => {
+      try { flush(); } catch (e) { console.error('[huskis] Kunne ikke lagre en åpen editor.', e); }
+    });
+  }
   // ALL lokal synk-tilstand nullstilles sammen: innhold, gravsteiner OG basen.
   // De hører til én og samme bruker, og en base fra forrige konto ville fått
   // fletteren til å tro at den nye kontoens manglende rader var slettet.
@@ -31854,8 +31863,6 @@
     authCodeFor = null;
     stopQrLogin();
     if (cloudStartedFor !== authUser.id) {
-      // Rett fra en konto til en annen: den forriges ventende skriving, som i `cloudStop`.
-      if (cloudStartedFor) flushCacheWrite();
       cloudStartedFor = authUser.id;
       // Nullstill FØRST, last så denne brukerens egen post: uten buffer starter
       // vi helt tomt (og med ukjent historikk), aldri på noe fra en annen konto.
@@ -31944,18 +31951,19 @@
     // tømmes. Køen og kopiene blir liggende i kontoens egen post på disken —
     // med de siste tastetrykkene fra en åpen editor lest inn først.
     try { noteLiveFlush(); } catch (e) { /* ignore */ }
+    flushEditors();
     closeNoteLive();
     clearNoteCollabStore();
-    // En ventende skriving ser på `state` først når den fyrer: uten dette ville
-    // den lagret det tømte treet under i kontoens post, over brukerens arbeid.
-    flushCacheWrite();
-    syncStatus.stop();
     /* Demoen tilhørte den utloggede kontoen. Uten dette blir laget, tidsuret og
        `body.tour-demo` stående for NESTE konto som logger inn — og verre:
        simuleringen ville blitt stående på, så alt den neste gjorde forsvant i
        stedet for å bli lagret. `resetTourState()` avvikler den uten å skrive
        noe; den halve runden skal verken merkes som sett eller gjelde noen andre. */
     resetTourState();
+    // SIST før minnet tømmes: både editorene og avviklingen av demoen (som
+    // rendrer brukerens tre igjen) bestiller en skriving.
+    flushCacheWrite();
+    syncStatus.stop();
     authUser = null;
     // Innhold, gravsteiner og base tømmes SAMMEN. Cachen på disken er nøklet
     // per bruker og røres ikke (samme konto får sitt igjen ved neste innlogging)
@@ -32423,6 +32431,9 @@
       if (event === 'INITIAL_SESSION') settleLoginLink(!!user);
       if (user) {
         if (authUser && authUser.id === user.id) return; // allerede i gang
+        // Rett fra en konto til en annen: fullfør den forriges skriving først, i
+        // samme rekkefølge som `cloudStop` (demoen har lagt hens tre til side).
+        if (authUser) { flushEditors(); resetTourState(); flushCacheWrite(); }
         authUser = { id: user.id, email: user.email, meta: user.user_metadata || {} };
         cloudStart();
       } else if (event === 'SIGNED_OUT') {

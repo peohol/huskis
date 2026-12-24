@@ -541,7 +541,9 @@ med én gang (`flushCacheWrite`) når
   egen bokføring hentes igjen fra serveren;
 - kontoen logges ut eller byttes, før minnet tømmes. Skrivingen leser `state`
   først når den fyrer, og ville ellers lagret det TOMME treet i kontoens post —
-  og dermed slettet alt der som ennå ikke var synket.
+  og dermed slettet alt der som ennå ikke var synket. Åpne editorer lagres først
+  (`flushEditors`), og bufferen skrives sist, etter at en eventuell demo er
+  avviklet. Alt skjer mens `authUser` fortsatt er kontoen som skrev.
 
 Dekkes av `tests/leave-flush.test.js`.
 

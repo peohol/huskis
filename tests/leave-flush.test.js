@@ -20,6 +20,14 @@
        endringen skal med i den samme skrivingen.
     5. Utlogging inne i vinduet: kontoens post på enheten beholder endringen
        og innholdet, i stedet for å bli overskrevet av det tømte treet.
+    6. Utlogging mens demonstrasjonen kjører: avviklingen av den bestiller en
+       ny skriving, og heller ikke den får lagre det tømte treet.
+    7. Utlogging rett etter skriving i et notat og i en oppskrift: teksten er
+       med, selv om editorens egen pause ikke er over.
+    8. Rett fra en konto til en annen, uten utlogging: den forriges endring og
+       åpne oppskrift ligger i den forriges post — og ikke i den nyes.
+    9. Det samme byttet mens demonstrasjonen kjører: treet den la til side,
+       tilhører den forrige og skal ikke dukke opp hos den nye.
 
   I 1–3 når endringen ikke serveren før siden er borte: synken er stengt til
   omlastingen, så det er bufferen som måles.
@@ -45,22 +53,26 @@ const ID = {
   uni: '00000000-0000-4000-8000-000000000001', group: '00000000-0000-4000-8000-000000000002',
   card: '00000000-0000-4000-8000-000000000003', a: '00000000-0000-4000-8000-000000000004',
   b: '00000000-0000-4000-8000-000000000005', book: '00000000-0000-4000-8000-000000000006',
-  recipe: '00000000-0000-4000-8000-000000000007',
+  recipe: '00000000-0000-4000-8000-000000000007', shelf: '00000000-0000-4000-8000-000000000008',
+  note: '00000000-0000-4000-8000-000000000009',
 };
 function buildDB() {
   const base = (extra) => Object.assign({ owner_id: UID, trashed: false, locked: false, unlocked: false,
     invite_policy: 'inherit', ts: 1, org: 'a', pos: 0, pos_ts: 0, pos_org: '' }, extra);
   return {
-    profiles: [{ id: UID, email: 'me@x.no', display_name: 'Meg Selv', user_metadata: {} }],
+    profiles: [{ id: UID, email: 'me@x.no', display_name: 'Meg Selv', user_metadata: {} },
+      { id: 'uB', email: 'b@x.no', display_name: 'Bo', user_metadata: SESSION.user_metadata }],
     universes: [base({ id: ID.uni, name: 'Område' })],
     groups: [base({ id: ID.group, universe_id: ID.uni, name: 'Mappe' })],
     cards: [base({ id: ID.card, group_id: ID.group, title: 'Liste', k: true, p: true, lab_ts: 0, lab_org: '' })],
     items: [base({ id: ID.a, card_id: ID.card, text: 'Melk', done: false }),
       base({ id: ID.b, card_id: ID.card, text: 'Brød', done: false, pos: 1 })],
-    note_projects: [base({ id: ID.book, name: 'Kokebok', kind: 'recipe', archived: false })],
+    note_projects: [base({ id: ID.book, name: 'Kokebok', kind: 'recipe', archived: false }),
+      base({ id: ID.shelf, name: 'Bokhylle', kind: 'note', archived: false, pos: 1 })],
     note_folders: [], object_links: [], note_updates: [], note_mark: 1, note_versions: [], recipe_links: [],
     notes: [base({ id: ID.recipe, project_id: ID.book, folder_id: null, kind: 'recipe', archived: false,
-      title: 'Vafler', body: '', recipe: { v: 1, desc: '', serv: 4, ing: { items: [], subs: [] }, step: { items: [], subs: [] } } })],
+      title: 'Vafler', body: '', recipe: { v: 1, desc: '', serv: 4, ing: { items: [], subs: [] }, step: { items: [], subs: [] } } }),
+    base({ id: ID.note, project_id: ID.shelf, folder_id: null, kind: 'note', archived: false, title: 'Notat', body: '' })],
     memberships: [], share_invites: [], tombstones: [],
   };
 }
@@ -96,7 +108,8 @@ const readCache = `(() => {
   const item = s.universes.flatMap((u) => u.groups).flatMap((g) => g.cards)
     .flatMap((c) => c.items).find((i) => i.id === '${ID.a}');
   const recipe = (s.notes || []).find((n) => n.id === '${ID.recipe}');
-  return { done: item ? !!item.done : null, title: recipe ? recipe.title : null };
+  const note = (s.notes || []).find((n) => n.id === '${ID.note}');
+  return { done: item ? !!item.done : null, title: recipe ? recipe.title : null, note: note ? note.title : null };
 })()`;
 const findCacheKey = (page) => page.evaluate((uid) => {
   window.__cacheKey = Object.keys(localStorage).find((k) => k.endsWith(':' + uid)
@@ -178,6 +191,96 @@ const checkSel = (id) => '.item[data-id="' + id + '"] .item-check';
   await page.waitForTimeout(300); // fraværsbevis: en glemt debounce (120 ms) ville overskrevet posten
   r = await page.evaluate(readCache);
   check('5: posten beholder endringen gjennom en utlogging', r.done === true, r);
+  await page.close();
+
+  // 6) Demonstrasjonen legger brukerens tre tilbake idet den avvikles.
+  page = await open(ctx, buildDB());
+  await findCacheKey(page);
+  await page.evaluate((sel) => { window.HK_MOCK.setOffline(true); document.querySelector(sel).click(); }, checkSel(ID.a));
+  await page.waitForTimeout(300); // posten skal være skrevet på vanlig vis FØR demoen
+  check('oppsett: endringen ligger i posten før demoen', (await page.evaluate(readCache)).done === true);
+  await page.evaluate(() => { window.__huskis.tour.start(); });
+  await page.waitForFunction(() => window.__huskis.tour.sim, null, { timeout: 5000 });
+  await page.evaluate(() => { window.__huskis.logout(); });
+  await page.waitForFunction(() => !window.__huskis.authUser, null, { timeout: 8000 });
+  await page.waitForTimeout(300); // fraværsbevis, som i 5
+  r = await page.evaluate(readCache);
+  check('6: posten overlever en utlogging midt i demonstrasjonen', r.done === true, r);
+  await page.close();
+
+  // 7) Editorens egen pause (400–500 ms) er lengre enn utloggingen tar.
+  const skriv = `(id, text) => { const t = document.getElementById(id); t.value = text;
+    t.dispatchEvent(new Event('input', { bubbles: true })); }`;
+  for (const e of [
+    { navn: 'notat', tab: 'notes', open: 'openNoteEditor', id: ID.note, felt: 'note-title-input', nokkel: 'note' },
+    { navn: 'oppskrift', tab: 'recipes', open: 'openRecipe', id: ID.recipe, felt: 'recipe-title-input', nokkel: 'title' },
+  ]) {
+    page = await open(ctx, buildDB());
+    await findCacheKey(page);
+    await page.evaluate((e) => {
+      window.__huskis.setMainTab(e.tab);
+      window.__huskis[e.open](e.id, { edit: true });
+    }, e);
+    await page.waitForTimeout(700); // åpningens egne lagringer skal være ute av bildet
+    await page.evaluate(`(${skriv})('${e.felt}', 'Skrevet sist'); window.HK_MOCK.setOffline(true); window.__huskis.logout(); 0`);
+    await page.waitForFunction(() => !window.__huskis.authUser, null, { timeout: 8000 });
+    await page.waitForTimeout(300); // fraværsbevis, som i 5
+    r = await page.evaluate(readCache);
+    check('7: ' + e.navn + ' – teksten er med gjennom en utlogging', r[e.nokkel] === 'Skrevet sist', r);
+    await page.close();
+  }
+
+  // 8) Direkte kontobytte. Hendelsen leveres av den ekte innloggingsveien
+  //    (`verifyOtp`), og endringene gjøres i det A fortsatt er innlogget.
+  page = await open(ctx, buildDB());
+  await findCacheKey(page);
+  await page.evaluate(async (id) => {
+    await window.HK_MOCK._edit((db) => {
+      db.otp = db.otp || {};
+      db.otp['b@x.no'] = { code: '123456', expires: Date.now() + 60000 };
+    });
+    window.__huskis.setMainTab('recipes');
+    window.__huskis.openRecipe(id, { edit: true });
+  }, ID.recipe);
+  await page.evaluate(`(async () => {
+    const c = window.__huskis.client;
+    c.auth.onAuthStateChange(() => {});
+    await c.auth.verifyOtp({ email: 'b@x.no', token: '123456', type: 'email' });
+    // Hendelsen kommer i en egen oppgave etter svaret: dette er siste sjanse før den.
+    document.querySelector('${checkSel(ID.a)}').click();
+    (${skriv})('recipe-title-input', 'Skrevet sist');
+  })()`);
+  await page.waitForFunction(() => window.__huskis.authUser && window.__huskis.authUser.id === 'uB'
+    && window.__huskis.lastMy, null, { timeout: 8000 });
+  await page.waitForTimeout(700); // fraværsbevis: editorens egen pause (400 ms) + debouncen
+  r = await page.evaluate(readCache);
+  check('8: den forrige kontoens avkryssing er i dens egen post', r.done === true, r);
+  check('8: … og den åpne oppskriften', r.title === 'Skrevet sist', r);
+  const lekket = await page.evaluate(() => Object.keys(localStorage)
+    .filter((k) => k.endsWith(':uB') && localStorage.getItem(k).includes('Skrevet sist')));
+  check('8: ingenting av det ligger i den nye kontoens post', lekket.length === 0, lekket);
+  await page.close();
+
+  // 9) Direkte kontobytte midt i demonstrasjonen.
+  page = await open(ctx, buildDB());
+  await findCacheKey(page);
+  await page.evaluate(async () => {
+    await window.HK_MOCK._edit((db) => {
+      db.otp = db.otp || {};
+      db.otp['b@x.no'] = { code: '123456', expires: Date.now() + 60000 };
+    });
+    window.__huskis.tour.start();
+  });
+  await page.waitForFunction(() => window.__huskis.tour.sim, null, { timeout: 5000 });
+  await page.evaluate(() => window.__huskis.client.auth.verifyOtp({ email: 'b@x.no', token: '123456', type: 'email' }).then(() => 0));
+  await page.waitForFunction(() => window.__huskis.authUser && window.__huskis.authUser.id === 'uB'
+    && window.__huskis.lastMy, null, { timeout: 8000 });
+  await page.evaluate(() => { window.__huskis.tour.end('done'); });
+  await page.waitForTimeout(300); // fraværsbevis, som i 5
+  r = await page.evaluate(readCache);
+  check('9: den forriges post er hel', r.done === false && r.title === 'Vafler', r);
+  const hosB = await page.evaluate(() => window.__huskis.state.universes.map((u) => u.name));
+  check('9: den forriges innhold følger ikke med til den nye kontoen', !hosB.includes('Område'), hosB);
   await page.close();
 
   check('ingen JS-feil', errors.length === 0, errors);
