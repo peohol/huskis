@@ -28695,14 +28695,24 @@
     });
     return out;
   }
-  function mergeHandoffs(local, handoffs) {
+  /* `base` er vår egen synk-base. En rad den andre fanen kjente fra serveren, men
+     som vi aldri har hentet, er ikke slettet hos oss. Den flettes derfor inn, og
+     legges til i basen: da avgjør SERVEREN om den fortsatt finnes. */
+  function mergeHandoffs(local, base, handoffs) {
     const recipeKeep = [];
+    const merged = Object.assign({}, base);
     handoffs.forEach((h) => {
-      const r = reconcile(h.base, h.doc, local, { tombs: tombIds(), foreign: h.foreign });
+      const known = Object.assign({}, h.base);
+      Object.keys(emptyDoc()).forEach((key) => {
+        const seen = new Set([...(local[key] || []), ...(merged[key] || [])].map((x) => x.id));
+        known[key] = (h.base[key] || []).filter((x) => seen.has(x.id));
+        merged[key] = (merged[key] || []).concat((h.base[key] || []).filter((x) => !seen.has(x.id)));
+      });
+      const r = reconcile(known, h.doc, local, { tombs: tombIds(), foreign: h.foreign });
       local = pruneDoc(r.merged);
       recipeKeep.push(...r.recipeKeep);
     });
-    return { local, recipeKeep };
+    return { local, base: merged, recipeKeep };
   }
   // Innholdet ligger nå i `state`. Posten slippes først når bufferen har det også
   // — og bare hvis fanen ikke har lagt igjen noe nyere i mellomtiden.
@@ -30104,8 +30114,8 @@
       // som usynket (fail closed — heller «vent» enn en reload som mister den).
       const seq = saveSeq;
       const mergeRound = () => {
-        const { local, recipeKeep } = mergeHandoffs(docFromMyState(), handoffs);
-        const res = reconcile(cloudBase || emptyDoc(), local, remote, opts());
+        const { local, base, recipeKeep } = mergeHandoffs(docFromMyState(), cloudBase || emptyDoc(), handoffs);
+        const res = reconcile(base, local, remote, opts());
         res.recipeKeep = recipeKeep.concat(res.recipeKeep);
         return res;
       };

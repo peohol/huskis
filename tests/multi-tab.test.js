@@ -24,6 +24,9 @@
     6. Står en overlevering uten synk-base, spørres serveren før noe skrives:
        en permanent slettet rad gjenoppstår ikke, et nytt punkt gjør det.
     7. En synket fane legger ikke igjen noe når den lukkes.
+    8. Rader fane 1 har synket, men fane 2 aldri har hentet: en senere endring
+       av en av dem er med, en slettet av dem forblir slettet på serveren, og
+       en som er slettet av en annen enhet, gjenoppstår ikke.
 
   Ett viewport: ren lagringslogikk, uten avhengighet av layout eller pekertype.
 
@@ -215,6 +218,37 @@ let browser;
     await one.waitForFunction(() => window.__huskis.updateSafety().safe, null, { timeout: 15000, polling: 100 });
     await close(one);
     check('7: en synket fane legger ikke igjen noe', await handoffs(two) === 0, await handoffs(two));
+    await ctx.close();
+  }
+
+  { // 8) Fane 2 får ingen runder fra før radene lages til fane 1 er borte.
+    const { ctx, one, two } = await pair();
+    await two.evaluate(() => window.HK_MOCK.setOffline(true));
+    await one.evaluate(() => window.HK_MOCK.setOffline(false));
+    const ny2 = nr(8), ny3 = nr(9);
+    for (const id of [ID.ny, ny2, ny3]) await edit(one, 'add', { id, text: 'synket' });
+    await one.waitForFunction((id) => JSON.parse(localStorage.getItem('hk-mock-db')).items.some((i) => i.id === id)
+      && window.__huskis.updateSafety().safe, ny3, { timeout: 15000, polling: 100 });
+    await one.evaluate(() => window.HK_MOCK.setOffline(true));
+    await edit(one, 'rename', { id: ID.ny, text: 'endret etterpå' });
+    await edit(one, 'rename', { id: ny2, text: 'endret etterpå' });
+    await one.evaluate((id) => {
+      const card = window.__huskis.state.universes[0].groups[0].cards[0];
+      card.items = card.items.filter((i) => i.id !== id);
+      window.__huskis.state._tomb.items[id] = Date.now();
+      window.__huskis.save();
+    }, ny3);
+    await close(one);
+    check('oppsett: fane 2 har aldri sett radene', !(await local(two))[ID.ny]);
+    await two.evaluate((id) => window.HK_MOCK._edit((db) => {
+      db.items = db.items.filter((i) => i.id !== id);
+    }), ny2);
+    await two.evaluate(() => window.HK_MOCK.setOffline(false));
+    await settled(two);
+    const s = await server(two);
+    check('8: endringen av en rad fane 2 aldri har hentet, er med', !!s[ID.ny] && s[ID.ny].text === 'endret etterpå', s);
+    check('8: … en slik rad slettet på en annen enhet gjenoppstår ikke', !s[ny2], s);
+    check('8: … og en slettet i fane 1 er slettet på serveren', !s[ny3], s);
     await ctx.close();
   }
 
