@@ -16,6 +16,7 @@ const settled = (p, id) => p.waitForFunction((want) => {
 async function openSub(p, id) {
   await p.locator('.menu-page:not([hidden]) [data-nav="' + id + '"]:visible').click();
   await Promise.all([settled(p, id), p.waitForTimeout(330)]);
+  await p.evaluate(() => new Promise((ok) => requestAnimationFrame(() => setTimeout(ok, 0))));   // tegnet
 }
 // Ett nivå tilbake med pilen i toppfeltet.
 async function back(p) {

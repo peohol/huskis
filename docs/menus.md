@@ -72,7 +72,9 @@ klikket nettleseren kan sende etter et sveip, spises.
   fullfører glidningen først. Knappene som farer forbi, tar ikke imot trykk;
   trykket gjelder toppfeltet slik det blir stående. Raske trykk på pilen går
   derfor ett nivå hver, som Escape. Et dobbelt- eller trippeltrykk på en rad
-  åpner undermenyen og velger ingenting i den (`MENU_MULTITAP_MS`).
+  åpner undermenyen og velger ingenting i den (`MENU_MULTITAP_MS`). Tiden
+  regnes fra trykket ble gjort, og et trykk fra før siden var tegnet, teller
+  aldri som ment for den. Da holder regelen også på en treg telefon.
 
 ### Slik lager du en ny undermeny
 
