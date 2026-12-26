@@ -10379,8 +10379,8 @@
     let swipe = null;    // fingeren som er nede, eller null
     let pinned = false;  // toppkanten er låst (sentrerte flater)
 
-    let press = null;    // siste trykk med mus eller finger: { x, y, t }
-    let burst = null;    // trykket som byttet side, og de som følger rett etter: { x, y, t, forward }
+    let press = null;    // trykket som behandles nå, med mus eller finger: { x, y, t }
+    let burst = null;    // trykket som byttet side, og de som følger rett etter: { x, y, t, forward, shown }
 
     const top = () => stack[stack.length - 1] || null;
     const bodyOf = (el) => el.querySelector('.menu-page-body') || el;
@@ -10502,6 +10502,7 @@
       gone.el.hidden = true;
       bodyOf(shown.el).scrollTop = at;
       if (onSettled) onSettled();
+      markShown();
     }
     // Avbryt det som pågår, og la menyen stå stille der den hører hjemme.
     function settle() { swipe = null; endSlide(); }
@@ -10521,7 +10522,12 @@
 
     // Sidebyttet kom av et trykk: de neste på samme sted hører til den samme gesten.
     function startBurst(forward) {
-      burst = press && performance.now() - press.t < 50 ? Object.assign({ forward }, press) : null;
+      burst = press && Object.assign({ forward, shown: Infinity }, press);
+    }
+    // Siden står stille og er tegnet: først nå kan et trykk være ment for den.
+    function markShown() {
+      const b = burst;
+      if (b) requestAnimationFrame(() => setTimeout(() => { b.shown = performance.now(); }, 0));
     }
 
     function goTo(id) {
@@ -10554,6 +10560,7 @@
     // Vis en sti direkte, uten glidning: åpning, dyplenke, lukking.
     function reset(ids) {
       settle();
+      burst = null;
       const before = top();
       [...view.children].forEach((el) => { el.hidden = true; });
       stack = [];                 // ingen av de gamle sidene er i bruk lenger
@@ -10608,13 +10615,16 @@
     /* ---- Dobbelt- og trippeltrykk ----
        Gjentatte trykk på samme sted skal ikke velge det som tilfeldigvis lander
        under fingeren på den nye siden. Toppfeltet er unntaket på vei tilbake:
-       der er hvert trykk på pilen ett nivå. Tastaturet (`detail` 0) går fritt. */
+       der er hvert trykk på pilen ett nivå. Tastaturet (`detail` 0) går fritt.
+       Det som teller, er når trykket ble GJORT (`timeStamp`): på en treg telefon
+       behandles det lenge etter, og kanskje før den nye siden er tegnet. */
     view.addEventListener('click', (ev) => {
       if (!ev.detail) return;
-      const now = { x: ev.clientX, y: ev.clientY, t: performance.now() };
-      const same = burst && now.t - burst.t < MENU_MULTITAP_MS &&
+      const now = { x: ev.clientX, y: ev.clientY, t: ev.timeStamp };
+      const same = burst && (now.t - burst.t < MENU_MULTITAP_MS || now.t < burst.shown) &&
         Math.hypot(now.x - burst.x, now.y - burst.y) < MENU_MULTITAP_PX;
       press = now;
+      setTimeout(() => { if (press === now) press = null; }, 0);
       if (!same) { burst = null; return; }
       burst.t = now.t;
       if (ev.target === view) return;               // noe glir: lytteren under
