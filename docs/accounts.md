@@ -109,6 +109,7 @@ origin, i klartekst. De to øverste postene er de tunge:
 |---|---|---|
 | `sb-<prosjekt-ref>-auth-token` | hele sesjonen: `access_token` (kortlevd JWT), **`refresh_token`**, og brukeren | skrives av supabase-js selv (`persistSession` og `autoRefreshToken` står på klientens standard `true`). Fornyer seg selv så lenge posten finnes; forsvinner ved utlogging |
 | `mine-lister-v1:<uid>` (`cacheKey()`) | offline-bufferen: HELE brukerens innhold, pluss synk-basen og gravsteinene | til utlogging/kontosletting rydder den. Den usuffikserte `mine-lister-v1` kan ligge igjen fra tiden før kontoer, og leses bare av migreringsflyten nederst |
+| `mine-lister-v1:<uid>:tab:<fane>` | usynkede endringer fra en fane som ble lukket — samme brukerinnhold som bufferen («Flere faner deler bufferen») | til neste synk-runde har flettet dem inn, eller kontoen slettes |
 | `mine-lister-device` | enhetens `deviceId` — `org`/`posOrg` i LWW-stemplingen | permanent på enheten |
 | `huskis-lang`, `huskis-theme` | språk og drakt, bevisst PER ENHET (`docs/sprak.md`, `docs/mork-drakt.md`) | permanent på enheten |
 | `hk-migrated:<uid>` | engangsflagg for v1-migreringen | permanent på enheten |
@@ -547,6 +548,39 @@ med én gang (`flushCacheWrite`) når
   avviklet. Alt skjer mens `authUser` fortsatt er kontoen som skrev.
 
 Dekkes av `tests/leave-flush.test.js`.
+
+### Flere faner deler bufferen
+
+Bufferen er én post per konto, og hver fane skriver HELE sin tilstand. Den siste
+som skriver, legger seg over de andre — trygt så lenge alle fanene lever og har
+endringene sine i minnet, men ikke når en fane forsvinner før endringen har nådd
+serveren. Da legger den i tillegg igjen innholdet sitt i en egen post,
+`mine-lister-v1:<uid>:tab:<fane>` (`handOffUnsynced`: på vei ut, når siden
+skjules, ved utlogging og ved kontobytte — bare når noe er usynket).
+
+- **Neste synk-runde tar den inn** (`handoffsIn` → `mergeHandoffs`), i en annen
+  fane eller ved neste oppstart. Posten bærer sin egen synk-base, så den flettes
+  treveis som enhver klient: nyeste endring vinner, slettet innhold gjenoppstår
+  ikke, og uten gyldig base spørres gravsteinene først.
+- **Posten er innholdet slik det synkes, ikke slik det vises.** De virtuelle
+  beholderne og den personlige rekkefølgen følger ikke med; for en fane som
+  startet uten nett, er basens plassering fasiten (`withServerPlaces`).
+- **Posten fjernes først når innholdet ligger både i `state` og i bufferen.**
+  Midt i en redigering venter den. En fane som bare var skjult, fjerner sin egen
+  når den er i takt med serveren.
+- **Postene hoper seg ikke opp uten nett.** En side som starter, tar over de
+  postene bufferen alt inneholder (`adoptHandoffs`), og bærer dem videre i sin
+  egen. En post med noe bufferen mangler, blir stående til den er flettet inn.
+- **Postene fortrenger aldri bufferen.** Er lagringen full, viker de som ikke har
+  noe `state` mangler, og skrivingen prøves igjen (`setItemMakingRoom`). Gjelder
+  det en notatkø, skrives bufferen rett etterpå, så den bærer det postene sikret.
+  En post med noe `state` mangler, røres ikke.
+- Uten nett vises ikke det andre faner la igjen før første runde når fram. Det
+  ligger trygt på enheten imens.
+- Kontosletting fjerner postene, og en annen åpen fane legger ikke igjen en ny:
+  den ser at bufferen den har brukt, er borte (`noteAccountGone`).
+
+Dekkes av `tests/multi-tab.test.js`.
 
 ### Gjenoppstandelse: hvorfor basen lagres og gravsteinene håndheves
 

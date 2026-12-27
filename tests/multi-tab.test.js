@@ -1,0 +1,615 @@
+/*
+  Nettlesertest for FLERE FANER med samme konto (mot mock-backend, ?mock=1).
+
+  Fanene deler én lokal buffer, og den som skriver sist, skriver hele sin
+  tilstand over den forriges. En fane som lukkes før endringen har nådd
+  serveren, legger derfor igjen tilstanden sin i en egen post som neste
+  synk-runde fletter inn (docs/accounts.md, «Flere faner deler bufferen»).
+
+  Fane 1 er frakoblet i det den lukkes: slik når endringen garantert ikke
+  serveren selv, og testen avhenger ikke av hvor fort maskinen er.
+
+  Verifiserer:
+    1. Avkryssing, nytt punkt og permanent sletting i fane 1, som så lukkes.
+       Fane 2 gir et annet punkt nytt navn og skriver bufferen. Alt fra begge
+       fanene står på serveren og i fane 2, og posten er ryddet bort.
+    2. Samme, men fane 2 er også borte før den rakk en runde: neste oppstart
+       fletter inn det som ligger igjen.
+    3. Ingen gjenoppliving: et punkt som er slettet på serveren etter at
+       fane 1 ble lukket, kommer ikke tilbake.
+    4. Nyere arbeid vinner: har fane 2 endret det SAMME punktet senere, står
+       den endringen.
+    5. Midt i en redigering i fane 2 venter overleveringen, og redigeringen
+       står; etterpå flettes den inn.
+    6. Står en overlevering uten synk-base, spørres serveren før noe skrives:
+       en permanent slettet rad gjenoppstår ikke, et nytt punkt gjør det.
+    7. En synket fane legger ikke igjen noe når den lukkes.
+    8. Rader fane 1 har synket, men fane 2 aldri har hentet: en senere endring
+       av en av dem er med, en slettet av dem forblir slettet på serveren, og
+       en som er slettet av en annen enhet, gjenoppstår ikke.
+    9. Flere økter på rad uten nett legger igjen én overlevering, ikke én per
+       økt, og alt fra dem når serveren.
+   10. Full lagring: overleveringen viker for bufferen, og for notatkøene uten
+       at det den sikret, går tapt.
+   11. Legger fanen igjen noe nyere mens mottakeren rydder, blir det liggende
+       og flettes inn i neste runde.
+   12. Feiler bufferskrivingen hos mottakeren, blir overleveringen liggende.
+   13. En annen kontos overlevering leses ikke og røres ikke.
+   14. Når mottakeren ikke fram med det den tok over, legger den det igjen selv.
+   15. Slettes kontoen i én fane, legger den andre ikke igjen noe av den,
+       og det den alt har lagt igjen, slettes med kontoen.
+   16. Direkte delt mappe og notat, også fra en fane som startet uten nett:
+       innholdet kommer fram, mens de virtuelle beholderne og den personlige
+       rekkefølgen ikke gjør det.
+   17. Ut- og innlogging i samme fane tar igjen det som ble lagt igjen.
+
+  Ett viewport: ren lagringslogikk, uten avhengighet av layout eller pekertype.
+
+  Kjør:
+    python3 -m http.server 8000
+    NODE_PATH=$(npm root -g) node tests/multi-tab.test.js
+*/
+const { chromium } = require(require('path').join(process.env.NODE_PATH || require('child_process').execSync('npm root -g').toString().trim(), 'playwright'));
+const { openSub } = require('./menu-fixture');
+const BASE = process.env.HUSKIS_URL || 'http://localhost:8000';
+
+let passed = 0, failed = 0;
+function check(name, cond, evidence) {
+  if (cond) { passed++; console.log('PASS', name); return; }
+  failed++;
+  console.log('FAIL', name, evidence === undefined ? '' : '→ ' + JSON.stringify(evidence));
+}
+
+const UID = 'uMe';
+const nr = (n) => '00000000-0000-4000-8000-00000000000' + n;
+const ID = { uni: nr(1), group: nr(2), card: nr(3), a: nr(4), b: nr(5), c: nr(6), ny: nr(7) };
+const SESSION = { id: UID, email: 'me@x.no', user_metadata: { onboarding: { v: 3, status: 'done' },
+  tips: { drag: true, trash: true, moveList: true, dragTrash: true } } };
+function buildDB() {
+  const base = (extra) => Object.assign({ owner_id: UID, trashed: false, locked: false, unlocked: false,
+    invite_policy: 'inherit', ts: 1, org: 'a', pos: 0, pos_ts: 0, pos_org: '' }, extra);
+  return {
+    profiles: [{ id: UID, email: 'me@x.no', display_name: 'Meg Selv', user_metadata: {} }],
+    universes: [base({ id: ID.uni, name: 'Område' })],
+    groups: [base({ id: ID.group, universe_id: ID.uni, name: 'Mappe' })],
+    cards: [base({ id: ID.card, group_id: ID.group, title: 'Liste', k: true, p: true, lab_ts: 0, lab_org: '' })],
+    items: ['a', 'b', 'c'].map((k, i) => base({ id: ID[k], card_id: ID.card, text: k, done: false, pos: i })),
+    memberships: [], share_invites: [], tombstones: [],
+  };
+}
+
+// En konto med én av hvert: idéer, notater, en oppskrift og en kobling i tillegg til listene.
+function fullDB() {
+  const db = buildDB();
+  const row = (extra) => Object.assign({ owner_id: UID, trashed: false, locked: false, unlocked: false,
+    invite_policy: 'inherit', ts: 1, org: 'a', pos: 0, pos_ts: 1, pos_org: 'a' }, extra);
+  const id = (n) => '00000000-0000-4000-8000-0000000002' + n;
+  const body = { v: 1, blocks: [{ t: 'p', c: [{ s: 'Litt tekst' }] }] };
+  const recipe = { v: 1, desc: 'God', serv: 4,
+    ing: { items: [{ id: 'i1', q: 2, q2: null, f: 0, qs: '', u: 'dl', t: 'melk' }], subs: [] },
+    step: { items: [{ id: 's1', t: 'Rør.' }], subs: [] } };
+  db.items[0].start_at = '2026-01-02T10:00:00.000Z'; db.items[0].due_at = '2026-01-03T10:00:00.000Z';
+  db.items[1].is_cat = true; db.items[2].cat_id = ID.b;
+  db.ideas = [row({ id: id(11), text: 'Kategori', is_cat: true }), row({ id: id(12), text: 'Idé', cat_id: id(11) })];
+  db.note_projects = [row({ id: id(21), name: 'Hylle', kind: 'note' }), row({ id: id(22), name: 'Kokebok', kind: 'recipe' })];
+  db.note_folders = [row({ id: id(23), project_id: id(21), name: 'Notatbok', kind: 'note' })];
+  db.notes = [row({ id: id(31), project_id: id(21), folder_id: id(23), title: 'Notat', body, kind: 'note' }),
+    row({ id: id(32), project_id: id(21), folder_id: null, title: 'Fritt', body, kind: 'note' }),
+    row({ id: id(33), project_id: id(22), folder_id: null, title: 'Suppe', body: '', recipe, kind: 'recipe' })];
+  db.object_links = [{ id: id(41), owner_id: UID, note_project_id: null, note_folder_id: null, note_id: id(31),
+    universe_id: ID.uni, group_id: null, card_id: null, ts: 1, org: 'a' }];
+  return db;
+}
+
+const errors = [];
+/* `offline`: mocken er frakoblet før appen starter, så siden bare har bufferen. */
+async function open(ctx, seed, offline) {
+  const page = await ctx.newPage();
+  if (offline) {
+    await page.addInitScript(() => {
+      let mock;
+      Object.defineProperty(window, 'HK_MOCK', { configurable: true, get: () => mock,
+        set: (v) => { mock = v; v.setOffline(true); } });
+    });
+  }
+  page.on('pageerror', (e) => errors.push(String(e)));
+  // Såingen skjer på en side uten app, så ingen levende fane skriver over den.
+  await page.goto(BASE + '/favicon.svg');
+  await page.evaluate(([db, s]) => {
+    if (db) { localStorage.clear(); localStorage.setItem('hk-mock-db', JSON.stringify(db)); }
+    sessionStorage.setItem('hk-mock-session', JSON.stringify(s));
+  }, [seed || null, SESSION]);
+  await page.goto(BASE + '/?mock=1');
+  await page.waitForFunction((off) => window.__huskis && window.__huskis.authUser
+    && (off ? window.__huskis.state.universes.length : window.__huskis.lastMy
+      && window.__huskis.updateSafety().safe), !!offline, { timeout: 15000, polling: 100 });
+  return page;
+}
+// To faner, begge i ro.
+async function pair(db, fresh) {
+  const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 } });
+  const one = await open(ctx, db || buildDB());
+  if (fresh) {
+    await one.evaluate(() => window.HK_MOCK.setOffline(true));
+    await one.waitForTimeout(300);
+    await one.evaluate(() => localStorage.removeItem('mine-lister-v1:uMe'));
+  }
+  const two = await open(ctx);
+  await one.evaluate(() => window.HK_MOCK.setOffline(true));
+  return { ctx, one, two };
+}
+const edit = (page, fn, arg) => page.evaluate(([src, id, arg]) => {
+  const h = window.__huskis;
+  const card = h.state.universes[0].groups[0].cards[0];
+  const now = Date.now();
+  const stamp = (o) => { o.ts = Math.max(now, (o.ts || 0) + 1); o.org = localStorage.getItem('mine-lister-device'); };
+  const it = card.items.find((i) => i.id === id);
+  if (src === 'rename') { it.text = arg; stamp(it); }
+  if (src === 'add') { const n = Object.assign(JSON.parse(JSON.stringify(card.items[0], (k, v) => (k[0] === '_' ? undefined : v))), { id, text: arg, pos: 9 }); stamp(n); card.items.push(n); }
+  h.save(); h.render();
+}, [fn, arg.id, arg.text]);
+const tick = (page, id) => page.click('.item[data-id="' + id + '"] .item-check');
+const handoffs = (page) => page.evaluate(() => Object.keys(localStorage).filter((k) => k.includes(':tab:')).length);
+const server = (page) => page.evaluate(() => {
+  const o = {};
+  JSON.parse(localStorage.getItem('hk-mock-db')).items.forEach((i) => { o[i.id] = { text: i.text, done: !!i.done }; });
+  return o;
+});
+const local = (page) => page.evaluate(() => {
+  const o = {};
+  window.__huskis.state.universes[0].groups[0].cards[0].items.forEach((i) => { o[i.id] = { text: i.text, done: !!i.done }; });
+  return o;
+});
+/* Noe skjer én gang rett etter at siden har skrevet bufferen MENS en
+   overlevering venter, altså midt i mottakerens opprydding: nettet faller ut
+   (`offline`), eller den andre fanen legger igjen noe nyere (`newer`).
+   `fail`: bufferen kan ikke skrives før `window.__gjenopprett()`. */
+const duringDrop = (page, fn, arg) => page.evaluate(([src, arg]) => {
+  const orig = Storage.prototype.setItem;
+  const key = 'mine-lister-v1:uMe';
+  Storage.prototype.setItem = function (k, v) {
+    const waiting = Object.keys(localStorage).find((x) => x.startsWith(key + ':tab:'));
+    if (k === key && src === 'fail') throw new Error('QuotaExceededError');
+    if (k !== key || !waiting) return orig.call(this, k, v);
+    orig.call(this, k, v);
+    Storage.prototype.setItem = orig;
+    if (src === 'offline') window.HK_MOCK.setOffline(true);
+    if (src === 'newer') {
+      const s = JSON.parse(localStorage.getItem(waiting));
+      const row = s.doc.items.find((i) => i.id === arg);
+      row.text = 'nyere fra fane 1'; row.ts = Date.now() + 1000;
+      orig.call(localStorage, waiting, JSON.stringify(s));
+    }
+  };
+  window.__gjenopprett = () => { Storage.prototype.setItem = orig; };
+}, [fn, arg]);
+// Lagringen har plass til 500 tegn til.
+const fillStorage = (page) => page.evaluate(() => {
+  const orig = Storage.prototype.setItem;
+  const used = () => Object.keys(localStorage).reduce((n, k) => n + k.length + localStorage.getItem(k).length, 0);
+  const limit = used() + 500;
+  Storage.prototype.setItem = function (k, v) {
+    const old = this === localStorage ? (localStorage.getItem(k) || '').length : 0;
+    if (this === localStorage && used() - old + v.length > limit) throw new Error('QuotaExceededError');
+    return orig.call(this, k, v);
+  };
+});
+const buffer = (page) => page.evaluate(() => localStorage.getItem('mine-lister-v1:uMe') || '');
+const settled = async (page) => {
+  await page.waitForFunction(() => !Object.keys(localStorage).some((k) => k.includes(':tab:'))
+    && window.__huskis.updateSafety().safe, null, { timeout: 15000, polling: 100 }).catch(() => {});
+};
+// Det siden skriver på vei ut, når de andre fanene et øyeblikk etterpå.
+const close = async (page) => {
+  const ctx = page.context();
+  await page.close({ runBeforeUnload: false });
+  if (ctx.pages().length) await ctx.pages()[0].waitForTimeout(250);
+};
+
+let browser;
+(async () => {
+  browser = await chromium.launch();
+  const parts = [];
+
+  parts.push(async () => { // 1)
+    const { ctx, one, two } = await pair();
+    await tick(one, ID.a);
+    await edit(one, 'add', { id: ID.ny, text: 'nytt' });
+    await one.evaluate((id) => {
+      const h = window.__huskis;
+      const card = h.state.universes[0].groups[0].cards[0];
+      card.items = card.items.filter((i) => i.id !== id);
+      h.state._tomb.items[id] = Date.now();
+      h.save();
+    }, ID.c);
+    await close(one);
+    check('1: fanen la igjen en overlevering', await handoffs(two) === 1, await handoffs(two));
+    await edit(two, 'rename', { id: ID.b, text: 'b fra fane 2' });
+    await settled(two);
+    for (const [hvor, s] of [['serveren', await server(two)], ['fane 2', await local(two)]]) {
+      check('1: avkryssingen fra den lukkede fanen er på ' + hvor, s[ID.a] && s[ID.a].done === true, s);
+      check('1: … og det nye punktet', !!s[ID.ny], s);
+      check('1: … og slettingen', !s[ID.c], s);
+      check('1: … og endringen i fane 2 står', s[ID.b].text === 'b fra fane 2', s);
+    }
+    check('1: posten er ryddet bort', await handoffs(two) === 0);
+    await ctx.close();
+  });
+
+  parts.push(async () => { // 2)
+    const { ctx, one, two } = await pair();
+    await two.evaluate(() => window.HK_MOCK.setOffline(true));
+    await tick(one, ID.a);
+    await close(one);
+    await edit(two, 'rename', { id: ID.b, text: 'b fra fane 2' });
+    await close(two);
+    const tre = await open(ctx);
+    await settled(tre);
+    const s = await server(tre);
+    check('2: neste oppstart tar igjen begge fanene', s[ID.a].done === true && s[ID.b].text === 'b fra fane 2', s);
+    await ctx.close();
+  });
+
+  parts.push(async () => { // 3) + 4)
+    const { ctx, one, two } = await pair();
+    await two.evaluate(() => window.HK_MOCK.setOffline(true));
+    await tick(one, ID.a);
+    await edit(one, 'rename', { id: ID.b, text: 'eldre' });
+    await close(one);
+    await two.evaluate((id) => window.HK_MOCK._edit((db) => {
+      db.items = db.items.filter((i) => i.id !== id);
+      db.tombstones.push({ resource_type: 'item', resource_id: id });
+    }), ID.a);
+    await edit(two, 'rename', { id: ID.b, text: 'nyere' });
+    await two.evaluate(() => window.HK_MOCK.setOffline(false));
+    await settled(two);
+    const s = await server(two);
+    check('3: et punkt slettet på serveren gjenoppstår ikke', !s[ID.a] && !(await local(two))[ID.a], s);
+    check('4: den nyeste endringen av samme punkt vinner', s[ID.b].text === 'nyere', s);
+    await ctx.close();
+  });
+
+  parts.push(async () => { // 5)
+    const { ctx, one, two } = await pair();
+    await two.evaluate(() => { const i = document.createElement('input'); i.className = 'edit-input'; i.id = 'opptatt'; document.body.append(i); i.focus(); });
+    await tick(one, ID.a);
+    await close(one);
+    await two.evaluate(() => window.__huskis.cloudCycle());
+    check('5: midt i en redigering venter overleveringen', await handoffs(two) === 1 && (await local(two))[ID.a].done === false);
+    await two.evaluate(() => document.getElementById('opptatt').remove());
+    await settled(two);
+    check('5: … og flettes inn etterpå', (await server(two))[ID.a].done === true);
+    await ctx.close();
+  });
+
+  parts.push(async () => { // 6)
+    const { ctx, one, two } = await pair();
+    await two.evaluate(() => window.HK_MOCK.setOffline(true));
+    await edit(one, 'add', { id: ID.ny, text: 'nytt' });
+    await close(one);
+    await two.evaluate(async (id) => {
+      const k = Object.keys(localStorage).find((x) => x.includes(':tab:'));
+      const s = JSON.parse(localStorage.getItem(k));
+      delete s._base; delete s._baseV;
+      localStorage.setItem(k, JSON.stringify(s));
+      await window.HK_MOCK._edit((db) => {
+        db.items = db.items.filter((i) => i.id !== id);
+        db.tombstones.push({ resource_type: 'item', resource_id: id });
+      });
+      window.HK_MOCK.setOffline(false);
+    }, ID.c);
+    await settled(two);
+    const s = await server(two);
+    check('6: uten base gjenoppstår ingenting serveren har slettet', !s[ID.c], s);
+    check('6: … men det nye punktet kommer med', !!s[ID.ny], s);
+    await ctx.close();
+  });
+
+  parts.push(async () => { // 7)
+    const { ctx, one, two } = await pair();
+    await one.evaluate(() => window.HK_MOCK.setOffline(false));
+    await tick(one, ID.a);
+    await one.waitForFunction(() => window.__huskis.updateSafety().safe, null, { timeout: 15000, polling: 100 });
+    await close(one);
+    check('7: en synket fane legger ikke igjen noe', await handoffs(two) === 0, await handoffs(two));
+    await ctx.close();
+  });
+
+  parts.push(async () => { // 8) Fane 2 får ingen runder fra før radene lages til fane 1 er borte.
+    const { ctx, one, two } = await pair();
+    await two.evaluate(() => window.HK_MOCK.setOffline(true));
+    await one.evaluate(() => window.HK_MOCK.setOffline(false));
+    const ny2 = nr(8), ny3 = nr(9);
+    for (const id of [ID.ny, ny2, ny3]) await edit(one, 'add', { id, text: 'synket' });
+    await one.waitForFunction((id) => JSON.parse(localStorage.getItem('hk-mock-db')).items.some((i) => i.id === id)
+      && window.__huskis.updateSafety().safe, ny3, { timeout: 15000, polling: 100 });
+    await one.evaluate(() => window.HK_MOCK.setOffline(true));
+    await edit(one, 'rename', { id: ID.ny, text: 'endret etterpå' });
+    await edit(one, 'rename', { id: ny2, text: 'endret etterpå' });
+    await one.evaluate((id) => {
+      const card = window.__huskis.state.universes[0].groups[0].cards[0];
+      card.items = card.items.filter((i) => i.id !== id);
+      window.__huskis.state._tomb.items[id] = Date.now();
+      window.__huskis.save();
+    }, ny3);
+    await close(one);
+    check('oppsett: fane 2 har aldri sett radene', !(await local(two))[ID.ny]);
+    await two.evaluate((id) => window.HK_MOCK._edit((db) => {
+      db.items = db.items.filter((i) => i.id !== id);
+    }), ny2);
+    await two.evaluate(() => window.HK_MOCK.setOffline(false));
+    await settled(two);
+    const s = await server(two);
+    check('8: endringen av en rad fane 2 aldri har hentet, er med', !!s[ID.ny] && s[ID.ny].text === 'endret etterpå', s);
+    check('8: … en slik rad slettet på en annen enhet gjenoppstår ikke', !s[ny2], s);
+    check('8: … og en slettet i fane 1 er slettet på serveren', !s[ny3], s);
+    await ctx.close();
+  });
+
+  parts.push(async () => { // 9)
+    const { ctx, one, two } = await pair(fullDB());
+    await close(two);
+    let page = one;
+    const nye = [];
+    const antall = [];
+    for (let i = 0; i < 4; i++) {
+      const id = '00000000-0000-4000-8000-0000000001' + i + '0';
+      nye.push(id);
+      await edit(page, 'add', { id, text: 'økt ' + i });
+      const next = await (async () => { await close(page); return open(ctx, null, true); })();
+      antall.push(await handoffs(next));
+      page = next;
+    }
+    const typer = await page.evaluate(() => { const st = window.__huskis.state;
+      return [st.ideas, st.noteProjects, st.notes, st.links].map((l) => l.length); });
+    check('9 oppsett: kontoen har alle slags rader', JSON.stringify(typer) === '[2,2,3,1]', typer);
+    check('9: fire økter uten nett legger igjen én overlevering', antall.every((n) => n === 1), antall);
+    await page.evaluate(() => window.HK_MOCK.setOffline(false));
+    await settled(page);
+    const s = await server(page);
+    check('9: … og alt fra dem er på serveren', nye.every((id) => !!s[id]), s);
+    check('9: … og ingen overlevering ligger igjen', await handoffs(page) === 0);
+    await ctx.close();
+  });
+
+  parts.push(async () => { // 10)
+    const { ctx, one, two } = await pair();
+    await close(two);
+    await edit(one, 'add', { id: ID.ny, text: 'første' });
+    await close(one);
+    const page = await open(ctx, null, true);
+    check('10 oppsett: en overlevering tar plass', await handoffs(page) === 1);
+    await fillStorage(page);
+    await edit(page, 'rename', { id: ID.b, text: 'x'.repeat(1500) });
+    await close(page);
+    const tre = await open(ctx, null, true);
+    check('10: full lagring: endringen ligger i bufferen etter lukking',
+      (await buffer(tre)).includes('x'.repeat(1500)) && (await local(tre))[ID.b].text.length === 1500);
+    check('10: … og den forrige også', !!(await local(tre))[ID.ny]);
+    await ctx.close();
+  });
+
+  parts.push(async () => { // 10) … en notatkø
+    const { ctx, one, two } = await pair(fullDB());
+    const gammel = await buffer(two);
+    await close(two);
+    await edit(one, 'add', { id: ID.ny, text: 'første' });
+    await close(one);
+    const page = await open(ctx, null, true);
+    await page.waitForTimeout(300);
+    // En annen fane har lagt sin eldre tilstand over bufferen: posten er eneste kopi på disken.
+    await page.evaluate((b) => localStorage.setItem('mine-lister-v1:uMe', b), gammel);
+    check('10 oppsett: bare overleveringen har endringen', await handoffs(page) === 1 && !gammel.includes(ID.ny));
+    await fillStorage(page);
+    const lagret = await page.evaluate(() => {
+      const h = window.__huskis;
+      return h.queueNoteDraft(h.state.notes[0].id, { title: 'Utkast', doc: { v: 1, blocks: [{ t: 'p', c: [{ s: 'x'.repeat(1500) }] }] } });
+    });
+    check('10: full lagring: notatutkastet får plass', lagret === true
+      && await page.evaluate(() => (localStorage.getItem('hk-note-draft:uMe') || '').includes('x'.repeat(1500))));
+    await page.waitForTimeout(300);
+    check('10: … og bufferen bærer det overleveringen sikret', (await buffer(page)).includes(ID.ny));
+    await ctx.close();
+  });
+
+  parts.push(async () => { // 11)
+    const { ctx, one, two } = await pair();
+    await duringDrop(two, 'newer', ID.b);
+    await tick(one, ID.a);
+    await close(one);
+    await settled(two);
+    const s = await server(two);
+    check('11: noe nyere som kom under ryddingen, går ikke tapt', s[ID.b].text === 'nyere fra fane 1', s);
+    check('11: … og ikke det første heller', s[ID.a].done === true, s);
+    await ctx.close();
+  });
+
+  parts.push(async () => { // 12)
+    const { ctx, one, two } = await pair();
+    await duringDrop(two, 'fail');
+    await tick(one, ID.a);
+    await close(one);
+    await two.waitForFunction((id) => window.__huskis.state.universes[0].groups[0].cards[0].items
+      .some((i) => i.id === id && i.done), ID.a, { timeout: 15000, polling: 100 });
+    await two.evaluate(() => window.__huskis.cloudCycle());
+    check('12: overleveringen blir liggende når bufferen ikke kan skrives', await handoffs(two) === 1, await handoffs(two));
+    await two.evaluate(() => { window.__gjenopprett(); window.__huskis.save(); });
+    await settled(two);
+    check('12: … og ryddes når det går igjen', await handoffs(two) === 0 && (await server(two))[ID.a].done === true);
+    await ctx.close();
+  });
+
+  parts.push(async () => { // 13)
+    const { ctx, one, two } = await pair();
+    await two.evaluate(() => window.HK_MOCK.setOffline(true));
+    await edit(one, 'add', { id: ID.ny, text: 'hemmelig' });
+    await close(one);
+    // Samme innhold, men lagt igjen av en annen konto på den samme enheten.
+    await two.evaluate(() => {
+      const k = Object.keys(localStorage).find((x) => x.includes(':tab:'));
+      localStorage.setItem(k.replace(':uMe:', ':uAnnen:'), localStorage.getItem(k));
+      localStorage.removeItem(k);
+      window.HK_MOCK.setOffline(false);
+    });
+    await edit(two, 'rename', { id: ID.b, text: 'mitt' });   // bufferen er fane 2 sin igjen
+    await two.waitForFunction(() => window.__huskis.updateSafety().safe, null, { timeout: 15000, polling: 100 });
+    await two.evaluate(() => window.__huskis.cloudCycle());
+    const tre = await open(ctx);
+    check('13: en annen kontos overlevering vises ikke', !(await local(two))[ID.ny] && !(await local(tre))[ID.ny]);
+    check('13: … skrives ikke til kontoen', !(await server(tre))[ID.ny]);
+    check('13: … og blir liggende til den kontoen', await handoffs(tre) === 1);
+    await ctx.close();
+  });
+
+  parts.push(async () => { // 14)
+    const { ctx, one, two } = await pair();
+    const tre = await open(ctx);
+    await tre.evaluate(() => window.HK_MOCK.setOffline(true));
+    await duringDrop(two, 'offline');
+    await tick(one, ID.a);
+    await close(one);
+    await two.waitForFunction((id) => window.HK_MOCK.isOffline() && window.__huskis.state.universes[0].groups[0].cards[0].items
+      .some((i) => i.id === id && i.done), ID.a, { timeout: 15000, polling: 100 });
+    check('14 oppsett: mottakeren nådde ikke serveren', !(await server(two))[ID.a].done);
+    await close(two);
+    check('14: mottakeren legger igjen det den tok over', await handoffs(tre) === 1, await handoffs(tre));
+    await edit(tre, 'rename', { id: ID.b, text: 'b fra fane 3' });
+    await tre.evaluate(() => window.HK_MOCK.setOffline(false));
+    await settled(tre);
+    const s = await server(tre);
+    check('14: … så det når serveren fra den tredje fanen', s[ID.a].done === true && s[ID.b].text === 'b fra fane 3', s);
+    await ctx.close();
+  });
+
+  parts.push(async () => { // 15) Fane 2 sletter kontoen: det `fireDeleteAccount` gjør med lagringen.
+    for (const senere of [false, true]) {
+      const { ctx, one, two } = await pair();
+      await tick(one, ID.a);
+      await one.waitForTimeout(300);   // bufferen er skrevet
+      await two.evaluate(() => window.HK_MOCK.setOffline(true));
+      await two.evaluate(() => Object.keys(localStorage)
+        .filter((k) => k.startsWith('mine-lister-v1:uMe')).forEach((k) => localStorage.removeItem(k)));
+      if (senere) { await tick(one, ID.b); await one.waitForTimeout(300); }
+      await close(one);
+      check('15: ingenting av en slettet konto legges igjen' + (senere ? ', heller ikke etter en ny endring' : ''),
+        await handoffs(two) === 0, await handoffs(two));
+      await ctx.close();
+    }
+  });
+
+  parts.push(async () => { // 15) … og den ekte slettingen
+    const { ctx, one, two } = await pair();
+    await two.evaluate(() => window.HK_MOCK.setOffline(true));
+    await two.evaluate(() => window.__huskis.openAccount());
+    await openSub(two, 'profile');
+    await two.click('#delete-account-btn');
+    await two.waitForTimeout(350);
+    await tick(one, ID.a);
+    await one.evaluate(() => window.dispatchEvent(new Event('pagehide')));   // fane 1 skjules, men lever
+    await two.waitForTimeout(250);
+    check('15 oppsett: fane 1 har lagt igjen en post', await handoffs(two) === 1, await handoffs(two));
+    // Nettet og slettingen i samme slengen, så ingen runde rekker å ta posten inn først.
+    await two.evaluate(() => {
+      window.HK_MOCK.setOffline(false);
+      const felt = document.getElementById('delete-account-swipe');
+      felt.focus();
+      felt.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }));
+    });
+    await two.waitForFunction(() => !window.__huskis.authUser, null, { timeout: 15000, polling: 100 });
+    await two.waitForTimeout(250);
+    check('15: kontosletting fjerner det andre faner har lagt igjen', await handoffs(two) === 0, await handoffs(two));
+    await close(one);
+    check('15: … og fane 1 legger ikke igjen noe nytt når den lukkes', await handoffs(two) === 0, await handoffs(two));
+    await ctx.close();
+  });
+
+  parts.push(async () => { // 16)
+    const db = buildDB();
+    const F = { uni: nr(0) + 'u', group: nr(0) + 'g', card: nr(0) + 'c', item: nr(0) + 'i', shelf: nr(0) + 's', note: nr(0) + 'n' };
+    const theirs = (x) => Object.assign({ owner_id: 'uAnna', trashed: false, locked: false, unlocked: false,
+      invite_policy: 'inherit', ts: 1, org: 'a', pos: 7, pos_ts: 5, pos_org: 'z' }, x);
+    db.profiles.push({ id: 'uAnna', email: 'anna@x.no', display_name: 'Anna', user_metadata: {} });
+    db.universes.push(theirs({ id: F.uni, name: 'Annas område' }));
+    db.groups.push(theirs({ id: F.group, universe_id: F.uni, name: 'Delt mappe' }));
+    db.cards.push(theirs({ id: F.card, group_id: F.group, title: 'Delt liste', k: true, p: true, lab_ts: 0, lab_org: '' }));
+    db.items.push(theirs({ id: F.item, card_id: F.card, text: 'delt punkt', done: false }));
+    db.note_projects = [theirs({ id: F.shelf, name: 'Annas hylle', kind: 'note' })];
+    db.note_folders = [];
+    db.notes = [theirs({ id: F.note, project_id: F.shelf, folder_id: null, title: 'Delt notat', body: { v: 1, blocks: [] }, kind: 'note' })];
+    const mem = (user, on, role, pos) => Object.assign({ id: 'm-' + user + JSON.stringify(on), user_id: user, universe_id: null,
+      group_id: null, note_project_id: null, note_folder_id: null, note_id: null, role, pos, created_at: 1 }, on);
+    db._rolesBackfilled = true;
+    db.memberships = [mem(UID, { universe_id: ID.uni }, 'owner', 0), mem('uAnna', { universe_id: F.uni }, 'owner', 0),
+      mem('uAnna', { note_project_id: F.shelf }, 'owner', 0),
+      mem(UID, { group_id: F.group }, 'member', 3), mem(UID, { note_id: F.note }, 'member', 4)];
+    // Fane 2 starter fra serveren, ikke fra bufferen, så den kjenner de virtuelle.
+    const { ctx, one, two } = await pair(db, true);
+    const frie = await two.evaluate(() => [window.__huskis.state.universes.some((u) => u._virtual),
+      window.__huskis.state.noteProjects.some((p) => p._virtual)]);
+    check('16 oppsett: mappen og notatet står i de virtuelle beholderne', frie.every(Boolean), frie);
+    await two.evaluate(() => window.HK_MOCK.setOffline(true));
+    await close(one);
+    const ny = await open(ctx, null, true);
+    await ny.evaluate((f) => {
+      const h = window.__huskis;
+      const g = h.state.universes.flatMap((u) => u.groups).find((x) => x.id === f.group);
+      const it = g.cards[0].items[0];
+      const n = h.state.notes.find((x) => x.id === f.note);
+      const u = h.state.universes[0];
+      const now = Date.now();
+      it.text = 'endret av meg'; it.ts = now;
+      // En personlig omrokkering uten nett stemples som en vanlig flytting.
+      [g, n, u].forEach((o) => { o.pos = 99; o.posTs = now; o.posOrg = 'x'; });
+      h.save();
+    }, F);
+    await close(ny);
+    const post = await two.evaluate(() => Object.keys(localStorage).filter((k) => k.includes(':tab:')).length);
+    check('16 oppsett: en overlevering ligger klar', post === 1, post);
+    await two.evaluate(() => window.HK_MOCK.setOffline(false));
+    await settled(two);
+    const s = await two.evaluate((f) => {
+      const d = JSON.parse(localStorage.getItem('hk-mock-db'));
+      const by = (t, id) => d[t].find((x) => x.id === id) || {};
+      return { virtuelle: d.universes.concat(d.note_projects).filter((x) => x.id.startsWith('__')).length,
+        item: by('items', f.item).text, group: by('groups', f.group), note: by('notes', f.note), uni: by('universes', f.egen) };
+    }, Object.assign({ egen: ID.uni }, F));
+    check('16: endringen i den delte mappen er på serveren', s.item === 'endret av meg', s.item);
+    check('16: … ingen virtuell beholder er skrevet', s.virtuelle === 0, s.virtuelle);
+    check('16: … mappen står der eieren har den', s.group.universe_id === F.uni && s.group.pos === 7 && s.group.pos_ts === 5, s.group);
+    check('16: … og notatet', s.note.project_id === F.shelf && s.note.pos === 7 && s.note.pos_ts === 5, s.note);
+    check('16: … og området mitt har ikke fått den personlige plassen', s.uni.pos === 0 && s.uni.pos_ts === 0, s.uni);
+    const vis = await two.evaluate(() => window.__huskis.state.universes.concat(window.__huskis.state.noteProjects)
+      .filter((x) => x.id.startsWith('__')).map((x) => !!x._virtual));
+    check('16: … og mottakeren har bare sine egne virtuelle beholdere', vis.length === 2 && vis.every(Boolean), vis);
+    await ctx.close();
+  });
+
+  parts.push(async () => { // 17)
+    const { ctx, one, two } = await pair();
+    await tick(one, ID.a);
+    await two.evaluate(() => window.HK_MOCK.setOffline(true));
+    await one.evaluate(() => window.__huskis.logout());
+    await one.waitForFunction(() => !window.__huskis.authUser, null, { timeout: 15000, polling: 100 });
+    await edit(two, 'rename', { id: ID.b, text: 'b fra fane 2' });
+    await two.waitForTimeout(300);   // fane 2 har lagt seg over bufferen
+    check('17 oppsett: overleveringen ligger der', await handoffs(two) === 1, await handoffs(two));
+    await one.evaluate(async () => {
+      window.HK_MOCK.setOffline(false);
+      const a = window.__huskis.client.auth;
+      await a.signInWithOtp({ email: 'me@x.no' });
+      await a.verifyOtp({ email: 'me@x.no', token: window.HK_MOCK.otp('me@x.no'), type: 'email' });
+    });
+    await one.waitForFunction(() => window.__huskis.authUser && window.__huskis.lastMy, null, { timeout: 15000, polling: 100 });
+    await settled(one);
+    check('17: endringen fra før utloggingen er på serveren', (await server(one))[ID.a].done === true, await server(one));
+    await ctx.close();
+  });
+
+  // Hver del har sin egen nettleserkontekst, så de kan gå om hverandre.
+  await Promise.all([0, 1, 2, 3].map(async () => { while (parts.length) await parts.shift()(); }));
+
+  check('ingen JS-feil', errors.length === 0, errors);
+  await browser.close();
+  console.log('==== ' + passed + '/' + (passed + failed) + ' PASS ====');
+  process.exit(failed ? 1 : 0);
+})();
