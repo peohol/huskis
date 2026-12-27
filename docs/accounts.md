@@ -563,8 +563,8 @@ skjules, ved utlogging og ved kontobytte — bare når noe er usynket).
   treveis som enhver klient: nyeste endring vinner, slettet innhold gjenoppstår
   ikke, og uten gyldig base spørres gravsteinene først.
 - **Posten er innholdet slik det synkes, ikke slik det vises.** De virtuelle
-  beholderne og den personlige rekkefølgen følger ikke med; for en fane som
-  startet uten nett, er basens plassering fasiten (`withServerPlaces`).
+  beholderne og den personlige rekkefølgen følger ikke med; for en post fra en
+  eldre versjon er basens plassering fasiten (`withServerPlaces`).
 - **Posten fjernes først når innholdet ligger både i `state` og i bufferen.**
   Midt i en redigering venter den. En fane som bare var skjult, fjerner sin egen
   når den er i takt med serveren.
@@ -595,6 +595,20 @@ skriving, og fanen legger bare til og fjerner enkeltrader (`mergeNoteQueue`).
   ble bestilt: notatet kan være laget i en annen fane imens.
 
 Dekkes av `tests/multi-tab.test.js`.
+
+### Virtuelle beholdere og personlig rekkefølge i bufferen
+
+Bufferen lagrer VISNINGEN, uten metadataene som skiller «Delt med meg»-beholderne
+fra ekte rader og den personlige rekkefølgen fra den kanoniske. `loadCache`
+bygger dem opp igjen (`restorePlaces`) før noe synkes: beholderne kjennes på
+id-en, og den kanoniske plasseringen hentes fra synk-basen. Uten gyldig base er
+plasseringen ukjent, og da vinner serverens. Uten dette ble beholderne pushet som
+vanlige rader, serveren avviste dem hver runde, og synken kom aldri i takt.
+
+Et notat laget i en notatbok i en slik beholder har ingen egen kanonisk hylle:
+det skrives med notatbokens (`canonProjectOf`).
+
+Dekkes av `tests/shared-reload.test.js`.
 
 ### Gjenoppstandelse: hvorfor basen lagres og gravsteinene håndheves
 
