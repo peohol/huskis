@@ -20688,26 +20688,62 @@
     catch (e) { return false; }
   }
 
+  /* ---- De to køene deles av ALLE fanene til kontoen ----
+     Samskrivingskøen og de strandede utkastene er én post hver på enheten. En
+     fane som skrev sin egen liste over posten, ville slettet det en annen fane
+     la igjen i det den ble lukket. Posten leses derfor på nytt før hver bruk og
+     hver skriving, og fanen legger bare til og fjerner ENKELTRADER:
+
+       • en rad fanen selv har laget, beholdes i minnet til den er avgjort, også
+         om posten skulle miste den;
+       • en rad en annen fane har laget, finnes så lenge den står i posten, og
+         leveres av den fanen som først får gjort det;
+       • en rad fanen har avgjort (levert eller avvist), leses ikke inn igjen.
+
+     At to faner leverer samme rad er ufarlig: serveren kjenner id-en.
+     Se docs/accounts.md, «Flere faner deler bufferen». */
+  let noteRowsOwn = new Set();
+  let noteRowsSettled = new Set();
+  function mergeNoteQueue(key, mine, valid) {
+    const stored = readJsonStore(key, []);
+    const rows = (Array.isArray(stored) ? stored : [])
+      .filter((o) => valid(o) && !noteRowsSettled.has(o.id));
+    const seen = new Set(rows.map((o) => o.id));
+    return rows.concat(mine.filter((o) => noteRowsOwn.has(o.id) && !seen.has(o.id)));
+  }
+  function settleNoteRows(rows) {
+    rows.forEach((o) => { noteRowsOwn.delete(o.id); noteRowsSettled.add(o.id); });
+  }
+
   /* ---- Køen av rader som ennå ikke har nådd kontoen ----
      Den ligger i enhetens lagring, ikke bare i minnet: skriver man offline og
      lukker appen, skal tegnene fortsatt komme fram neste gang enheten er på
      nett. Køen bæres av id-er klienten lager selv, så en push som ble sendt
      uten at svaret kom fram kan sendes på nytt uten å lage dubletter. */
   function loadNoteOps() {
-    const raw = readJsonStore(noteOpsKey(), []);
-    noteOps = Array.isArray(raw)
-      ? raw.filter((o) => o && o.id && o.note && typeof o.u === 'string') : [];
+    noteOps = mergeNoteQueue(noteOpsKey(), noteOps,
+      (o) => o && o.id && o.note && typeof o.u === 'string');
   }
-  function saveNoteOps() { writeJsonStore(noteOpsKey(), noteOps); }
+  function dropNoteOps(gone) {
+    loadNoteOps();
+    const rows = noteOps.filter(gone);
+    if (!rows.length) return;
+    settleNoteRows(rows);
+    noteOps = noteOps.filter((o) => !noteRowsSettled.has(o.id));
+    writeJsonStore(noteOpsKey(), noteOps);
+  }
+  // Radenes bytes; en rad som ikke lar seg lese, hoppes over.
+  const noteRowBytes = (rows) => rows.map((o) => {
+    try { return b64urlBytes(o.u); } catch (e) { return null; }
+  }).filter(Boolean);
   const noteOpsFor = (id) => noteOps.filter((o) => o.note === id);
-  function dropNoteOpsFor(id) {
-    if (!noteOps.some((o) => o.note === id)) return;
-    noteOps = noteOps.filter((o) => o.note !== id);
-    saveNoteOps();
-  }
+  const dropNoteOpsFor = (id) => dropNoteOps((o) => o.note === id);
   function queueNoteOp(noteId, bytes) {
-    noteOps.push({ id: uid(), note: noteId, u: bytesB64url(bytes) });
-    saveNoteOps();
+    const row = { id: uid(), note: noteId, u: bytesB64url(bytes) };
+    noteRowsOwn.add(row.id);
+    loadNoteOps();
+    noteOps.push(row);
+    writeJsonStore(noteOpsKey(), noteOps);
     clearTimeout(noteOpsTimer);
     noteOpsTimer = setTimeout(() => { noteOpsTimer = null; pushNoteOps(); }, 300);
     refreshNoteSaveStatus();
@@ -20724,9 +20760,15 @@
      lagring, den skrives FØR noe kastes, og raden fjernes først når serveren
      har bekreftet bildet. */
   function loadNoteDrafts() {
-    const raw = readJsonStore(noteDraftKey(), []);
-    noteDrafts = Array.isArray(raw)
-      ? raw.filter((d) => d && d.id && d.note && d.doc && typeof d.doc === 'object') : [];
+    noteDrafts = mergeNoteQueue(noteDraftKey(), noteDrafts,
+      (d) => d && d.id && d.note && d.doc && typeof d.doc === 'object');
+  }
+  function dropNoteDrafts(gone) {
+    loadNoteDrafts();
+    const rows = noteDrafts.filter(gone);
+    if (!rows.length) return;
+    settleNoteRows(rows);
+    saveNoteDrafts();
   }
   /* Sier enhetens lagring nei, er det så godt som alltid fordi den er FULL — og
      da ligger det noe der som kan hentes igjen. Men BARE noe: en lokal kopi av
@@ -20739,8 +20781,10 @@
      Finner vi ingenting som trygt kan ryddes, feiler skrivingen — og da kastes
      ingenting i det hele tatt (se `noteKeepStrandedDraft`). */
   function saveNoteDrafts() {
+    loadNoteDrafts();
     if (writeJsonStore(noteDraftKey(), noteDrafts)) { noteDraftsUnsaved = false; return true; }
     const venter = Object.create(null);
+    loadNoteOps();
     noteOps.forEach((o) => { venter[o.note] = 1; });
     const alle = readJsonStore(noteSnapKey(), {}) || {};
     let ryddet = false;
@@ -20771,16 +20815,15 @@
      ingenting. Ved en runde som prøver på nytt tas den ut igjen, ellers ville
      køen vokst med en ny rad for hver runde. */
   function queueNoteDraft(noteId, st, behold) {
-    noteDrafts.push({ id: uid(), note: noteId, title: st.title || '', doc: st.doc });
+    const row = { id: uid(), note: noteId, title: st.title || '', doc: st.doc };
+    noteRowsOwn.add(row.id);
+    noteDrafts.push(row);
     if (saveNoteDrafts()) return true;
-    if (!behold) { noteDrafts.pop(); saveNoteDrafts(); }
+    if (!behold) dropNoteDraft(row.id);
     return false;
   }
-  function dropNoteDraftsFor(id) {
-    if (!noteDrafts.some((d) => d.note === id)) return;
-    noteDrafts = noteDrafts.filter((d) => d.note !== id);
-    saveNoteDrafts();
-  }
+  const dropNoteDraftsFor = (id) => dropNoteDrafts((d) => d.note === id);
+  const dropNoteDraft = (rowId) => dropNoteDrafts((d) => d.id === rowId);
   /* Tømmingen rir på den SAMME synk-runden som samskrivingskøen, så den får
      pollets kadens og reconnect-en gratis. Kallene serialiseres, som pushene:
      `await pushNoteDrafts()` betyr «min tur er over», og det er dét testen
@@ -20790,16 +20833,20 @@
     return noteDraftsChain;
   }
   async function pushNoteDraftsOnce() {
-    if (!noteDrafts.length || !authUser) return;
+    if (!authUser) return;
+    loadNoteDrafts();
+    if (!noteDrafts.length) return;
     if (noteDraftsUnsaved) saveNoteDrafts();
     const client = acli();
     if (!client) return;
     for (const d of noteDrafts.slice()) {
       const n = findVersioned(d.note);
-      // Notatet er borte for oss, eller skriveretten er det: raden kan aldri
-      // leveres, og å beholde den ville vært en evig retry OG en kopi av
-      // innhold vi ikke lenger har.
-      if (!n || !noteEditable(n)) { dropNoteDraft(d.id); continue; }
+      // Ukjent her betyr ikke borte: en annen fane kan ha laget notatet. Er det
+      // borte, ryddes raden når serveren har svart (`pruneNoteCollabStore`).
+      if (!n) continue;
+      // Skriveretten er borte: raden kan aldri leveres, og å beholde den ville
+      // vært en evig retry OG en kopi av innhold vi ikke lenger har.
+      if (!noteEditable(n)) { dropNoteDraft(d.id); continue; }
       let res = null;
       try {
         /* ID-EN ER KØENS EGEN, ikke en ny for hvert forsøk. Committer serveren
@@ -20824,11 +20871,6 @@
       }
       dropNoteDraft(d.id);
     }
-  }
-  function dropNoteDraft(rowId) {
-    const før = noteDrafts.length;
-    noteDrafts = noteDrafts.filter((d) => d.id !== rowId);
-    if (noteDrafts.length !== før) saveNoteDrafts();
   }
 
   /* Den lokale kopien av CRDT-en, per notat. Uten den ville en enhet som
@@ -20869,6 +20911,7 @@
      (`noteCollabKeys`). */
   function clearNoteCollabStore() {
     noteOps = []; noteOpsBlocked = false; noteDrafts = []; noteDraftsUnsaved = false;
+    noteRowsOwn = new Set(); noteRowsSettled = new Set(); noteRowsAtPull = new Set();
     clearTimeout(noteOpsTimer); noteOpsTimer = null;
     // Merket over «hvilken tilstand har vi alt bedt om et bilde av» hører til
     // kontoen, ikke enheten.
@@ -20893,7 +20936,10 @@
     return noteOpsChain;
   }
   async function pushNoteOpsOnce() {
-    if (!noteOps.length || !authUser) return;
+    if (!authUser) return;
+    loadNoteOps();
+    noteLiveAdopt();
+    if (!noteOps.length) return;
     const client = acli();
     if (!client) return;
     try {
@@ -20920,8 +20966,8 @@
         if (noteLive && noteLive.id === noteId) {
           batch.forEach((o) => { noteLive.log.set(o.id, b64urlBytes(o.u)); });
         }
-        noteOps = noteOps.filter((o) => !done[o.id]);
-        saveNoteOps();
+        dropNoteOps((o) => done[o.id]);
+        noteLiveAdopt();   // en rad en annen fane la til imens, sendes i neste omgang
         noteOpsBlocked = false;
       }
     } catch (e) {
@@ -20933,6 +20979,20 @@
       refreshNoteSaveStatus();
       noteLiveCompactMaybe();
     }
+  }
+
+  /* Rader en ANNEN fane la i køen for notatet som står åpent her. De må inn i
+     økten før de sendes: en sendt rad regnes som brukt (`s.log`), så hentingen
+     ville aldri gitt oss den. Et foreløpig frø venter — `noteLiveSettleSeed`
+     bygger dokumentet av både loggen og køen. */
+  function noteLiveAdopt() {
+    const s = noteLive;
+    if (!s || s.seedPending) return;
+    const rows = noteOpsFor(s.id).filter((o) => !noteRowsOwn.has(o.id)
+      && !s.adopted.has(o.id) && !s.log.has(o.id));
+    if (!rows.length) return;
+    rows.forEach((o) => s.adopted.add(o.id));
+    noteLiveApply(s, noteRowBytes(rows));
   }
 
   /* ---- Markøren gjennom en ommaling ----
@@ -21048,6 +21108,7 @@
       dirty: false,       // noen skrev mens frøet fortsatt var foreløpig
       pending: [],        // fjern-endringer som venter på at en komposisjon tar slutt
       mark: null,
+      adopted: new Set(),  // rader fra den delte køen som alt er flettet inn
       log: new Map(),      // radene i databasen vi har brukt: id → bytes
       othersAt: 0,         // sist en fjern endring kom inn
       compactTimer: null,
@@ -21071,12 +21132,19 @@
     const seedPending = !ydoc;
     if (!ydoc) ydoc = noteYSeed(note.doc);
     if (!ydoc) return null;
-    // Køen fra forrige økt hører til dokumentet, ikke til serveren.
-    noteOpsFor(note.id).forEach((o) => {
-      try { Y.applyUpdate(ydoc, b64urlBytes(o.u), 'remote'); } catch (e) { /* ignore */ }
-    });
     const s = noteLiveSession(note.id, ydoc);
     s.seedPending = seedPending;
+    /* Køen hører til dokumentet, ikke til serveren. Men den legges ikke oppå et
+       FORELØPIG frø: frøet er sådd av `body`, som alt kan inneholde det samme,
+       og kommer radene fra et annet frø, ville teksten stått der to ganger. */
+    loadNoteOps();
+    if (!seedPending) {
+      const rows = noteOpsFor(note.id);
+      rows.forEach((o) => s.adopted.add(o.id));
+      noteRowBytes(rows).forEach((u) => {
+        try { Y.applyUpdate(ydoc, u, 'remote'); } catch (e) { /* ignore */ }
+      });
+    }
     // Grunnlaget frøet ble sådd FRA. Det er dét som avgjør om en forskjell mot
     // serverens dokument betyr det vi tror — se `noteLiveSettleSeed`.
     /* TITTELEN VED ÅPNING huskes alltid, ikke bare når vi sår: åpningsbildet
@@ -21175,8 +21243,13 @@
        gang. Å lese det som «loggen er tom» ville sådd det foreløpige
        dokumentet inn i en logg som alt hadde rader — nøyaktig doblingen dette
        frøet finnes for å hindre. Avgjørelsen tas derfor av alle radene vi har
-       sett, og den kan tas om igjen uten virkning. */
-    if (!s.log.size) {
+       sett, og den kan tas om igjen uten virkning.
+
+       KØEN TELLER MED: ligger det rader der for notatet, har en annen fane eller
+       en tidligere økt alt sådd det, og frøet deres er bare ikke levert ennå. */
+    loadNoteOps();
+    const kø = noteOpsFor(s.id);
+    if (!s.log.size && !kø.length) {
       ferdig();
       const n = findNoteById(s.id);
       if (noteEditable(n)) queueNoteOp(s.id, Y.encodeStateAsUpdate(s.ydoc));
@@ -21190,7 +21263,9 @@
     }
     const gammel = s.ydoc;
     const ydoc = noteYEmpty();
-    s.log.forEach((u) => { try { Y.applyUpdate(ydoc, u, 'remote'); } catch (e) { /* ignore */ } });
+    [...s.log.values(), ...noteRowBytes(kø)]
+      .forEach((u) => { try { Y.applyUpdate(ydoc, u, 'remote'); } catch (e) { /* ignore */ } });
+    kø.forEach((o) => s.adopted.add(o.id));
     const serverDoc = noteYDoc(ydoc);
     const påSkjermen = !!(noteEditorOpen() && noteOpenId === s.id && noteDocEl);
     // Sto projeksjonen vi sådde fra på det SAMME som serveren har? Bare da er
@@ -21552,18 +21627,21 @@
      kopiene mot notatene som fortsatt er lesbare.
 
      Vilkåret `lastMy` er nødvendig: uten et serversvar vet vi ingenting om hva
-     som finnes, og en tom `state.notes` offline ville ryddet bort alt. */
+     som finnes, og en tom `state.notes` offline ville ryddet bort alt. Av samme
+     grunn røres bare rader som sto i køen da svaret ble bestilt: en nyere rad
+     kan gjelde et notat en annen fane laget etterpå. */
+  let noteRowsAtPull = new Set();
+  function markNoteRowsAtPull() {
+    loadNoteOps();
+    loadNoteDrafts();
+    noteRowsAtPull = new Set(noteOps.concat(noteDrafts).map((o) => o.id));
+  }
   function pruneNoteCollabStore() {
     if (!authUser || !lastMy) return;
     const finnes = new Set((state.notes || []).map((n) => n.id));
-    if (noteOps.some((o) => !finnes.has(o.note))) {
-      noteOps = noteOps.filter((o) => finnes.has(o.note));
-      saveNoteOps();
-    }
-    if (noteDrafts.some((d) => !finnes.has(d.note))) {
-      noteDrafts = noteDrafts.filter((d) => finnes.has(d.note));
-      saveNoteDrafts();
-    }
+    const gone = (o) => !finnes.has(o.note) && noteRowsAtPull.has(o.id);
+    dropNoteOps(gone);
+    dropNoteDrafts(gone);
     const alle = readJsonStore(noteSnapKey(), {}) || {};
     const døde = Object.keys(alle).filter((id) => !finnes.has(id));
     if (!døde.length) return;
@@ -21752,6 +21830,7 @@
       if (r && typeof r.u === 'string') { try { legg(b64urlBytes(r.u)); } catch (e) { /* ignore */ } }
     });
     legg(readNoteSnap(id));
+    loadNoteOps();
     noteOps.forEach((o) => {
       if (o.note !== id || typeof o.u !== 'string') return;
       try { legg(b64urlBytes(o.u)); } catch (e) { /* ignore */ }
@@ -30134,6 +30213,7 @@
      nytt) legges ikke i køen igjen. */
   async function keepLosingRecipes(list) {
     let ok = true;
+    loadNoteDrafts();
     for (const k of list) {
       const sig = noteVersionSig(k.title, k.recipe);
       if (noteDrafts.some((d) => d.note === k.id && noteVersionSig(d.title, d.doc) === sig)) continue;
@@ -30167,6 +30247,7 @@
     // å si fra at endringene ikke kommer fram.
     let reached = null;
     try {
+      markNoteRowsAtPull();
       const my = await rpcMyDoc();
       reached = true; // pull-en kom fram — skrivingene er ikke prøvd ennå
       if (!my) return;
