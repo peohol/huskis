@@ -94,11 +94,38 @@ const focusName = (p) => p.evaluate(() => {
 const openAccount = async (p) => { await p.locator('#account-btn').click(); await p.locator(ACCOUNT).waitFor(); };
 const itemBtn = (i) => '.item[data-id="' + ITEM(i) + '"] > .obj-menu-btn';
 const openItem = async (p, i) => { await p.locator(itemBtn(i)).click(); await p.locator(OBJ).waitFor(); };
+/* Trykk på samme sted med `gap` ms mellom. Tidspunktene settes i selve trykket
+   (`timestamp`), så mellomrommene er de samme hvor treg maskinen enn er. */
+async function taps(p, x, y, count, gap, mobile) {
+  const cdp = await p.context().newCDPSession(p);
+  const t0 = Date.now() / 1000;
+  const sent = [];
+  for (let i = 0; i < count; i++) {
+    const timestamp = t0 + i * gap / 1000;
+    if (mobile) {
+      sent.push(cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }], timestamp }),
+        cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [], timestamp }));
+    } else {
+      for (const type of ['mousePressed', 'mouseReleased']) {
+        sent.push(cdp.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1, timestamp }));
+      }
+    }
+  }
+  await Promise.all(sent);
+  await cdp.detach();
+}
 // Mål hver ramme mens `act` (en funksjon i siden) får menyen til å gli.
+// Klokken går 16 ms per ramme, så glidningen har like mange bilder på en treg maskin.
 const film = (p, sel, act, arg) => p.evaluate(({ s, fn, a }) => new Promise((done) => {
   const panel = document.querySelector(s);
   const view = panel.querySelector('.menu-nav');
   const shots = [];
+  const raf = window.requestAnimationFrame;
+  let ekte = 0, klokke = performance.now();
+  window.requestAnimationFrame = (cb) => raf.call(window, (t) => {
+    if (t !== ekte) { ekte = t; klokke += 16; }
+    cb(klokke);
+  });
   const snap = () => {
     const r = panel.getBoundingClientRect();
     shots.push({ top: r.top, w: r.width, h: r.height, x: view.scrollLeft + panel.scrollLeft,
@@ -108,7 +135,8 @@ const film = (p, sel, act, arg) => p.evaluate(({ s, fn, a }) => new Promise((don
   (0, eval)('(' + fn + ')')(a);
   const tick = () => {
     snap();
-    if (view.classList.contains('is-sliding')) requestAnimationFrame(tick); else done(shots);
+    if (view.classList.contains('is-sliding')) requestAnimationFrame(tick);
+    else { window.requestAnimationFrame = raf; done(shots); }
   };
   requestAnimationFrame(tick);
 }), { s: sel, fn: String(act), a: arg });
@@ -127,7 +155,7 @@ async function shared(label, browser, vp, mobile) {
 
   /* ---------- 1) Fram og tilbake, tre nivåer ---------- */
   await openAccount(p);
-  await p.waitForTimeout(250);                    // modalens egen åpningsanimasjon
+  await p.locator(ACCOUNT).evaluate((el) => Promise.all(el.getAnimations().map((x) => x.finished)));   // åpningsanimasjonen
   const fram = await film(p, ACCOUNT, clickNav, 'ai');
   log(label + ' 1: undermenyen glir inn uten at panelet flytter seg eller hopper i høyden', jevn(fram),
     fram.map((s) => Math.round(s.h)).join(' '));
@@ -231,6 +259,18 @@ async function shared(label, browser, vp, mobile) {
   }
   log(label + ' 5: raske trykk på tilbakepilen går ett nivå hver, og stopper i hovedmenyen',
     havnet.join() === 'root,root,root,root', havnet);
+  // … også med ekte trykk, som vakten mot dobbelttrykk ser: mens siden glir, og når den alt står der.
+  const ekte = [];
+  for (const reducedMotion of ['no-preference', 'reduce']) {
+    await p.emulateMedia({ reducedMotion });
+    await taps(p, pm[0], pm[1], 2, 90, mobile); await settled(p);
+    ekte.push(await pageOf(p, ACCOUNT));
+    if (ekte[ekte.length - 1] !== 'root') await p.evaluate(() => window.__huskis.systemBack());
+    await settled(p, 'root');
+    await openSub(p, 'ai'); await openSub(p, 'ai-connect');
+  }
+  await p.emulateMedia({ reducedMotion: 'no-preference' });
+  log(label + ' 5: to ekte trykk på pilen går også to nivåer', ekte.join() === 'root,root', ekte);
   // Krysset på siden som kommer inn, farer forbi pilen: det skal ikke kunne treffes på veien.
   const forbi = await p.evaluate(async () => {
     const nav = document.querySelector('#account-nav');
@@ -252,7 +292,7 @@ async function shared(label, browser, vp, mobile) {
   await p.evaluate(() => window.__huskis.systemBack()); await settled(p, 'root');
   const box = await p.locator('[data-nav="ai"]').boundingBox();
   const midt = [box.x + box.width / 2, box.y + box.height / 2];
-  if (mobile) { await p.touchscreen.tap(...midt); await p.touchscreen.tap(...midt); } else await p.mouse.dblclick(...midt);
+  await taps(p, midt[0], midt[1], 2, 60, mobile);
   await settled(p);
   log(label + ' 5: et dobbeltrykk treffer ikke raden på siden som er på vei inn', await pageOf(p, ACCOUNT) === 'ai',
     await pageOf(p, ACCOUNT));
@@ -267,26 +307,35 @@ async function shared(label, browser, vp, mobile) {
   log(label + ' 8: et valg av ansvarlig går tilbake, og raden viser navnet',
     start.join() === 'Ingen,Ingen' && await val('resp') === 'Ola Hansen' && await focusName(p) === 'rad:resp', [start, await val('resp')]);
   /* Et trippeltrykk på «Ansvarlig» åpner den, og velger ingenting der inne. */
-  const trippel = async (q, ms) => {
+  const trippel = async (q, ms, treg) => {
     const r = await q.locator(OBJ + ' [data-nav="resp"]').boundingBox();
     // Der «Ingen ansvarlig» kommer til å ligge: det verste stedet å treffe.
     await openSub(q, 'resp');
     const ingen = await q.locator(OBJ + ' .resp-row').first().boundingBox();
     await back(q); await q.waitForTimeout(450);
     const x = r.x + 60, y = Math.min(r.y + r.height - 4, Math.max(r.y + 4, ingen.y + ingen.height / 2));
-    for (let i = 0; i < 3; i++) {
-      if (mobile) await q.touchscreen.tap(x, y); else await q.mouse.click(x, y);
-      await q.waitForTimeout(ms);
-    }
+    // En treg telefon: arbeidet før og etter hvert trykk tar lenger tid enn mellomrommet.
+    await q.evaluate((t) => {
+      const vent = () => { const til = performance.now() + t; while (performance.now() < til); };
+      window.__treg = t ? vent : () => {};
+      document.querySelector('#obj-menu-panel .menu-nav').addEventListener('click', window.__treg, true);
+      document.addEventListener('click', window.__treg);
+    }, treg || 0);
+    await taps(q, x, y, 3, ms, mobile);
+    await q.evaluate(() => {
+      document.querySelector('#obj-menu-panel .menu-nav').removeEventListener('click', window.__treg, true);
+      document.removeEventListener('click', window.__treg);
+    });
     await settled(q);
     const ut = await pageOf(q, OBJ);
     if (ut === 'resp') await back(q);
     const truffet = y >= ingen.y && y <= ingen.y + ingen.height;
     return [ut, truffet, await q.locator(OBJ + ' [data-nav="resp"] .obj-menu-value').textContent()].join();
   };
-  const tre = [await trippel(p, 0), await trippel(p, 90), await trippel(p, 220)];
+  const tre = [];
+  for (const [ms, treg] of [[0], [90], [220], [90, 200]]) tre.push(await trippel(p, ms, treg));
   await p.emulateMedia({ reducedMotion: 'reduce' });
-  tre.push(await trippel(p, 60));
+  tre.push(await trippel(p, 60), await trippel(p, 90, 200), await trippel(p, 400, 500));
   await p.emulateMedia({ reducedMotion: 'no-preference' });
   log(label + ' 5: et trippeltrykk på «Ansvarlig» åpner den uten å endre den ansvarlige',
     tre.every((t) => t === 'resp,true,Ola Hansen'), tre);
