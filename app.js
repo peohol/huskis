@@ -555,9 +555,11 @@
     saveTimer = null; // «ingen skriving venter» — leses av updateSafety()/syncStatus
     const key = pendingCacheKey || (authUser ? (STORAGE_KEY + ':' + authUser.id) : STORAGE_KEY);
     pendingCacheKey = null;
+    if (authUser && key === cacheKey()) noteAccountGone();
     try {
       state._hlc = hlc;
-      localStorage.setItem(key, JSON.stringify(state, stateReplacer));
+      setItemMakingRoom(key, JSON.stringify(state, stateReplacer));
+      if (authUser && key === cacheKey()) bufferSeenFor = authUser.id;
       cacheDirty = false; // brukerens endringer ligger nå i bufferen
       syncStatus.clearRejected(CACHE_REJECT_KEY);
     } catch (e) {
@@ -612,17 +614,31 @@
      den som skriver sist, skriver hele sin tilstand over den forriges. En fane
      som forsvinner med usynkede endringer kan derfor ikke stole på at bufferen
      får stå: en annen åpen fane legger snart sin eldre tilstand der. Den legger
-     i tillegg igjen tilstanden sin i en EGEN post. Neste synk-runde — i en annen
+     i tillegg igjen innholdet sitt i en EGEN post. Neste synk-runde — i en annen
      fane eller ved neste oppstart — fletter den inn (`handoffsIn`) og fjerner
      den. Se docs/accounts.md, «Flere faner deler bufferen». */
-  const HANDOFF_TAB = uid();
+  let handoffTab = uid();   // ny for hver innlasting av kontoens buffer (cloudStart)
   const handoffPrefix = (userId) => STORAGE_KEY + ':' + userId + ':tab:';
-  let goneAccount = null;   // kontoen som nettopp ble slettet: ingenting av den skal igjen på disken
+  const ownHandoffKey = () => handoffPrefix(authUser.id) + handoffTab;
+  /* Kontoen er slettet: ingenting av den skal igjen på disken. Fanen som
+     sletter, vet det selv. De andre ser det på at bufferen de har lest eller
+     skrevet, er borte — det må sjekkes FØR en skriving legger den tilbake. */
+  let goneAccount = null;
+  let bufferSeenFor = null;
+  function noteAccountGone() {
+    if (bufferSeenFor === authUser.id && !(cacheKey() in localStorage)) goneAccount = authUser.id;
+  }
+  /* Innholdet skrives som det synkes (`docFromMyState`): personlig rekkefølge og
+     de virtuelle beholderne er visning, og finnes ikke på serveren. */
   function handOffUnsynced() {
-    if (!authUser || demoActive || saveSeq === syncedSeq || goneAccount === authUser.id) return;
+    if (!authUser || demoActive || saveSeq === syncedSeq) return;
+    noteAccountGone();
+    if (goneAccount === authUser.id) return;
     try {
-      state._hlc = hlc;
-      localStorage.setItem(handoffPrefix(authUser.id) + HANDOFF_TAB, JSON.stringify(state, stateReplacer));
+      localStorage.setItem(ownHandoffKey(), JSON.stringify({
+        doc: docFromMyState(), foreign: [...foreignIds()], _tomb: state._tomb,
+        _base: state._base, _baseV: state._baseV, _hlc: hlc,
+      }));
     } catch (e) {
       // Bufferen er skrevet først, så dette er ikke den eneste kopien.
       console.error('[huskis] Kunne ikke legge igjen usynkede endringer til de andre fanene.', e);
@@ -631,6 +647,20 @@
   function handoffKeys(userId) {
     const prefix = handoffPrefix(userId);
     return Object.keys(localStorage).filter((k) => k.startsWith(prefix));
+  }
+  /* Overleveringene er ekstra kopier og skal aldri ta plassen fra det de er kopi
+     av. Er lagringen full, viker de som ikke har noe `state` mangler. Hjelper
+     ikke det heller, legges de tilbake. */
+  function setItemMakingRoom(key, value) {
+    try { localStorage.setItem(key, value); return; } catch (e) {
+      const spare = redundantHandoffs();
+      if (!spare.length) throw e;
+      spare.forEach((h) => localStorage.removeItem(h.key));
+      try { localStorage.setItem(key, value); } catch (e2) {
+        spare.forEach((h) => { try { localStorage.setItem(h.key, h.raw); } catch (e3) { /* plassen er tatt */ } });
+        throw e2;
+      }
+    }
   }
   // Teller lokale endringer som skal til skyen. `syncedSeq` rykker fram til den
   // verdien `saveSeq` hadde da en synk-runde leste staten — men KUN når runden
@@ -20651,7 +20681,7 @@
     catch (e) { return fallback; }
   }
   function writeJsonStore(key, value) {
-    try { localStorage.setItem(key, JSON.stringify(value)); return true; }
+    try { setItemMakingRoom(key, JSON.stringify(value)); return true; }
     catch (e) { return false; }
   }
 
@@ -28633,14 +28663,13 @@
     if (type === 'object_link') return cleanLink(o);
     return cleanItem(o, o.home);
   }
-  function docFromMyState() { return docFromNested(state); }
-  const pruneDoc = (doc) => pruneNoteParents(pruneDanglingCats(doc), foreignParentNoteIds());
-  function docFromNested(s) {
+  function docFromMyState() {
     // canonRow(o, type) ignorerer parent-argumentet flattenNested sender med;
     // element-grenen gir cleanItem(it, it.home) som før.
     // pruneDanglingCats: en `cat` som ikke treffer en kategori er uskrivbar
     // (FK) og ville låst synken — se kommentaren der.
-    return pruneDoc(flattenNested(s, canonRow));
+    return pruneNoteParents(pruneDanglingCats(flattenNested(state, canonRow)),
+                            foreignParentNoteIds());
   }
   // Rader den cachede staten sier er opprettet av NOEN ANDRE (`_createdByMe ===
   // false`). Forsvinner en slik rad fra serveren, er tilgangen opphørt eller
@@ -28649,10 +28678,9 @@
   // andres innhold til vår).
   // Listepunkter er utelatt med vilje: et listepunkt man selv har laget i en
   // delt liste er reelt sett ens eget.
-  function foreignIds(from) {
-    const src = from || state;
+  function foreignIds() {
     const s = new Set();
-    src.universes.forEach((u) => {
+    state.universes.forEach((u) => {
       if (u._virtual) return;
       if (u._createdByMe === false) s.add(u.id);
       (u.groups || []).forEach((g) => {
@@ -28662,22 +28690,49 @@
     });
     // Notatsiden deles nå på alle tre nivåene, og den samme regelen gjelder:
     // en rad andre har opprettet skal aldri settes inn på nytt av oss.
-    (src.noteProjects || []).forEach((p) => {
+    (state.noteProjects || []).forEach((p) => {
       if (p._virtual) return;
       if (p._createdByMe === false) s.add(p.id);
       (p.folders || []).forEach((f) => { if (f._createdByMe === false) s.add(f.id); });
     });
-    (src.notes || []).forEach((n) => { if (n._createdByMe === false) s.add(n.id); });
+    (state.notes || []).forEach((n) => { if (n._createdByMe === false) s.add(n.id); });
     return s;
   }
 
   /* ---------------- Overleveringer fra andre faner ----------------
-     Hver post (`handOffUnsynced`) er en hel tilstand MED sin egen synk-base, så
-     den flettes som enhver klient: det som skiller den fra basen, er det fanen
+     Hver post (`handOffUnsynced`) er et helt doc MED sin egen synk-base, så den
+     flettes som enhver klient: det som skiller det fra basen, er det fanen
      rakk å endre. */
+  const CLEAN_DOC = {
+    universes: cleanUniverse, groups: cleanGroup, cards: cleanCard, items: (x) => cleanItem(x, x.home),
+    ideas: cleanIdea, noteProjects: cleanNoteProject, noteFolders: (x) => cleanNoteFolder(x),
+    notes: cleanNote, links: cleanLink,
+  };
+  /* En fane som startet uten nett, har lest de virtuelle beholderne og den
+     personlige rekkefølgen fra bufferen, der de ikke kan skilles fra ekte rader.
+     Serverens plassering (`base`) er fasiten for begge. */
+  function withServerPlaces(doc, base) {
+    const isVirtual = (id) => id === FREE_UNI_ID || isSharedShelfId(id);
+    const place = (key, parents, personal) => {
+      const srv = new Map((base[key] || []).map((x) => [x.id, x]));
+      doc[key] = doc[key].filter((x) => {
+        if (isVirtual(x.id)) return false;
+        const inVirtual = isVirtual(x[parents[0]]);
+        const b = srv.get(x.id);
+        if (b && (personal || inVirtual)) parents.concat(NOTE_POS_FIELDS).forEach((f) => { x[f] = b[f]; });
+        return b || !inVirtual;
+      });
+    };
+    place('universes', [], true);
+    place('noteProjects', [], true);
+    place('groups', ['uni', 'cat']);
+    place('noteFolders', ['project']);
+    place('notes', ['project', 'folder']);
+    return doc;
+  }
   function handoffsIn() {
     if (!authUser) return [];
-    const own = handoffPrefix(authUser.id) + HANDOFF_TAB;
+    const own = ownHandoffKey();
     const keys = handoffKeys(authUser.id).filter((key) => key !== own);
     if (!keys.length) return [];
     const mine = allStateIds(state);
@@ -28686,8 +28741,10 @@
       const raw = localStorage.getItem(key);
       try {
         const s = JSON.parse(raw);
-        normalize(s);
         const base = validBase(s);
+        const doc = emptyDoc();
+        Object.keys(doc).forEach((k) => { doc[k] = (s.doc[k] || []).map((x) => CLEAN_DOC[k](x)); });
+        withServerPlaces(doc, base || emptyDoc());
         // Permanente slettinger er endelige, uansett hvilken fane som gjorde dem.
         Object.keys(emptyTomb()).forEach((k) => {
           Object.entries((s._tomb && s._tomb[k]) || {}).forEach(([id, ts]) => {
@@ -28695,10 +28752,9 @@
           });
         });
         // Uten base er historikken ukjent, som for en buffer uten base.
-        if (!base) allStateIds(s).forEach((id) => { if (!mine.has(id)) unknownHistory.add(id); });
+        if (!base) Object.values(doc).flat().forEach((x) => { if (!mine.has(x.id)) unknownHistory.add(x.id); });
         observeTs(s._hlc);
-        out.push({ key, raw, base: base || emptyDoc(), doc: docFromNested(s),
-          foreign: base ? NO_IDS : foreignIds(s) });
+        out.push({ key, raw, base: base || emptyDoc(), doc, foreign: base ? NO_IDS : new Set(s.foreign) });
       } catch (e) {
         console.error('[huskis] En overlevering fra en annen fane kunne ikke leses.', e);
       }
@@ -28719,10 +28775,39 @@
         merged[key] = (merged[key] || []).concat((h.base[key] || []).filter((x) => !seen.has(x.id)));
       });
       const r = reconcile(known, h.doc, local, { tombs: tombIds(), foreign: h.foreign });
-      local = pruneDoc(r.merged);
+      // Står en rad uten bokhylle i overleveringen, er den delt direkte med oss.
+      const shelves = new Set(h.doc.noteProjects.map((x) => x.id));
+      const direct = h.doc.noteFolders.concat(h.doc.notes).filter((x) => !shelves.has(x.project));
+      local = pruneNoteParents(pruneDanglingCats(r.merged),
+        new Set([...foreignParentNoteIds(), ...direct.map((x) => x.id)]));
       recipeKeep.push(...r.recipeKeep);
     });
     return { local, base: merged, recipeKeep };
+  }
+  // Tilfører overleveringen ingenting, er den en kopi av noe vi alt har.
+  function addsNothing(h) {
+    const before = docFromMyState();
+    const sig = canonical(before);
+    const { local, recipeKeep } = mergeHandoffs(before, cloudBase || emptyDoc(), [h]);
+    return !recipeKeep.length && canonical(local) === sig;
+  }
+  // Postene som kan fjernes uten at noe går tapt så lenge `state` finnes: vår egen
+  // og de andres som ikke tilfører noe. I demoen er `state` en kulisse.
+  function redundantHandoffs() {
+    if (!authUser || demoActive) return [];
+    const key = ownHandoffKey();
+    const raw = localStorage.getItem(key);
+    return (raw === null ? [] : [{ key, raw }]).concat(handoffsIn().filter(addsNothing));
+  }
+  /* Uten nett rekker ingen runde å rydde, og hver omlasting ville lagt igjen en ny
+     kopi. Det bufferen vi nettopp leste alt inneholder, tar vi derfor over: de
+     gamle postene erstattes av vår egen, som bæres videre til den er synket. */
+  function adoptHandoffs() {
+    const old = redundantHandoffs();
+    if (!old.length) return;
+    old.forEach((h) => localStorage.removeItem(h.key));
+    saveSeq++;
+    handOffUnsynced();
   }
   // Innholdet ligger nå i `state`. Posten slippes først når bufferen har det også
   // — og bare hvis fanen ikke har lagt igjen noe nyere i mellomtiden.
@@ -30207,7 +30292,7 @@
       // Alt lokalt som fantes da staten ble lest, ligger nå på serveren.
       if (allPushed) syncedSeq = seq;
       // Vår egen overlevering (siden ble skjult, men lever) er innhentet.
-      if (saveSeq === syncedSeq) localStorage.removeItem(handoffPrefix(authUser.id) + HANDOFF_TAB);
+      if (saveSeq === syncedSeq) localStorage.removeItem(ownHandoffKey());
       /* «UMIDDELBART»: det som nettopp havnet i kassen ligger nå på serveren —
          be den tømme det med en gang i stedet for å vente på kjøreplanens neste
          minutt. Bare når innholdet i kassene har endret seg siden sist, så et
@@ -32602,7 +32687,10 @@
       // skal de stå. Se `resetNotifications`.
       resetNotifications(authUser.id);
       resetLocalSync();
-      loadCache();
+      handoffTab = uid();
+      goneAccount = null;
+      bufferSeenFor = null;
+      if (loadCache()) { bufferSeenFor = authUser.id; adoptHandoffs(); }
       loadNoteOps();   // samskrivingskøen er per konto, som resten av bufferen
       loadNoteDrafts();   // …og det samme gjelder de strandede utkastene
       render();
