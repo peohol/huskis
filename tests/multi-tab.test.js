@@ -51,6 +51,8 @@
    21. Et utkast som venter på plass i historikken, overlever på samme måte.
    22. En rad for et notat den andre fanen ennå ikke kjenner, ryddes ikke bort
        av et eldre svar fra serveren.
+   23. Rett fra en konto til en annen: den forriges notatkøer blir liggende i
+       dens egen post, og sendes ikke av den nye.
 
   Ett viewport: ren lagringslogikk, uten avhengighet av layout eller pekertype.
 
@@ -768,6 +770,41 @@ let browser;
     await two.evaluate(() => window.__svart);
     const brukt = await two.evaluate(() => window.__huskis.state.ideas.some((i) => i.text === 'nytt fra serveren'));
     check('22: raden for det nye notatet står i køen', brukt && await queue(two) === 1, { brukt, kø: await queue(two) });
+    await ctx.close();
+  });
+
+  parts.push(async () => { // 23)
+    const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 } });
+    const db = fullDB();
+    db.profiles.push({ id: 'uB', email: 'b@x.no', display_name: 'Bo', user_metadata: SESSION.user_metadata });
+    const page = await open(ctx, db);
+    await openNote(page, N1);
+    await page.evaluate(() => {
+      const c = window.__huskis.client, rpc = c.rpc.bind(c);
+      window.__sendt = [];
+      c.rpc = (n, p) => {
+        if (n !== 'note_crdt_push' && n !== 'note_version_save') return rpc(n, p);
+        window.__sendt.push(window.__huskis.authUser.id);
+        return Promise.reject(new TypeError('Failed to fetch'));
+      };
+    });
+    await type(page, ' FRA A');
+    await page.evaluate((n) => window.__huskis.queueNoteDraft(n, { title: 'A', doc: { v: 1, blocks: [] } }), N1);
+    await page.waitForFunction(() => window.__huskis.noteLiveInfo.ops > 0, null, { timeout: 15000, polling: 100 });
+    await page.evaluate(async () => {
+      const a = window.__huskis.client.auth;
+      await a.signInWithOtp({ email: 'b@x.no' });
+      await a.verifyOtp({ email: 'b@x.no', token: window.HK_MOCK.otp('b@x.no'), type: 'email' });
+    });
+    await page.waitForFunction(() => window.__huskis.authUser && window.__huskis.authUser.id === 'uB'
+      && window.__huskis.lastMy, null, { timeout: 15000, polling: 100 });
+    await page.evaluate(async () => { await window.__huskis.pushNoteOps(); await window.__huskis.pushNoteDrafts(); });
+    const s = await page.evaluate(() => ({ ops: window.__huskis.noteLiveInfo.ops, økt: window.__huskis.noteLiveInfo.id,
+      utkast: window.__huskis.noteDraftsInfo.count, sendt: window.__sendt.filter((u) => u === 'uB').length,
+      b: ['hk-note-ops:uB', 'hk-note-draft:uB', 'hk-note-crdt:uB'].filter((k) => /[a-z]/.test(localStorage.getItem(k) || '')) }));
+    check('23: den nye kontoen har ingenting fra den forrige', !s.ops && !s.økt && !s.utkast && !s.sendt && !s.b.length, s);
+    check('23: … og den forriges køer ligger i dens egen post',
+      await queue(page) > 0 && await queue(page, 'hk-note-draft') === 1, [await queue(page), await queue(page, 'hk-note-draft')]);
     await ctx.close();
   });
 

@@ -33332,7 +33332,11 @@
         if (authUser && authUser.id === user.id) return; // allerede i gang
         // Rett fra en konto til en annen: fullfør den forriges skriving først, i
         // samme rekkefølge som `cloudStop` (demoen har lagt hens tre til side).
-        if (authUser) { flushEditors(); resetTourState(); flushCacheWrite(); handOffUnsynced(); }
+        // Samskrivingen tømmes fra minnet: køen ligger i den forriges egen post.
+        if (authUser) {
+          flushEditors(); closeNoteLive(); clearNoteCollabStore();
+          resetTourState(); flushCacheWrite(); handOffUnsynced();
+        }
         authUser = { id: user.id, email: user.email, meta: user.user_metadata || {} };
         cloudStart();
       } else if (event === 'SIGNED_OUT') {
