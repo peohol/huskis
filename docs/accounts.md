@@ -580,6 +580,20 @@ skjules, ved utlogging og ved kontobytte — bare når noe er usynket).
 - Kontosletting fjerner postene, og en annen åpen fane legger ikke igjen en ny:
   den ser at bufferen den har brukt, er borte (`noteAccountGone`).
 
+**De to notatkøene deles også** (`hk-note-ops:<uid>` og `hk-note-draft:<uid>`),
+men de er lister av rader med egne id-er og trenger ingen overlevering. Ingen
+fane skriver sin egen liste over posten: den leses på nytt før hver bruk og
+skriving, og fanen legger bare til og fjerner enkeltrader (`mergeNoteQueue`).
+
+- En rad fra en annen fane leveres av den fanen som først får gjort det. At to
+  faner leverer den samme, er ufarlig: serveren kjenner id-en.
+- Står notatet åpent, flettes raden inn i økten FØR den sendes
+  (`noteLiveAdopt`), ellers ville neste lagring derfra skrevet teksten bort.
+- Et foreløpig frø møter aldri køen. Ligger det rader der, er notatet alt sådd,
+  og økten bygges av loggen og køen sammen (`noteLiveSettleSeed`).
+- En rad for et ukjent notat ryddes bare hvis den sto i køen før serverens svar
+  ble bestilt: notatet kan være laget i en annen fane imens.
+
 Dekkes av `tests/multi-tab.test.js`.
 
 ### Virtuelle beholdere og personlig rekkefølge i bufferen
