@@ -572,8 +572,9 @@ skjules, ved utlogging og ved kontobytte — bare når noe er usynket).
   postene bufferen alt inneholder (`adoptHandoffs`), og bærer dem videre i sin
   egen. En post med noe bufferen mangler, blir stående til den er flettet inn.
 - **Postene fortrenger aldri bufferen.** Er lagringen full, viker de som ikke har
-  noe `state` mangler, og skrivingen prøves igjen (`setItemMakingRoom`; gjelder
-  også notatkøene). En post som er den eneste kopien av noe, røres ikke.
+  noe `state` mangler, og skrivingen prøves igjen (`setItemMakingRoom`). Gjelder
+  det en notatkø, skrives bufferen rett etterpå, så den bærer det postene sikret.
+  En post med noe `state` mangler, røres ikke.
 - Uten nett vises ikke det andre faner la igjen før første runde når fram. Det
   ligger trygt på enheten imens.
 - Kontosletting fjerner postene, og en annen åpen fane legger ikke igjen en ny:

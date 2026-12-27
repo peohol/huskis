@@ -558,7 +558,7 @@
     if (authUser && key === cacheKey()) noteAccountGone();
     try {
       state._hlc = hlc;
-      setItemMakingRoom(key, JSON.stringify(state, stateReplacer));
+      setItemMakingRoom(key, () => JSON.stringify(state, stateReplacer));
       if (authUser && key === cacheKey()) bufferSeenFor = authUser.id;
       cacheDirty = false; // brukerens endringer ligger nå i bufferen
       syncStatus.clearRejected(CACHE_REJECT_KEY);
@@ -650,16 +650,19 @@
   }
   /* Overleveringene er ekstra kopier og skal aldri ta plassen fra det de er kopi
      av. Er lagringen full, viker de som ikke har noe `state` mangler. Hjelper
-     ikke det heller, legges de tilbake. */
-  function setItemMakingRoom(key, value) {
-    try { localStorage.setItem(key, value); return; } catch (e) {
+     ikke det heller, legges de tilbake. Det postene sikret, bæres da av bufferen:
+     teksten lages på nytt (gravsteinene deres er kommet til), og var det noe
+     annet som skulle skrives, bestilles bufferen også. */
+  function setItemMakingRoom(key, text) {
+    try { localStorage.setItem(key, text()); return; } catch (e) {
       const spare = redundantHandoffs();
       if (!spare.length) throw e;
       spare.forEach((h) => localStorage.removeItem(h.key));
-      try { localStorage.setItem(key, value); } catch (e2) {
+      try { localStorage.setItem(key, text()); } catch (e2) {
         spare.forEach((h) => { try { localStorage.setItem(h.key, h.raw); } catch (e3) { /* plassen er tatt */ } });
         throw e2;
       }
+      if (key !== cacheKey()) scheduleCacheWrite(true);
     }
   }
   // Teller lokale endringer som skal til skyen. `syncedSeq` rykker fram til den
@@ -20681,7 +20684,7 @@
     catch (e) { return fallback; }
   }
   function writeJsonStore(key, value) {
-    try { setItemMakingRoom(key, JSON.stringify(value)); return true; }
+    try { setItemMakingRoom(key, () => JSON.stringify(value)); return true; }
     catch (e) { return false; }
   }
 

@@ -29,13 +29,15 @@
        en som er slettet av en annen enhet, gjenoppstår ikke.
     9. Flere økter på rad uten nett legger igjen én overlevering, ikke én per
        økt, og alt fra dem når serveren.
-   10. Full lagring: overleveringen viker for bufferen.
+   10. Full lagring: overleveringen viker for bufferen, og for notatkøene uten
+       at det den sikret, går tapt.
    11. Legger fanen igjen noe nyere mens mottakeren rydder, blir det liggende
        og flettes inn i neste runde.
    12. Feiler bufferskrivingen hos mottakeren, blir overleveringen liggende.
    13. En annen kontos overlevering leses ikke og røres ikke.
    14. Når mottakeren ikke fram med det den tok over, legger den det igjen selv.
-   15. Slettes kontoen i én fane, legger den andre ikke igjen noe av den.
+   15. Slettes kontoen i én fane, legger den andre ikke igjen noe av den,
+       og det den alt har lagt igjen, slettes med kontoen.
    16. Direkte delt mappe og notat, også fra en fane som startet uten nett:
        innholdet kommer fram, mens de virtuelle beholderne og den personlige
        rekkefølgen ikke gjør det.
@@ -48,6 +50,7 @@
     NODE_PATH=$(npm root -g) node tests/multi-tab.test.js
 */
 const { chromium } = require(require('path').join(process.env.NODE_PATH || require('child_process').execSync('npm root -g').toString().trim(), 'playwright'));
+const { openSub } = require('./menu-fixture');
 const BASE = process.env.HUSKIS_URL || 'http://localhost:8000';
 
 let passed = 0, failed = 0;
@@ -180,6 +183,17 @@ const duringDrop = (page, fn, arg) => page.evaluate(([src, arg]) => {
   };
   window.__gjenopprett = () => { Storage.prototype.setItem = orig; };
 }, [fn, arg]);
+// Lagringen har plass til 500 tegn til.
+const fillStorage = (page) => page.evaluate(() => {
+  const orig = Storage.prototype.setItem;
+  const used = () => Object.keys(localStorage).reduce((n, k) => n + k.length + localStorage.getItem(k).length, 0);
+  const limit = used() + 500;
+  Storage.prototype.setItem = function (k, v) {
+    const old = this === localStorage ? (localStorage.getItem(k) || '').length : 0;
+    if (this === localStorage && used() - old + v.length > limit) throw new Error('QuotaExceededError');
+    return orig.call(this, k, v);
+  };
+});
 const buffer = (page) => page.evaluate(() => localStorage.getItem('mine-lister-v1:uMe') || '');
 const settled = async (page) => {
   await page.waitForFunction(() => !Object.keys(localStorage).some((k) => k.includes(':tab:'))
@@ -365,22 +379,36 @@ let browser;
     await close(one);
     const page = await open(ctx, null, true);
     check('10 oppsett: en overlevering tar plass', await handoffs(page) === 1);
-    await page.evaluate(() => {
-      const orig = Storage.prototype.setItem;
-      const used = () => Object.keys(localStorage).reduce((n, k) => n + k.length + localStorage.getItem(k).length, 0);
-      const limit = used() + 500;
-      Storage.prototype.setItem = function (k, v) {
-        const old = this === localStorage ? (localStorage.getItem(k) || '').length : 0;
-        if (this === localStorage && used() - old + v.length > limit) throw new Error('QuotaExceededError');
-        return orig.call(this, k, v);
-      };
-    });
+    await fillStorage(page);
     await edit(page, 'rename', { id: ID.b, text: 'x'.repeat(1500) });
     await close(page);
     const tre = await open(ctx, null, true);
     check('10: full lagring: endringen ligger i bufferen etter lukking',
       (await buffer(tre)).includes('x'.repeat(1500)) && (await local(tre))[ID.b].text.length === 1500);
     check('10: … og den forrige også', !!(await local(tre))[ID.ny]);
+    await ctx.close();
+  });
+
+  parts.push(async () => { // 10) … en notatkø
+    const { ctx, one, two } = await pair(fullDB());
+    const gammel = await buffer(two);
+    await close(two);
+    await edit(one, 'add', { id: ID.ny, text: 'første' });
+    await close(one);
+    const page = await open(ctx, null, true);
+    await page.waitForTimeout(300);
+    // En annen fane har lagt sin eldre tilstand over bufferen: posten er eneste kopi på disken.
+    await page.evaluate((b) => localStorage.setItem('mine-lister-v1:uMe', b), gammel);
+    check('10 oppsett: bare overleveringen har endringen', await handoffs(page) === 1 && !gammel.includes(ID.ny));
+    await fillStorage(page);
+    const lagret = await page.evaluate(() => {
+      const h = window.__huskis;
+      return h.queueNoteDraft(h.state.notes[0].id, { title: 'Utkast', doc: { v: 1, blocks: [{ t: 'p', c: [{ s: 'x'.repeat(1500) }] }] } });
+    });
+    check('10: full lagring: notatutkastet får plass', lagret === true
+      && await page.evaluate(() => (localStorage.getItem('hk-note-draft:uMe') || '').includes('x'.repeat(1500))));
+    await page.waitForTimeout(300);
+    check('10: … og bufferen bærer det overleveringen sikret', (await buffer(page)).includes(ID.ny));
     await ctx.close();
   });
 
@@ -467,6 +495,32 @@ let browser;
         await handoffs(two) === 0, await handoffs(two));
       await ctx.close();
     }
+  });
+
+  parts.push(async () => { // 15) … og den ekte slettingen
+    const { ctx, one, two } = await pair();
+    await two.evaluate(() => window.HK_MOCK.setOffline(true));
+    await two.evaluate(() => window.__huskis.openAccount());
+    await openSub(two, 'profile');
+    await two.click('#delete-account-btn');
+    await two.waitForTimeout(350);
+    await tick(one, ID.a);
+    await one.evaluate(() => window.dispatchEvent(new Event('pagehide')));   // fane 1 skjules, men lever
+    await two.waitForTimeout(250);
+    check('15 oppsett: fane 1 har lagt igjen en post', await handoffs(two) === 1, await handoffs(two));
+    // Nettet og slettingen i samme slengen, så ingen runde rekker å ta posten inn først.
+    await two.evaluate(() => {
+      window.HK_MOCK.setOffline(false);
+      const felt = document.getElementById('delete-account-swipe');
+      felt.focus();
+      felt.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }));
+    });
+    await two.waitForFunction(() => !window.__huskis.authUser, null, { timeout: 15000, polling: 100 });
+    await two.waitForTimeout(250);
+    check('15: kontosletting fjerner det andre faner har lagt igjen', await handoffs(two) === 0, await handoffs(two));
+    await close(one);
+    check('15: … og fane 1 legger ikke igjen noe nytt når den lukkes', await handoffs(two) === 0, await handoffs(two));
+    await ctx.close();
   });
 
   parts.push(async () => { // 16)
