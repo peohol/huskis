@@ -28,6 +28,13 @@
        åpne oppskrift ligger i den forriges post — og ikke i den nyes.
     9. Det samme byttet mens demonstrasjonen kjører: treet den la til side,
        tilhører den forrige og skal ikke dukke opp hos den nye.
+   10. Notattekst skrevet før serveren har svart første gang, på en enhet uten
+       egen kopi av notatet: lukkes fanen eller logges kontoen ut, finnes den
+       i historikken etterpå.
+   11. Skjules siden flere ganger i samme vindu, ligger det ett utkast, og det
+       forsvinner når teksten har nådd notatet på vanlig vis.
+   12. Er lagringen full når serveren svarer, blir utkastet liggende til teksten
+       er levert.
 
   I 1–3 når endringen ikke serveren før siden er borte: synken er stengt til
   omlastingen, så det er bufferen som måles.
@@ -281,6 +288,82 @@ const checkSel = (id) => '.item[data-id="' + id + '"] .item-check';
   check('9: den forriges post er hel', r.done === false && r.title === 'Vafler', r);
   const hosB = await page.evaluate(() => window.__huskis.state.universes.map((u) => u.name));
   check('9: den forriges innhold følger ikke med til den nye kontoen', !hosB.includes('Område'), hosB);
+  await page.close();
+
+  // 10) + 11) Notatet er samskrevet før, men enheten har ingen kopi av samskrivingen.
+  const utkast = (p) => p.evaluate(() => JSON.parse(localStorage.getItem('hk-note-draft:uMe') || '[]').map((d) => JSON.stringify(d.doc)));
+  const server = (p) => p.evaluate(() => JSON.parse(localStorage.getItem('hk-mock-db')).note_versions.map((v) => JSON.stringify(v.doc)));
+  const foreløpig = async (text) => {
+    const db = buildDB();
+    const doc = (s) => ({ v: 1, blocks: [{ t: 'p', c: [{ s }] }] });
+    db.notes.find((n) => n.id === ID.note).body = doc('Fra før');
+    let p = await open(ctx, db);
+    const åpne = () => p.evaluate((id) => { window.__huskis.setMainTab('notes'); window.__huskis.openNoteEditor(id); }, ID.note);
+    await åpne();
+    await p.waitForFunction(() => { const i = window.__huskis.noteLiveInfo; return !i.seedPending && !i.ops && i.rows; }, null, { timeout: 8000 });
+    await p.close();
+    p = await open(ctx);
+    await p.evaluate(() => { localStorage.removeItem('hk-note-crdt:uMe'); window.HK_MOCK.setOffline(true); });
+    await åpne();
+    await p.click('#note-doc');
+    await p.keyboard.press('Control+End');
+    await p.keyboard.type(text);
+    return p;
+  };
+  for (const vei of ['lukket fane', 'utlogging']) {
+    page = await foreløpig(' UTEN NETT');
+    if (vei === 'utlogging') {
+      await page.evaluate(() => window.__huskis.logout());
+      await page.waitForFunction(() => !window.__huskis.authUser, null, { timeout: 8000 });
+    }
+    await page.close({ runBeforeUnload: false });
+    page = await open(ctx);
+    await page.waitForFunction(() => JSON.parse(localStorage.getItem('hk-note-draft:uMe') || '[]').length === 0
+      && JSON.parse(localStorage.getItem('hk-mock-db')).note_versions.some((v) => JSON.stringify(v.doc).includes('UTEN NETT')),
+    null, { timeout: 8000 }).catch(() => {});
+    r = await server(page);
+    check('10: ' + vei + ' – teksten ligger i historikken', r.filter((x) => x.includes('Fra før UTEN NETT')).length === 1, r);
+    await page.close();
+  }
+  page = await foreløpig(' EN');
+  const skjul = (v) => page.evaluate(`Object.defineProperty(document, 'hidden', { configurable: true, get: () => ${v} });
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true })); 0`);
+  await skjul(true); await skjul(false);
+  await page.keyboard.type(' TO');
+  await skjul(true); await skjul(false);
+  r = await utkast(page);
+  check('11: ett utkast, med det siste', r.length === 1 && r[0].includes('Fra før EN TO'), r);
+  await page.evaluate(() => window.HK_MOCK.setOffline(false));
+  await page.waitForFunction(() => { const i = window.__huskis.noteLiveInfo; return !i.seedPending && !i.ops && i.rows > 1; },
+    null, { timeout: 8000 }).catch(() => {});
+  r = await page.evaluate(() => window.__huskis.noteLiveInfo.text);
+  check('11: teksten står i notatet når serveren har svart', r === 'Fra før EN TO', r);
+  r = await utkast(page);
+  check('11: … og utkastet er fjernet', r.length === 0, r);
+  r = await server(page);
+  check('11: … uten å havne i historikken', !r.some((x) => x.includes(' EN')), r);
+  await page.close();
+
+  // 12) Samskrivingskøen får ikke plass, og leveringen holdes tilbake.
+  page = await foreløpig(' FULL');
+  await skjul(true); await skjul(false);
+  await page.evaluate(() => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (k, v) {
+      if (k.startsWith('hk-note-ops:') && v !== '[]') throw new Error('QuotaExceededError');
+      return set.call(this, k, v);
+    };
+    const c = window.__huskis.client, rpc = c.rpc.bind(c);
+    c.rpc = (n, p) => (n === 'note_crdt_push' && !window.__slipp ? Promise.reject(new TypeError('Failed to fetch')) : rpc(n, p));
+    window.HK_MOCK.setOffline(false);
+  });
+  await page.waitForFunction(() => { const i = window.__huskis.noteLiveInfo; return !i.seedPending && i.ops; }, null, { timeout: 8000 });
+  await page.evaluate(() => window.__huskis.pushNoteOps());
+  r = await utkast(page);
+  check('12: utkastet blir liggende mens endringen bare finnes i minnet', r.length === 1 && r[0].includes('Fra før FULL'), r);
+  await page.evaluate(async () => { window.__slipp = true; await window.__huskis.pushNoteOps(); });
+  r = [await utkast(page), await page.evaluate(() => window.__huskis.noteLiveInfo.ops)];
+  check('12: … og fjernes når den er levert', !r[0].length && r[1] === 0, r);
   await page.close();
 
   check('ingen JS-feil', errors.length === 0, errors);

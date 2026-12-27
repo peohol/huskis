@@ -355,6 +355,14 @@ lot det seg ikke gjøre holdbart, blir editoren stående, og brukeren får velge
 forsøk på å lukke legger ikke inn utkastet en gang til. Så snart lagringen
 virker igjen, skriver neste synk-runde køen ned av seg selv.
 
+**Forsvinner siden mens overgangen står, legges utkastet også i køen** — når
+siden lukkes eller skjules, og ved utlogging (`keepProvisionalNote`). Ellers
+ville teksten bare ligget i `body`, som taper mot serverens dokument ved neste
+åpning. Økten har høyst ett slikt utkast: det nyeste erstatter det forrige, det
+sendes ikke mens notatet står åpent, og blir frøet sant, fjernes
+det når endringen ligger i samskrivingskøen på enheten eller er levert. Ble
+siden borte, finnes teksten i Historikk neste gang enheten er på nett.
+
 **Arkiver og papirkurv går IKKE utenom.** De legger notatet bort, og skal ikke
 bety «kast det jeg nettopp skrev»: begge går gjennom den samme lukkingen — de
 henger på hvert sitt sted i objektmenyen, så begge er dekket av hver sin

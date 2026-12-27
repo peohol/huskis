@@ -20451,15 +20451,9 @@
        stående, og brukeren får velge «Lukk likevel» hvis hen vil. Neste
        synk-runde prøver lagringen på nytt, så tilstanden løser seg som regel
        av seg selv. */
-    const s = noteLive && noteLive.id === noteOpenId ? noteLive : null;
-    if (s && s.seedPending && s.dirty) {
-      const id = noteOpenId;
-      const utkast = noteVersionState(id);
-      if (utkast) {
-        // Et nytt forsøk på å lukke skal ikke legge inn utkastet en gang til.
-        const sig = JSON.stringify(utkast.doc);
-        const finnes = noteDraftsFor(id).some((d) => JSON.stringify(d.doc) === sig);
-        const holdbar = finnes ? !noteDraftsUnsaved : queueNoteDraft(id, utkast, true);
+    if (noteProvisional()) {
+      const holdbar = keepProvisionalNote();
+      if (holdbar !== null) {
         pushNoteDrafts();
         if (!holdbar && !tvang) {
           showToast(tr('notes.historyStrandedHold'), {
@@ -20534,6 +20528,46 @@
     if (!noteSaveTimer) return;
     clearTimeout(noteSaveTimer);
     writeNoteNow();
+  }
+  /* SKREVET OPPÅ ET FORELØPIG FRØ: ingenting er køet til loggen, og `body` taper
+     mot serverens dokument ved neste åpning. Forsvinner arket nå, er utkastet
+     den eneste kopien. */
+  function noteProvisional() {
+    const s = noteLive;
+    return s && noteEditorOpen() && s.id === noteOpenId && s.seedPending && s.dirty ? s : null;
+  }
+  /* Legger det i utkastkøen. Økten har høyst ÉTT slikt utkast: det nyeste
+     erstatter det forrige, og blir frøet sant, fjernes det igjen
+     (`noteLiveSettleSeed`). Svarer om det ligger trygt, eller `null` når det
+     ikke var noe å ta vare på. */
+  function keepProvisionalNote() {
+    const s = noteProvisional();
+    const utkast = s && noteVersionState(s.id);
+    if (!utkast) return null;
+    const sig = JSON.stringify(utkast.doc);
+    const same = () => noteDraftsFor(s.id).find((d) => JSON.stringify(d.doc) === sig);
+    const holdbar = same() ? !noteDraftsUnsaved : queueNoteDraft(s.id, utkast, true);
+    const row = same();
+    if (holdbar && row && s.keptDraft !== row.id) {
+      dropNoteDraft(s.keptDraft);
+      s.keptDraft = row.id;
+    }
+    return holdbar;
+  }
+  /* Frøet er avgjort, og teksten er i dokumentet eller i et eget utkast. Men
+     utkastet slippes først når radene som bærer teksten, ligger på enheten eller
+     er levert: er lagringen full, er det fortsatt den eneste holdbare kopien. */
+  function releaseKeptDraft() {
+    const s = noteLive;
+    if (!s || !s.keptDraft || s.seedPending || noteComposing) return;
+    if (noteOpsUnsaved && noteOpsFor(s.id).length) return;
+    dropNoteDraft(s.keptDraft);
+    s.keptDraft = null;
+  }
+  // Siden forsvinner, skjules eller kontoen logges ut: arket kan være borte etterpå.
+  function flushNoteEditor() {
+    flushNoteSave();
+    keepProvisionalNote();
   }
   /* DOM-ET LESES INN I CRDT-EN BARE NÅR EDITOREN HAR SAGT AT NOEN SKREV.
      `noteFlushTimer` er nettopp det signalet — den settes av `scheduleNoteSave`,
@@ -20671,6 +20705,7 @@
 
   let noteLive = null;        // den åpne øktens tilstand (se openNoteLive)
   let noteOps = [];           // [{ id, note, u }] — ventende rader
+  let noteOpsUnsaved = false;      // siste skriving av køen fikk ikke plass
   let noteDraftsUnsaved = false;   // en kø som bare rakk å bli liggende i minnet
   let noteOpsChain = Promise.resolve();  // pushene går på rekke, aldri om hverandre
   let noteOpsBlocked = false; // siste push nådde ikke fram / ble avvist
@@ -20730,7 +20765,7 @@
     if (!rows.length) return;
     settleNoteRows(rows);
     noteOps = noteOps.filter((o) => !noteRowsSettled.has(o.id));
-    writeJsonStore(noteOpsKey(), noteOps);
+    noteOpsUnsaved = !writeJsonStore(noteOpsKey(), noteOps);
   }
   // Radenes bytes; en rad som ikke lar seg lese, hoppes over.
   const noteRowBytes = (rows) => rows.map((o) => {
@@ -20743,7 +20778,7 @@
     noteRowsOwn.add(row.id);
     loadNoteOps();
     noteOps.push(row);
-    writeJsonStore(noteOpsKey(), noteOps);
+    noteOpsUnsaved = !writeJsonStore(noteOpsKey(), noteOps);
     clearTimeout(noteOpsTimer);
     noteOpsTimer = setTimeout(() => { noteOpsTimer = null; pushNoteOps(); }, 300);
     refreshNoteSaveStatus();
@@ -20840,6 +20875,8 @@
     const client = acli();
     if (!client) return;
     for (const d of noteDrafts.slice()) {
+      // Skriver noen fortsatt på det, avgjør økten om det trengs.
+      if (noteLive && noteLive.keptDraft === d.id && !noteDraftsUnsaved) continue;
       const n = findVersioned(d.note);
       // Ukjent her betyr ikke borte: en annen fane kan ha laget notatet. Er det
       // borte, ryddes raden når serveren har svart (`pruneNoteCollabStore`).
@@ -20910,7 +20947,7 @@
      som alt hadde nådd fram ikke legges inn to ganger. Kontosletting fjerner dem
      (`noteCollabKeys`). */
   function clearNoteCollabStore() {
-    noteOps = []; noteOpsBlocked = false; noteDrafts = []; noteDraftsUnsaved = false;
+    noteOps = []; noteOpsBlocked = false; noteOpsUnsaved = false; noteDrafts = []; noteDraftsUnsaved = false;
     noteRowsOwn = new Set(); noteRowsSettled = new Set(); noteRowsAtPull = new Set();
     clearTimeout(noteOpsTimer); noteOpsTimer = null;
     // Merket over «hvilken tilstand har vi alt bedt om et bilde av» hører til
@@ -20939,6 +20976,7 @@
     if (!authUser) return;
     loadNoteOps();
     noteLiveAdopt();
+    releaseKeptDraft();
     if (!noteOps.length) return;
     const client = acli();
     if (!client) return;
@@ -20976,6 +21014,7 @@
       // Tom kø er ingen blokkering: ellers ville en avvisning som ble ryddet
       // bort latt statusen stå på «Lagret på denne enheten» for alltid.
       if (!noteOps.length) noteOpsBlocked = false;
+      releaseKeptDraft();
       refreshNoteSaveStatus();
       noteLiveCompactMaybe();
     }
@@ -21106,6 +21145,7 @@
       seedBase: null,     // dokumentet frøet ble sådd FRA (se noteLiveSettleSeed)
       seedTitle: null,    // tittelen notatet hadde da økten åpnet (åpningsbildet)
       dirty: false,       // noen skrev mens frøet fortsatt var foreløpig
+      keptDraft: null,    // utkastet av det, lagt i køen da siden ble skjult
       pending: [],        // fjern-endringer som venter på at en komposisjon tar slutt
       mark: null,
       adopted: new Set(),  // rader fra den delte køen som alt er flettet inn
@@ -21252,7 +21292,7 @@
     if (!s.log.size && !kø.length) {
       ferdig();
       const n = findNoteById(s.id);
-      if (noteEditable(n)) queueNoteOp(s.id, Y.encodeStateAsUpdate(s.ydoc));
+      if (noteEditable(n)) { queueNoteOp(s.id, Y.encodeStateAsUpdate(s.ydoc)); releaseKeptDraft(); }
       refreshNoteSaveStatus();
       /* Her BEHOLDES det foreløpige dokumentet — og det inneholder alt brukeren
          rakk å skrive mens hentingen sto på. Åpningsbildet må derfor tas av
@@ -21292,10 +21332,12 @@
     if (!påSkjermen) return;
     if (skrev && trygt) {
       noteLiveFlush();
+      releaseKeptDraft();
       scheduleNoteSave();
       refreshNoteTools();
       return;
     }
+    releaseKeptDraft();
     noteApplyingDoc = true;
     noteDocIntoEl(noteDocEl, serverDoc);
     noteApplyIndent();
@@ -23733,8 +23775,8 @@
     window.addEventListener('resize', replaceNotePanels);
     trackVisualViewport();
     // Fanen kan lukkes/skjules med endringer som ennå ikke er skrevet.
-    window.addEventListener('pagehide', flushNoteSave);
-    document.addEventListener('visibilitychange', () => { if (document.hidden) flushNoteSave(); });
+    window.addEventListener('pagehide', flushNoteEditor);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) flushNoteEditor(); });
   }
 
   /* ============================================================
@@ -32713,7 +32755,7 @@
      havner i, velges idet den bestilles. En feil her skal aldri stoppe en
      utlogging. */
   function flushEditors() {
-    [flushNoteSave, flushRecipeSave].forEach((flush) => {
+    [flushNoteEditor, flushRecipeSave].forEach((flush) => {
       try { flush(); } catch (e) { console.error('[huskis] Kunne ikke lagre en åpen editor.', e); }
     });
   }
