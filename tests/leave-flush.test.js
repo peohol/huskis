@@ -33,6 +33,8 @@
        i historikken etterpå.
    11. Skjules siden flere ganger i samme vindu, ligger det ett utkast, og det
        forsvinner når teksten har nådd notatet på vanlig vis.
+   12. Er lagringen full når serveren svarer, blir utkastet liggende til teksten
+       er levert.
 
   I 1–3 når endringen ikke serveren før siden er borte: synken er stengt til
   omlastingen, så det er bufferen som måles.
@@ -340,6 +342,28 @@ const checkSel = (id) => '.item[data-id="' + id + '"] .item-check';
   check('11: … og utkastet er fjernet', r.length === 0, r);
   r = await server(page);
   check('11: … uten å havne i historikken', !r.some((x) => x.includes(' EN')), r);
+  await page.close();
+
+  // 12) Samskrivingskøen får ikke plass, og leveringen holdes tilbake.
+  page = await foreløpig(' FULL');
+  await skjul(true); await skjul(false);
+  await page.evaluate(() => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (k, v) {
+      if (k.startsWith('hk-note-ops:') && v !== '[]') throw new Error('QuotaExceededError');
+      return set.call(this, k, v);
+    };
+    const c = window.__huskis.client, rpc = c.rpc.bind(c);
+    c.rpc = (n, p) => (n === 'note_crdt_push' && !window.__slipp ? Promise.reject(new TypeError('Failed to fetch')) : rpc(n, p));
+    window.HK_MOCK.setOffline(false);
+  });
+  await page.waitForFunction(() => { const i = window.__huskis.noteLiveInfo; return !i.seedPending && i.ops; }, null, { timeout: 8000 });
+  await page.evaluate(() => window.__huskis.pushNoteOps());
+  r = await utkast(page);
+  check('12: utkastet blir liggende mens endringen bare finnes i minnet', r.length === 1 && r[0].includes('Fra før FULL'), r);
+  await page.evaluate(async () => { window.__slipp = true; await window.__huskis.pushNoteOps(); });
+  r = [await utkast(page), await page.evaluate(() => window.__huskis.noteLiveInfo.ops)];
+  check('12: … og fjernes når den er levert', !r[0].length && r[1] === 0, r);
   await page.close();
 
   check('ingen JS-feil', errors.length === 0, errors);

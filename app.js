@@ -20554,6 +20554,16 @@
     }
     return holdbar;
   }
+  /* Frøet er avgjort, og teksten er i dokumentet eller i et eget utkast. Men
+     utkastet slippes først når radene som bærer teksten, ligger på enheten eller
+     er levert: er lagringen full, er det fortsatt den eneste holdbare kopien. */
+  function releaseKeptDraft() {
+    const s = noteLive;
+    if (!s || !s.keptDraft || s.seedPending || noteComposing) return;
+    if (noteOpsUnsaved && noteOpsFor(s.id).length) return;
+    dropNoteDraft(s.keptDraft);
+    s.keptDraft = null;
+  }
   // Siden forsvinner, skjules eller kontoen logges ut: arket kan være borte etterpå.
   function flushNoteEditor() {
     flushNoteSave();
@@ -20695,6 +20705,7 @@
 
   let noteLive = null;        // den åpne øktens tilstand (se openNoteLive)
   let noteOps = [];           // [{ id, note, u }] — ventende rader
+  let noteOpsUnsaved = false;      // siste skriving av køen fikk ikke plass
   let noteDraftsUnsaved = false;   // en kø som bare rakk å bli liggende i minnet
   let noteOpsChain = Promise.resolve();  // pushene går på rekke, aldri om hverandre
   let noteOpsBlocked = false; // siste push nådde ikke fram / ble avvist
@@ -20754,7 +20765,7 @@
     if (!rows.length) return;
     settleNoteRows(rows);
     noteOps = noteOps.filter((o) => !noteRowsSettled.has(o.id));
-    writeJsonStore(noteOpsKey(), noteOps);
+    noteOpsUnsaved = !writeJsonStore(noteOpsKey(), noteOps);
   }
   // Radenes bytes; en rad som ikke lar seg lese, hoppes over.
   const noteRowBytes = (rows) => rows.map((o) => {
@@ -20767,7 +20778,7 @@
     noteRowsOwn.add(row.id);
     loadNoteOps();
     noteOps.push(row);
-    writeJsonStore(noteOpsKey(), noteOps);
+    noteOpsUnsaved = !writeJsonStore(noteOpsKey(), noteOps);
     clearTimeout(noteOpsTimer);
     noteOpsTimer = setTimeout(() => { noteOpsTimer = null; pushNoteOps(); }, 300);
     refreshNoteSaveStatus();
@@ -20936,7 +20947,7 @@
      som alt hadde nådd fram ikke legges inn to ganger. Kontosletting fjerner dem
      (`noteCollabKeys`). */
   function clearNoteCollabStore() {
-    noteOps = []; noteOpsBlocked = false; noteDrafts = []; noteDraftsUnsaved = false;
+    noteOps = []; noteOpsBlocked = false; noteOpsUnsaved = false; noteDrafts = []; noteDraftsUnsaved = false;
     noteRowsOwn = new Set(); noteRowsSettled = new Set(); noteRowsAtPull = new Set();
     clearTimeout(noteOpsTimer); noteOpsTimer = null;
     // Merket over «hvilken tilstand har vi alt bedt om et bilde av» hører til
@@ -20965,6 +20976,7 @@
     if (!authUser) return;
     loadNoteOps();
     noteLiveAdopt();
+    releaseKeptDraft();
     if (!noteOps.length) return;
     const client = acli();
     if (!client) return;
@@ -21002,6 +21014,7 @@
       // Tom kø er ingen blokkering: ellers ville en avvisning som ble ryddet
       // bort latt statusen stå på «Lagret på denne enheten» for alltid.
       if (!noteOps.length) noteOpsBlocked = false;
+      releaseKeptDraft();
       refreshNoteSaveStatus();
       noteLiveCompactMaybe();
     }
@@ -21263,10 +21276,6 @@
     const ferdig = () => {
       s.seedPending = false; s.dirty = false; s.seedBase = null; s.seedTitle = null;
     };
-    // Når teksten er i dokumentet, eller nettopp lagt i et eget utkast.
-    const slippUtkast = () => {
-      if (s.keptDraft) { dropNoteDraft(s.keptDraft); s.keptDraft = null; }
-    };
 
     /* SPØRSMÅLET ER OM LOGGEN ER TOM — ikke om DENNE hentingen hadde noe nytt.
        Hentingen legger radene i `s.log` og flytter merket FØR den spør her, så
@@ -21283,7 +21292,7 @@
     if (!s.log.size && !kø.length) {
       ferdig();
       const n = findNoteById(s.id);
-      if (noteEditable(n)) { queueNoteOp(s.id, Y.encodeStateAsUpdate(s.ydoc)); slippUtkast(); }
+      if (noteEditable(n)) { queueNoteOp(s.id, Y.encodeStateAsUpdate(s.ydoc)); releaseKeptDraft(); }
       refreshNoteSaveStatus();
       /* Her BEHOLDES det foreløpige dokumentet — og det inneholder alt brukeren
          rakk å skrive mens hentingen sto på. Åpningsbildet må derfor tas av
@@ -21323,12 +21332,12 @@
     if (!påSkjermen) return;
     if (skrev && trygt) {
       noteLiveFlush();
-      slippUtkast();
+      releaseKeptDraft();
       scheduleNoteSave();
       refreshNoteTools();
       return;
     }
-    slippUtkast();
+    releaseKeptDraft();
     noteApplyingDoc = true;
     noteDocIntoEl(noteDocEl, serverDoc);
     noteApplyIndent();

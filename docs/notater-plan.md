@@ -359,7 +359,8 @@ virker igjen, skriver neste synk-runde køen ned av seg selv.
 siden lukkes eller skjules, og ved utlogging (`keepProvisionalNote`). Ellers
 ville teksten bare ligget i `body`, som taper mot serverens dokument ved neste
 åpning. Økten har høyst ett slikt utkast: det nyeste erstatter det forrige, det
-sendes ikke mens notatet står åpent, og det fjernes hvis frøet blir sant. Ble
+sendes ikke mens notatet står åpent, og blir frøet sant, fjernes
+det når endringen ligger i samskrivingskøen på enheten eller er levert. Ble
 siden borte, finnes teksten i Historikk neste gang enheten er på nett.
 
 **Arkiver og papirkurv går IKKE utenom.** De legger notatet bort, og skal ikke
