@@ -140,7 +140,8 @@ delte, kanoniske posisjonen.
 **Den virtuelle fri-beholderen.** Mapper som er delt direkte med meg uten at jeg
 har noen rolle i deres kanoniske område (`_free`) samles i ett syntetisk
 «område» med id `'__free__'` (`FREE_UNI_ID`, `_virtual: true`). Det finnes ikke i
-databasen, pushes aldri (`flattenNested` hopper over det), og mappene i det
+databasen, pushes aldri (`flattenNested` hopper over det, og `restorePlaces`
+kjenner det igjen når bufferen leses), og mappene i det
 beholder sitt kanoniske `uni` i doc-et — områdets navn lekkes aldri.
 
 Aktiv mappe settes ALLTID via `setActiveGroup()` /

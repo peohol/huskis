@@ -28566,7 +28566,7 @@
      det hele tatt: `canonRow` skriver den kanoniske verdien uansett hva
      visningen sier. Predikatene er nøyaktig `canonRow` sine. */
   const noteParentIsLocal = (o, f) => (f === 'project'
-    ? !(o._canonProject && isSharedShelfId(o.project))
+    ? !isSharedShelfId(o.project)
     : !(o._canonFolder !== undefined && !o.folder));
   function revertUnwritableNoteEdits(my) {
     if (!my) return false;
@@ -28616,6 +28616,13 @@
     row.posOrg = o._canon.posOrg || '';
     return row;
   }
+  /* Den kanoniske bokhyllen til en rad i en VIRTUELL bokhylle. Står notatet i en
+     notatbok, er det notatbokens: et notat jeg nettopp har laget der, har ingen
+     egen. */
+  function canonProjectOf(o) {
+    const f = o.folder ? anyNoteFolder(o.folder) : null;
+    return (f && f._canonProject) || o._canonProject || null;
+  }
   function canonRow(o, type) {
     if (o._canon) {
       const c = o._canon;
@@ -28654,12 +28661,12 @@
        den gamle kanoniske. */
     if (type === 'note_folder') {
       const r = withCanonPos(cleanNoteFolder(o), o);
-      if (o._canonProject && isSharedShelfId(o.project)) r.project = o._canonProject;
+      if (isSharedShelfId(o.project)) r.project = canonProjectOf(o);
       return r;
     }
     if (type === 'note') {
       const r = withCanonPos(cleanNote(o), o);
-      if (o._canonProject && isSharedShelfId(o.project)) r.project = o._canonProject;
+      if (isSharedShelfId(o.project)) r.project = canonProjectOf(o);
       if (o._canonFolder !== undefined && !o.folder) r.folder = o._canonFolder || null;
       return r;
     }
@@ -28681,24 +28688,26 @@
   // andres innhold til vår).
   // Listepunkter er utelatt med vilje: et listepunkt man selv har laget i en
   // delt liste er reelt sett ens eget.
+  // Det som er delt DIREKTE med meg, kommer alltid fra serveren, også om jeg en
+  // gang laget det: er det borte derfra, har jeg mistet tilgangen.
   function foreignIds() {
     const s = new Set();
     state.universes.forEach((u) => {
-      if (u._virtual) return;
-      if (u._createdByMe === false) s.add(u.id);
+      if (u._createdByMe === false && !u._virtual) s.add(u.id);
       (u.groups || []).forEach((g) => {
-        if (g._createdByMe === false) s.add(g.id);
+        if (u._virtual || g._createdByMe === false) s.add(g.id);
         (g.cards || []).forEach((c) => { if (c._createdByMe === false) s.add(c.id); });
       });
     });
     // Notatsiden deles nå på alle tre nivåene, og den samme regelen gjelder:
     // en rad andre har opprettet skal aldri settes inn på nytt av oss.
     (state.noteProjects || []).forEach((p) => {
-      if (p._virtual) return;
-      if (p._createdByMe === false) s.add(p.id);
-      (p.folders || []).forEach((f) => { if (f._createdByMe === false) s.add(f.id); });
+      if (p._createdByMe === false && !p._virtual) s.add(p.id);
+      (p.folders || []).forEach((f) => { if (p._virtual || f._createdByMe === false) s.add(f.id); });
     });
-    (state.notes || []).forEach((n) => { if (n._createdByMe === false) s.add(n.id); });
+    (state.notes || []).forEach((n) => {
+      if (n._createdByMe === false || (isSharedShelfId(n.project) && !n.folder)) s.add(n.id);
+    });
     return s;
   }
 
@@ -28711,8 +28720,8 @@
     ideas: cleanIdea, noteProjects: cleanNoteProject, noteFolders: (x) => cleanNoteFolder(x),
     notes: cleanNote, links: cleanLink,
   };
-  /* En fane som startet uten nett, har lest de virtuelle beholderne og den
-     personlige rekkefølgen fra bufferen, der de ikke kan skilles fra ekte rader.
+  /* En post fra en eldre versjon kan bære de virtuelle beholderne og den
+     personlige rekkefølgen som ekte rader (`restorePlaces` hindrer det nå).
      Serverens plassering (`base`) er fasiten for begge. */
   function withServerPlaces(doc, base) {
     const isVirtual = (id) => id === FREE_UNI_ID || isSharedShelfId(id);
@@ -28927,6 +28936,71 @@
                                       i én VIRTUELL beholder som aldri pushes.
      Områder og frie mapper ordnes PERSONLIG: `.pos` er medlemskapsradens
      posisjon, den kanoniske ligger i `_canon` (skrives tilbake uendret). */
+  const VIRTUAL_META = {
+    pos: Infinity, _virtual: true, _role: null, _caps: {},
+    _shared: false, _locked: false, _unlocked: false, _createdByMe: false,
+  };
+  const makeFreeUni = () => Object.assign({
+    id: FREE_UNI_ID, name: S_TEXT.freeSection, groups: [], _type: 'universe',
+  }, VIRTUAL_META);
+  const makeSharedShelf = (kind) => Object.assign({
+    id: SHARED_SHELF_ID[kind], kind, folders: [], _type: 'noteProject',
+    name: kind === 'recipe' ? S_TEXT.sharedRecipesShelf : S_TEXT.sharedNotesShelf,
+  }, VIRTUAL_META);
+  /* Bufferen bærer verken `_virtual` eller den kanoniske plasseringen
+     (stateReplacer). Uten dem er en virtuell beholder en vanlig rad som pushes,
+     og en personlig omrokkering en endring av det andre ser. Lastingen bygger
+     dem derfor opp igjen: beholderne kjennes på id-en, og den kanoniske
+     plasseringen er serverens, altså synk-basens. Er basen ugyldig, er
+     plasseringen ukjent — stempel 0, så serverens vinner. */
+  function restorePlaces(s, base) {
+    const srvOf = (key) => {
+      const rows = new Map(((base && base[key]) || []).map((r) => [r.id, r]));
+      return (id) => rows.get(id);
+    };
+    const keep = (o, b, parent) => {
+      const r = b || {};
+      o._canon = { parent: r[parent] || null, cat: r.cat || null,
+                   pos: r.pos || 0, posTs: r.posTs || 0, posOrg: r.posOrg || '' };
+    };
+    // Eldre versjoner kan ha lagret samme beholder to ganger.
+    const gather = (list, isVirtual, children, make) => {
+      const real = [], made = new Map();
+      list.forEach((c) => {
+        if (!isVirtual(c.id)) { real.push(c); return; }
+        if (!made.has(c.id)) made.set(c.id, make(c.id));
+        made.get(c.id)[children].push(...c[children]);
+      });
+      return real.concat([...made.values()]);
+    };
+    s.universes = gather(s.universes, (id) => id === FREE_UNI_ID, 'groups', makeFreeUni);
+    s.noteProjects = gather(s.noteProjects, isSharedShelfId, 'folders',
+      (id) => makeSharedShelf(id === SHARED_RECIPES_ID ? 'recipe' : 'note'));
+    [['universes', srvOf('universes')], ['noteProjects', srvOf('noteProjects')]].forEach(([key, srv]) => {
+      s[key].forEach((o) => { if (!o._virtual && srv(o.id)) keep(o, srv(o.id)); });
+    });
+    const groups = srvOf('groups'), folders = srvOf('noteFolders'), notes = srvOf('notes');
+    s.universes.filter((u) => u._virtual).forEach((u) => u.groups.forEach((g) => {
+      keep(g, groups(g.id), 'uni');
+      g._free = true;
+    }));
+    const inShelf = (o, b) => {
+      keep(o, b, 'project');
+      o._canonProject = (b && b.project) || null;
+    };
+    s.noteProjects.filter((p) => p._virtual).forEach((p) => p.folders.forEach((f) => {
+      inShelf(f, folders(f.id));
+      f._free = true;
+    }));
+    // Et notat i en notatbok følger notatboken og har en vanlig posisjon der.
+    s.notes.forEach((n) => {
+      if (!isSharedShelfId(n.project) || n.folder) return;
+      const b = notes(n.id);
+      inShelf(n, b);
+      n._free = true;
+      if (b && b.folder) n._canonFolder = b.folder;
+    });
+  }
   function applyMyDoc(doc, meta) {
     applyingRemote = true;
     try {
@@ -28972,11 +29046,7 @@
       let freeUni = null;
       const ensureFreeUni = () => {
         if (freeUni) return freeUni;
-        freeUni = {
-          id: FREE_UNI_ID, name: S_TEXT.freeSection, groups: [], pos: Infinity,
-          _virtual: true, _type: 'universe', _role: null, _caps: {},
-          _shared: false, _locked: false, _unlocked: false, _createdByMe: false,
-        };
+        freeUni = makeFreeUni();
         universes.push(freeUni);
         return freeUni;
       };
@@ -29052,13 +29122,7 @@
       const ensureSharedShelf = (kind) => {
         const k = noteKindOfTree(kind);
         if (sharedShelves[k]) return sharedShelves[k];
-        const shelf = {
-          id: SHARED_SHELF_ID[k], kind: k,
-          name: k === 'recipe' ? S_TEXT.sharedRecipesShelf : S_TEXT.sharedNotesShelf,
-          folders: [], pos: Infinity,
-          _virtual: true, _type: 'noteProject', _role: null, _caps: {},
-          _shared: false, _locked: false, _unlocked: false, _createdByMe: false,
-        };
+        const shelf = makeSharedShelf(k);
         sharedShelves[k] = shelf;
         noteProjectList.push(shelf);
         projById.set(shelf.id, shelf);
@@ -29448,9 +29512,9 @@
   function foreignParentNoteIds() {
     const s = new Set();
     (state.noteProjects || []).forEach((p) => {
-      (p.folders || []).forEach((f) => { if (f._canonProject) s.add(f.id); });
+      (p.folders || []).forEach((f) => { if (isSharedShelfId(f.project)) s.add(f.id); });
     });
-    (state.notes || []).forEach((n) => { if (n._canonProject) s.add(n.id); });
+    (state.notes || []).forEach((n) => { if (isSharedShelfId(n.project)) s.add(n.id); });
     return s;
   }
   function pruneDanglingCats(doc) {
@@ -32626,6 +32690,10 @@
       const s = JSON.parse(raw);
       if (!s || !Array.isArray(s.universes)) return false;
       normalize(s);
+      // Basen brukes kun hvis versjonen stemmer OG den ser ut som et doc — en
+      // base vi ikke stoler på skal gi «ukjent historikk», ikke gjetning.
+      const base = validBase(s);
+      restorePlaces(s, base);
       state.universes = s.universes;
       state.ideas = s.ideas;
       state.noteProjects = s.noteProjects;
@@ -32645,9 +32713,6 @@
         if (!state._tomb[k] || typeof state._tomb[k] !== 'object') state._tomb[k] = {};
       });
       state._hlc = s._hlc || 0;
-      // Basen brukes kun hvis versjonen stemmer OG den ser ut som et doc — en
-      // base vi ikke stoler på skal gi «ukjent historikk», ikke gjetning.
-      const base = validBase(s);
       cloudBase = base;
       state._base = base;
       state._baseV = base ? BASE_VERSION : 0;
