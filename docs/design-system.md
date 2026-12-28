@@ -661,6 +661,12 @@ Størrelse/form kommer fra egne klasser: `.btn` (modaler), `.btn-small`,
   (f.eks. et korthode) `preventDefault`-er pointerdown og flytter derfor ikke
   fokus — da blir navneredigereren stående åpen i stedet, som ved all annen
   inline-redigering.
+- **Ett åpent navnefelt om gangen, og det lagres alltid før det rives ned**:
+  `blur` er ikke nok. På iPhone flytter ikke et trykk på en knapp fokus, og
+  WebKit sender ingen `blur` når et felt med fokus tas ut av siden. Alt som
+  åpner et nytt felt, bygger om en flate (`beforeTeardown`) eller tar i bruk en
+  synk-runde, kaller derfor `settleEdit` først. En ny vei som river ned rader,
+  skal gjøre det samme.
 - **Tittel-redigering ved klikk — kun der den ikke kolliderer**: listepunkter
   (`.item-text`) og kategorier (`.cat-title`, både i en liste og i et område)
   omdøpes fortsatt ved å klikke rett på navnet; raske navnebytter er viktigst

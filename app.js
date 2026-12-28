@@ -1149,7 +1149,12 @@
       .find((c) => host.querySelectorAll('.' + c).length === 1);
     return cls ? hostSel + ' .' + cls : hostSel;
   }
-  // Kalles først i renderBoard()/renderNav(), FØR containeren tømmes.
+  // Kalles først i hver rendring, FØR containeren tømmes: et åpent navnefelt
+  // lagres (se `settleEdit`), og fokus huskes.
+  function beforeTeardown(root) {
+    settleEdit(root);
+    captureFocusIn(root);
+  }
   function captureFocusIn(root) {
     if (focusIntent || !root) return;
     const a = document.activeElement;
@@ -1817,7 +1822,9 @@
       // Erstattes på plass i den ene kolonnen; ingen omfordeling å gjøre
       // (nav-scopet er alltid énkolonne), og scopet observeres ikke.
       const oldEl = navBoard.querySelector('.card[data-id="' + u.id + '"]');
-      if (oldEl) oldEl.replaceWith(buildUniverseCard(u));
+      if (!oldEl) return;
+      settleEdit(oldEl);
+      oldEl.replaceWith(buildUniverseCard(u));
     },
     render: () => render(),
     // Et mappe-drag kan ha flyttet den AKTIVE mappen til et annet område (eller
@@ -2125,7 +2132,7 @@
   // fokus skal lande i — ikke <body>. Derfor ligger applyFocusIntent() her, i
   // innpakningen, i stedet for på hver enkelt utgang.
   function renderBoard() {
-    captureFocusIn(board); // hvor fokus sto, FØR board-et rives ned
+    beforeTeardown(board); // hvor fokus sto, FØR board-et rives ned
     renderBoardInner();
     applyFocusIntent();
     paintNavFlash();       // markeringen av et navigasjonsmål overlever ombyggingen
@@ -2280,7 +2287,7 @@
   function renderNav() {
     updateUniversesTrash();
     updateCrumbs();
-    captureFocusIn(navBoard); // hvor fokus sto, FØR modalens board rives ned
+    beforeTeardown(navBoard); // hvor fokus sto, FØR modalens board rives ned
     // Modalen scroller i `#nav-modal-body`, og å rive board-et ned nullstiller
     // den. Sletter man et område ved å dra det i kassen, står man NEDERST (der
     // kassen er) — uten dette ville man blitt kastet til toppen og måtte
@@ -3265,6 +3272,7 @@
   function refreshCard(cardData) {
     const oldEl = board.querySelector('.card[data-id="' + cardData.id + '"]');
     if (!oldEl) return;
+    settleEdit(oldEl);
     oldEl.replaceWith(buildCard(cardData));
     scheduleRelayout(); // ny node → ny høyde, og den gamle observasjonen døde med den
     syncObjMenu();
@@ -4516,9 +4524,28 @@
   // derfor må kunne LESES mens de redigeres. Teksten er fortsatt én linje som
   // data: Enter avslutter redigeringen (den lager ikke linjeskift), akkurat som
   // i enlinjefeltet, og bryter kun visuelt.
+  /* ETT ÅPENT NAVNEFELT OM GANGEN. Vi kan ikke overlate avslutningen til `blur`:
+     på iPhone flytter ikke et trykk på en knapp fokus, og WebKit sender ingen
+     `blur` når et felt med fokus tas ut av siden. Det forrige feltet ble da
+     stående åpent (med en blank rad som ble synket), eller forsvant med teksten.
+     Alt som åpner et nytt felt eller river det gamle ned, lagrer det derfor
+     først med `settleEdit`. Da kjedes det ikke videre til en ny blank rad. */
+  let openEdit = null;       // { input, finish }
+  let settlingEdit = false;
+  function settleEdit(root) {
+    if (!openEdit || (root && !root.contains(openEdit.input))) return;
+    const outer = settlingEdit;
+    settlingEdit = true;
+    try { openEdit.finish(true); } finally { settlingEdit = outer; }
+  }
+  // Skjules siden, kan den bli avsluttet uten flere hendelser (en app iOS stopper
+  // i bakgrunnen). `wireLeaveFlush` skriver bufferen etterpå.
+  document.addEventListener('visibilitychange', () => { if (document.hidden) settleEdit(); });
+  window.addEventListener('pagehide', () => settleEdit());
   function editText(displayEl, current, onSave, opts) {
     opts = opts || {};
     if (displayEl.dataset.editing === '1') return;
+    settleEdit();
     displayEl.dataset.editing = '1';
     const multiline = !!opts.multiline;
     const input = document.createElement(multiline ? 'textarea' : 'input');
@@ -4557,19 +4584,20 @@
       input.addEventListener('input', grow);
       grow();
     }
-    input.focus();
-    input.setSelectionRange(0, input.value.length);
-
     let done = false;
     const finish = (commit) => {
       if (done) return;
       done = true;
+      if (openEdit === self) openEdit = null;
       const val = input.value.trim();
       input.replaceWith(displayEl);
       delete displayEl.dataset.editing;
       if (commit) onSave(val);
       else if (opts.onCancel) opts.onCancel();
     };
+    const self = openEdit = { input, finish };
+    input.focus();
+    input.setSelectionRange(0, input.value.length);
     input.addEventListener('blur', () => finish(true));
     input.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') { e.preventDefault(); finish(true); }
@@ -4602,7 +4630,7 @@
       // Introduksjonen har egne «opprett neste punkt»-steg og må fortsatt få
       // demonstrere ＋-knappen. Uten unntaket ville den automatiske raden både
       // hoppet over steget og blitt liggende navnløs idet drag-steget begynner.
-      if (onNamed && !demoRunning) onNamed();
+      if (onNamed && !demoRunning && !settlingEdit) onNamed();
     }, Object.assign({ onCancel: discard }, opts));
   }
 
@@ -17069,7 +17097,7 @@
   /* ---------------- Rendring ---------------- */
   function renderIdeas() {
     if (!ideasList) return;
-    captureFocusIn(ideasBody);
+    beforeTeardown(ideasBody);
     ideasList.textContent = '';
     const rows = allIdeas().filter(live);
     const catIds = new Set(rows.filter((r) => r.isCat).map((r) => r.id));
@@ -18534,7 +18562,7 @@
     // ingen ser (og mål ikke kolonner i en skjult beholder — alt måler 0).
     if (notesBoard.hidden) { updateNotesCrumbs(); updateNotesToolbar(); return; }
     paintNotesLifecycleBadges();
-    captureFocusIn(notesBoard);
+    beforeTeardown(notesBoard);
     updateNotesCrumbs();
     updateNotesToolbar();
     notesBoard.innerHTML = '';
@@ -18878,7 +18906,7 @@
   function renderNotesNav() {
     if (!notesNavBoard) return;
     updateNotesCrumbs();
-    captureFocusIn(notesNavBoard);
+    beforeTeardown(notesNavBoard);
     notesNavBoard.innerHTML = '';
     if (notesNavModal.hidden) return;
     const vis = visibleNoteProjects();
@@ -18915,6 +18943,7 @@
   }
   function closeNotesNav() {
     if (!notesNavModal) return;
+    settleEdit(notesNavBoard);
     notesNavModal.hidden = true;
     notesNavBoard.innerHTML = '';
     if (notesCrumbBtn) notesCrumbBtn.focus();
@@ -23963,7 +23992,7 @@
     paintRecipeTrash();
     // Skjult fane: hold breadcrumben i takt, men bygg ingen DOM ingen ser.
     if (recipesBoard.hidden) return;
-    captureFocusIn(recipesBoard);
+    beforeTeardown(recipesBoard);
     recipesBoard.innerHTML = '';
     const book = activeBookObj();
     const recipes = book ? activeRecipes() : [];
@@ -24259,8 +24288,8 @@
   function renderRecipesNav() {
     if (!recipesNavBoard) return;
     updateRecipesCrumbs();
+    beforeTeardown(recipesNavBoard);
     if (!recipesNavOpen()) { recipesNavBoard.innerHTML = ''; return; }
-    captureFocusIn(recipesNavBoard);
     recipesNavBoard.innerHTML = '';
     const vis = visibleRecipeBooks();
     vis.filter((b) => !b._virtual).forEach((b, i) => { b.color = colorForIndex(i); });
@@ -24293,6 +24322,7 @@
   }
   function closeRecipesNav(opts) {
     if (!recipesNavOpen()) return;
+    settleEdit(recipesNavBoard);
     recipesNavModal.hidden = true;
     recipesNavBoard.innerHTML = '';
     if (!(opts && opts.keepFocus) && recipesCrumbBtn) recipesCrumbBtn.focus();
@@ -30365,6 +30395,9 @@
          den som allerede var i gang. Runden tas igjen når demoen er ferdig. */
       if (demoActive) return;
       lastMy = my;
+      // Et navnefelt som har mistet fokus uten å bli avsluttet, stopper ikke
+      // ombyggingen under (`isBusyEditing`). Teksten må inn i `state` først.
+      if (!isBusyEditing()) settleEdit();
       /* Rader vi IKKE har rett til å skrive: en lokal endring på dem kan aldri
          lande, og skal derfor ikke bli stående. Uten dette ville fletteren
          funnet den samme divergensen hver runde og pushet den samme skrivingen
@@ -32755,7 +32788,7 @@
      havner i, velges idet den bestilles. En feil her skal aldri stoppe en
      utlogging. */
   function flushEditors() {
-    [flushNoteEditor, flushRecipeSave].forEach((flush) => {
+    [settleEdit, flushNoteEditor, flushRecipeSave].forEach((flush) => {
       try { flush(); } catch (e) { console.error('[huskis] Kunne ikke lagre en åpen editor.', e); }
     });
   }
