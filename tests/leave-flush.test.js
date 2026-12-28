@@ -35,6 +35,10 @@
        forsvinner når teksten har nådd notatet på vanlig vis.
    12. Er lagringen full når serveren svarer, blir utkastet liggende til teksten
        er levert.
+   13. Navnet på et nytt listepunkt, uten at feltet får `blur` (som på iPhone):
+       siden skjules og avsluttes, lastes på nytt, eller kontoen logges ut.
+       Teksten er med, og ingen blank rad står igjen, heller ikke på serveren.
+   14. Det samme når kortet bygges om, og når notat- og oppskriftsmenyen lukkes.
 
   I 1–3 når endringen ikke serveren før siden er borte: synken er stengt til
   omlastingen, så det er bufferen som måles.
@@ -365,6 +369,89 @@ const checkSel = (id) => '.item[data-id="' + id + '"] .item-check';
   r = [await utkast(page), await page.evaluate(() => window.__huskis.noteLiveInfo.ops)];
   check('12: … og fjernes når den er levert', !r[0].length && r[1] === 0, r);
   await page.close();
+
+  // 13) + 14) Navnefeltet får aldri `blur`, så bare den eksplisitte lagringen kan redde teksten.
+  const utenBlur = () => page.evaluate(() => {
+    const lytt = EventTarget.prototype.addEventListener;
+    EventTarget.prototype.addEventListener = function (type, ...rest) {
+      if (type === 'blur' && this.classList && this.classList.contains('edit-input')) return;
+      lytt.call(this, type, ...rest);
+    };
+  });
+  const nyttPunkt = async (tekst) => {
+    await utenBlur();
+    await page.click('.card[data-id="' + ID.card + '"] .add-item-btn');
+    // Den blanke raden er synket før teksten kommer, som når man skriver i ro.
+    await page.waitForFunction(() => JSON.parse(localStorage.getItem('hk-mock-db')).items.length === 3, null, { timeout: 8000 });
+    await page.keyboard.type(tekst);
+  };
+  const FASIT = '["Brød","Melk","Yoghurt"]';
+  const punkter = async () => {
+    const lokalt = await page.evaluate((id) => JSON.stringify(window.__huskis.state.universes.flatMap((u) => u.groups)
+      .flatMap((g) => g.cards).find((c) => c.id === id).items.map((i) => i.text).sort()), ID.card);
+    const paServer = (fasit) => {
+      const t = JSON.stringify(JSON.parse(localStorage.getItem('hk-mock-db')).items.map((i) => i.text).sort());
+      return fasit ? t === fasit : t;
+    };
+    await page.waitForFunction(paServer, FASIT, { timeout: 8000 }).catch(() => {});
+    return { lokalt, server: await page.evaluate(paServer) };
+  };
+  const erFasit = (x) => x.lokalt === FASIT && x.server === FASIT;
+  for (const [navn, forlat] of [
+    ['siden skjules og avsluttes', async () => {
+      // Avsluttet i bakgrunnen: ingen `pagehide` og ingen flere skrivinger.
+      await page.evaluate(`(() => { ${hide} Storage.prototype.setItem = () => {};
+        window.addEventListener('pagehide', (e) => e.stopImmediatePropagation(), true); })()`);
+      await page.close();
+      page = await open(ctx);
+    }],
+    ['omlasting', async () => {
+      await Promise.all([page.waitForEvent('load'), page.evaluate(() => location.reload())]);
+      await ready(page);
+    }],
+    ['utlogging', async () => {
+      await page.evaluate(() => window.__huskis.logout());
+      await page.waitForFunction(() => !window.__huskis.authUser, null, { timeout: 8000 });
+      await page.close();
+      page = await open(ctx);
+    }],
+  ]) {
+    page = await open(ctx, buildDB());
+    await nyttPunkt('Yoghurt');
+    await forlat();
+    r = await punkter();
+    check('13: navnet på et nytt punkt overlever ' + navn, erFasit(r), r);
+    await page.close();
+  }
+
+  page = await open(ctx, buildDB());
+  await nyttPunkt('Yoghurt');
+  await page.evaluate((id) => {
+    const H = window.__huskis;
+    H.deleteItem(H.state.universes.flatMap((u) => u.groups).flatMap((g) => g.cards)
+      .flatMap((c) => c.items).find((i) => i.id === id));
+  }, ID.a);
+  r = await punkter();
+  check('14: … og at kortet bygges om', erFasit(r), r);
+  await page.close();
+
+  for (const [navn, apne, legg, lukk] of [
+    ['notatmenyen', 'openNotesNav', 'addNoteProject', 'closeNotesNav'],
+    ['oppskriftsmenyen', 'openRecipesNav', 'addRecipeBook', 'closeRecipesNav'],
+  ]) {
+    page = await open(ctx, buildDB());
+    await utenBlur();
+    await page.evaluate(([a, l]) => { window.__huskis[a](); window.__huskis[l](); }, [apne, legg]);
+    await page.waitForSelector('.edit-input');
+    await page.keyboard.type('Nytt navn');
+    // Leses i samme oppgave: en senere synk-runde ville også ha lagret feltet.
+    r = await page.evaluate((l) => {
+      window.__huskis[l]();
+      return window.__huskis.state.noteProjects.map((x) => x.name);
+    }, lukk);
+    check('14: navnet er lagret idet ' + navn + ' lukkes', r.includes('Nytt navn'), r);
+    await page.close();
+  }
 
   check('ingen JS-feil', errors.length === 0, errors);
   await browser.close();

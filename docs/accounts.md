@@ -538,7 +538,7 @@ med én gang (`flushCacheWrite`) når
 
 - siden forlates eller skjules (`pagehide`, `visibilitychange` → `wireLeaveFlush`).
   Lytterne registreres sist, etter dem som selv lagrer på vei ut (buffrede
-  slettinger, åpent notat, åpen oppskrift) — en ny slik lytter må registreres før.
+  slettinger, åpent navnefelt, åpent notat, åpen oppskrift) — en ny slik lytter må registreres før.
   Bare en skriving med brukerens endringer (`cacheDirty`) fullføres her; synkens
   egen bokføring hentes igjen fra serveren;
 - kontoen logges ut eller byttes, før minnet tømmes. Skrivingen leser `state`

@@ -4538,6 +4538,10 @@
     settlingEdit = true;
     try { openEdit.finish(true); } finally { settlingEdit = outer; }
   }
+  // Skjules siden, kan den bli avsluttet uten flere hendelser (en app iOS stopper
+  // i bakgrunnen). `wireLeaveFlush` skriver bufferen etterpå.
+  document.addEventListener('visibilitychange', () => { if (document.hidden) settleEdit(); });
+  window.addEventListener('pagehide', () => settleEdit());
   function editText(displayEl, current, onSave, opts) {
     opts = opts || {};
     if (displayEl.dataset.editing === '1') return;
@@ -32784,7 +32788,7 @@
      havner i, velges idet den bestilles. En feil her skal aldri stoppe en
      utlogging. */
   function flushEditors() {
-    [flushNoteEditor, flushRecipeSave].forEach((flush) => {
+    [settleEdit, flushNoteEditor, flushRecipeSave].forEach((flush) => {
       try { flush(); } catch (e) { console.error('[huskis] Kunne ikke lagre en åpen editor.', e); }
     });
   }
