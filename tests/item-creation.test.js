@@ -10,7 +10,8 @@
 
   Filen dekker også at selve REDIGERINGEN er flerlinjet (7b): et langt
   listepunkt skal kunne leses mens det redigeres, ikke rulles vekk i et
-  enlinjes felt.
+  enlinjes felt — og at tekst ikke går tapt på iPhone, der fokus og `blur`
+  oppfører seg annerledes (9).
 
   Kjør:
     python3 -m http.server 8000                     # fra repo-roten, i egen terminal
@@ -251,6 +252,49 @@ async function run(label, vp, mobile) {
     st.length === 6 && JSON.stringify(texts) === JSON.stringify(
       [LANGT, 'I kategorien', 'Min kategori', 'Nytt med klikk', 'Nytt punkt', 'Punkt to'].sort()),
     JSON.stringify(texts));
+
+  /* ---------- 9) iPhone: fokus og `blur` oppfører seg annerledes ----------
+     Et trykk på en knapp flytter ikke fokus, og WebKit sender ingen `blur` når
+     et felt med fokus tas ut av siden. `el.click()` og en stoppet `blur` gir det
+     samme i Chromium. Ingen tekst skal forsvinne, og ingen blanke rader bli igjen. */
+  const names = async () => (await rows(p)).map((r) => r.text);
+  const tapAdd = () => p.evaluate(() => document.querySelector('.card[data-id="card-A"] .add-item-btn').click());
+  const before = (await names()).length;
+  await tapAdd(); await p.keyboard.type('Yoghurt');
+  await tapAdd(); await p.waitForTimeout(100);
+  let now = (await names()).slice(before);
+  dom = await domCount(p);
+  log(label + ' 9: ＋ rett etter teksten lagrer den og åpner ÉN ny rad',
+    JSON.stringify(now) === '["Yoghurt",""]' && dom.editing === 1, JSON.stringify(now) + ' dom=' + JSON.stringify(dom));
+  await p.keyboard.type('Paprika'); await p.keyboard.press('Enter'); await p.keyboard.press('Escape');
+  await p.waitForTimeout(100);
+  now = (await names()).slice(before); dom = await domCount(p);
+  log(label + ' 9: … og bare de to navngitte står igjen',
+    JSON.stringify(now) === '["Yoghurt","Paprika"]' && dom.editing === 0, JSON.stringify(now) + ' dom=' + JSON.stringify(dom));
+
+  await p.evaluate(() => {
+    const stop = (e) => { if (e.target.classList && e.target.classList.contains('edit-input')) e.stopImmediatePropagation(); };
+    window.addEventListener('blur', stop, true);
+    window.__medBlur = () => window.removeEventListener('blur', stop, true);
+  });
+  await tapAdd(); await p.keyboard.type('Rives ned');
+  await p.evaluate(() => window.__huskis.render());
+  now = (await names()).slice(before);
+  log(label + ' 9: teksten er lagret når board-et bygges om midt i skrivingen',
+    JSON.stringify(now) === '["Yoghurt","Paprika","Rives ned"]', JSON.stringify(now));
+
+  await tapAdd(); await p.keyboard.type('Uten fokus');
+  await p.evaluate(async () => {
+    document.activeElement.blur();
+    // En annen enhet gir mappen nytt navn, så runden bygger board-et om.
+    await window.HK_MOCK._edit((db) => { db.groups.forEach((g) => { g.name = 'Fra en annen'; g.ts = Date.now() + 5000; }); });
+    window.__huskis.cloudCycle();
+  });
+  await p.waitForFunction(() => window.__huskis.state.universes.some((u) => u.groups.some((g) => g.name === 'Fra en annen')), null, { timeout: 8000 });
+  now = (await names()).slice(before); dom = await domCount(p);
+  log(label + ' 9: … og når en synk-runde bygger om mens feltet har mistet fokus',
+    JSON.stringify(now) === '["Yoghurt","Paprika","Rives ned","Uten fokus"]' && dom.editing === 0, JSON.stringify(now) + ' dom=' + JSON.stringify(dom));
+  await p.evaluate(() => window.__medBlur());
 
   log(label + ': ingen JS-feil', errs.length === 0, errs.join(' | '));
   await p.close();
