@@ -213,6 +213,7 @@ select public.t_check('… og begge står for A', public.t_on(:'A', :'F') and pu
 reset role; select set_config('request.jwt.claim.sub', :'B', false); set role authenticated;
 select public.t_fails_with('en bortfalt favoritt kan ikke slås på igjen uten lesetilgang', '42501', format(
   'update public.favorites set active = true, ts = ts + 100000, org = ''b'' where note_folder_id = %L', :'F'));
+select public.t_fails_with('… og en upsert avvises også når den er avslått', '42501', format('select public.t_fav(''noteFolder'', %L, false, 1)', :'F'));
 -- 6b-2. Ett notat flyttes til en annen bokhylle, uten notatboken.
 reset role; select set_config('request.jwt.claim.sub', :'A', false); set role authenticated;
 insert into public.notes (id, owner_id, project_id, title, ts, org) values ('fa000000-0000-0000-0000-0000000000e1', :'A', :'P', 'Løst', 1, 'a');
@@ -230,6 +231,24 @@ reset role; select set_config('request.jwt.claim.sub', :'A', false); set role au
 select public.t_check('flyttingen beholdt id-en', public.move_group('fa000000-0000-0000-0000-0000000000e2', :'U2') ->> 'mode' = 'reparent');
 select public.t_check('mappen flyttet til et privat område: den og listen i den er av for B',
   not public.t_on(:'B', 'fa000000-0000-0000-0000-0000000000e2') and not public.t_on(:'B', 'fa000000-0000-0000-0000-0000000000e3'));
+-- 6b-4. Notatboken B er medlem av, slettes direkte, uten at notatene løsnes først.
+insert into public.note_folders (id, owner_id, project_id, name, ts, org) values ('fa000000-0000-0000-0000-0000000000e4', :'A', :'P2', 'Slettes', 1, 'a');
+insert into public.notes (id, owner_id, project_id, folder_id, title, ts, org) values ('fa000000-0000-0000-0000-0000000000e5', :'A', :'P2', 'fa000000-0000-0000-0000-0000000000e4', 'I den', 1, 'a');
+reset role;
+insert into public.memberships (user_id, note_folder_id, role) values (:'B', 'fa000000-0000-0000-0000-0000000000e4', 'member');
+select set_config('request.jwt.claim.sub', :'B', false); set role authenticated;
+select public.t_fav('note', 'fa000000-0000-0000-0000-0000000000e5', true, 1), public.t_fav('noteFolder', 'fa000000-0000-0000-0000-0000000000e4', true, 1);
+reset role; select set_config('request.jwt.claim.sub', :'A', false); set role authenticated;
+delete from public.note_folders where id = 'fa000000-0000-0000-0000-0000000000e4';
+reset role;
+select public.t_check('notatet består, og B kan ikke lese det', exists (select 1 from public.notes where id = 'fa000000-0000-0000-0000-0000000000e5')
+  and not public.can_read('note', 'fa000000-0000-0000-0000-0000000000e5', :'B'));
+select public.t_check('… og favoritten på det er av', not public.t_on(:'B', 'fa000000-0000-0000-0000-0000000000e5'));
+insert into public.memberships (user_id, note_project_id, role) values (:'B', :'P2', 'member');
+select public.t_check('… også når B får se bokhyllen etterpå', public.can_read('note', 'fa000000-0000-0000-0000-0000000000e5', :'B')
+  and not public.t_on(:'B', 'fa000000-0000-0000-0000-0000000000e5'));
+delete from public.memberships where user_id = :'B' and note_project_id = :'P2';
+select set_config('request.jwt.claim.sub', :'A', false); set role authenticated;
 -- 6c. En mappe blir en mappekategori.
 insert into public.groups (id, owner_id, universe_id, name, ts, org) values ('fa000000-0000-0000-0000-0000000000f0', :'A', :'U', 'Blir kategori', 1, 'a');
 select public.t_fav('group', 'fa000000-0000-0000-0000-0000000000f0', true, 1);

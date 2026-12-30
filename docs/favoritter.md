@@ -100,7 +100,8 @@ favorittrad, venter aldri på de to andre: å slå på en rad som finnes, prøve
 låsen og svarer `40001` («prøv igjen») om den er opptatt. Klienten skriver derfor
 en påslagning som en upsert, som tar låsene i rekkefølge, og MCP tar målene til
 alle brukerens favoritter før den låser radene. Er objektet eller brukeren
-slettet, har kaskaden gjort jobben, og oppryddingen tar ingen lås.
+slettet, har kaskaden gjort jobben, og oppryddingen tar ingen lås (unntatt når en
+slettet notatbok etterlater notater: de ryddes som ellers).
 Låsen er én for alle kontoer: en flytting kan ta tilgangen fra hvem som helst, og
 hvem som holder på å merke noe i det, kan ikke ses utenfra. Den holdes bare fra
 det siste skrittet i en transaksjon til den er ferdig (`move_group` med kopi:

@@ -30341,6 +30341,7 @@
       const key = s === 'rejected' && cacheOnly() ? 'rejectedCache' : s;
       if (key === painted) return;
       painted = key;
+      if (!lastMy) refreshFavoritesModal();   // «Henter …» gjelder ikke uten nett
       clearTimeout(quietTimer);
       el.classList.remove('is-quiet');
       if (s === 'idle') { el.hidden = true; return; }

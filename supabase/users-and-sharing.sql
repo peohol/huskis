@@ -9104,14 +9104,16 @@ create or replace function public.favorites_sweep(p_type text, p_id uuid, p_user
 returns void language plpgsql security definer set search_path = public as $$
 declare now_ms bigint := (extract(epoch from clock_timestamp()) * 1000)::bigint;
 begin
-  -- Er objektet eller brukeren slettet, har kaskaden tatt favorittene (og alt
-  -- som ble løsnet fra objektet, har sin egen utløser).
+  -- Er objektet eller brukeren slettet, har kaskaden tatt favorittene. Unntaket
+  -- er en notatbok: notatene lever videre, og LWW-vakten kan la dem peke på den
+  -- slettede boken — da løser ingen flytting ut oppryddingen for dem.
   if (not case p_type
        when 'universe'     then exists (select 1 from public.universes     where id = p_id)
        when 'group'        then exists (select 1 from public.groups        where id = p_id)
        when 'card'         then exists (select 1 from public.cards         where id = p_id)
        when 'note_project' then exists (select 1 from public.note_projects where id = p_id)
        when 'note_folder'  then exists (select 1 from public.note_folders  where id = p_id)
+                             or exists (select 1 from public.notes         where folder_id = p_id)
        when 'note'         then exists (select 1 from public.notes         where id = p_id)
        else false end
      or (p_user is not null and not exists (select 1 from public.profiles where id = p_user))) then

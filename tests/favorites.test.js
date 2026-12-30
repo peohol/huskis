@@ -403,6 +403,18 @@ async function resten() {
   await p.waitForTimeout(50);
   const svart = await p.evaluate(() => document.getElementById('fav-empty').innerText.trim());
   log('før serveren har svart, sier vinduet at det henter', venter === 'true|Henter favorittene …' && /^Du har ingen favoritter ennå/.test(svart), venter + ' → ' + svart);
+  // … men uten nett henter det ingenting, og teksten retter seg mens vinduet står åpent.
+  await p.evaluate(() => { const db = localStorage.getItem('hk-mock-db'); localStorage.clear(); localStorage.setItem('hk-mock-db', db); });
+  await p.goto(BASE + '/?mock=1&lag=6000');
+  await p.waitForFunction(() => window.__huskis && window.__huskis.authUser);
+  await p.evaluate(() => document.getElementById('favorites-btn').click());
+  const tekst = () => p.evaluate(() => document.getElementById('fav-empty').innerText.trim());
+  const først = await tekst();
+  await ctx.setOffline(true);
+  const rettet = await p.waitForFunction(() => !window.__huskis.lastMy
+    && /^Du har ingen/.test(document.getElementById('fav-empty').innerText.trim()), null, { timeout: 4000 }).then(() => true, () => false);
+  log('… og slutter å si det når enheten er uten nett', først === 'Henter favorittene …' && rettet, først + ' → ' + await tekst());
+  await ctx.setOffline(false);
   await p.goto(BASE + '/?mock=1');
   await klar(p);
   await merk(p, Array.from({ length: 11 }, (_, i) => ['card', id(300 + i)]));
@@ -448,7 +460,7 @@ async function resten() {
   await p.evaluate(({ ID, x, y }) => { const H = window.__huskis; H.setFavorite('group:' + ID.G2, true); H.setFavorite('card:' + x, false); H.moveFavorite('group:' + ID.G2, null, 'card:' + y); }, { ID, x: id(305), y: id(300) });
   const uten = (await vis(p)).join();
   await p.waitForTimeout(700);
-  await p.goto(BASE + '/?mock=1&offline=1');
+  await p.goto(BASE + '/?mock=1');
   await klar(p);
   log('uten nett: endringene overlever en omlasting', (await vis(p)).join() === uten);
   await synket(p);
@@ -526,6 +538,12 @@ async function resten() {
   await edit(q, (db, a) => { db.memberships = db.memberships.filter((m) => !(m.user_id === a.B && m.group_id === a.G2)); }, ID);
   await q.waitForFunction(() => window.__huskis.state.favorites.length === 1, null, { timeout: 9000 }).catch(() => {});
   log('tapt tilgang til mappen fjerner mappen og listen', (await favDb(q, ID.B)).join() === 'note:' + ID.N1, (await favDb(q, ID.B)).join());
+  const mockNei = await q.evaluate(async ({ g, b }) => {
+    const rad = JSON.parse(localStorage.getItem('hk-mock-db')).favorites.find((f) => f.user_id === b && f.group_id === g);
+    const { error } = await window.HK_MOCK.createClient().from('favorites').upsert(Object.assign({}, rad, { active: false, ts: rad.ts + 1 }), { onConflict: 'user_id,id' });
+    return [rad.active, error && error.code].join();
+  }, { g: ID.G2, b: ID.B });
+  log('mocken avviser en upsert uten lesetilgang, som databasen', mockNei === 'false,42501', mockNei);
   await edit(q, (db, a) => { db.memberships.push({ id: 'ny', user_id: a.B, universe_id: null, group_id: a.G2, note_project_id: null, note_folder_id: null, note_id: null, role: 'member', pos: 0, created_at: 1 }); }, ID);
   await q.waitForFunction((c) => window.__huskis.lastMy.cards.some((x) => x.id === c), ID.C1, { timeout: 9000 });
   await q.waitForTimeout(300);
