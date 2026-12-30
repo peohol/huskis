@@ -74,6 +74,7 @@ for et objekt to brukere har sammen:
 |---|---|---|
 | `ideas` | kontoens idéer og idékategorier ([`ideer.md`](ideer.md)) | RLS `owner_id = auth.uid()` |
 | `object_links` | koblinger mellom notatsiden og listesiden ([`notater-plan.md`](notater-plan.md)) | RLS `owner_id = auth.uid()`; INSERT krever i tillegg at BEGGE sider er lesbare for meg |
+| `favorites` | brukerens favoritter ([`favoritter.md`](favoritter.md)) | RLS `user_id = auth.uid()`, ingen DELETE; å slå PÅ krever at målet er lesbart for meg |
 | `notifications` | varselhistorikken | RLS `user_id = auth.uid()` |
 | `notification_prefs` | de fire varselvalgene + generator-markøren | RLS `user_id = auth.uid()` |
 | `push_subscriptions` | ett abonnement per nettleserkontekst, med gjenkjennelig metadata | RLS på egne rader; skrives kun av RPC-ene |

@@ -32,16 +32,18 @@ Vanlig `.modal-overlay`-skall (fokusfelle, Escape via `closeTopLayer`,
 - en tomtilstand når søket ikke gir treff;
 - en notatlinje når listen er kappet (se «Taket» under).
 
-**Feltet er en combobox over listen.** `role="combobox"` +
-`aria-controls`/`aria-expanded` på feltet, `role="listbox"` på lista,
-`role="option"` + `aria-selected` på radene, og `aria-activedescendant` på
-feltet peker på det aktive treffet. Piltastene flytter det aktive treffet uten
+**Feltet er en combobox over et rutenett.** `role="combobox"` +
+`aria-haspopup="grid"`/`aria-controls`/`aria-expanded` på feltet, `role="grid"`
+på lista, `role="row"` + `aria-selected` på radene, og `aria-activedescendant`
+på feltet peker på det aktive treffet. Rutenettet er der fordi en rad har to
+handlinger, åpne og favoritt: en `listbox` kan ikke ha knapper i radene. Piltastene flytter det aktive treffet uten
 at fokus forlater feltet, så man kan skrive videre uten å tabbe tilbake:
 
 | Tast | Virkning |
 |---|---|
 | `↓` / `↑` | flytt det aktive treffet (listen går rundt) |
 | `Enter` | åpne det aktive treffet |
+| `Tab` | til det aktive treffets stjerne (`↓`/`↑` derfra går til neste stjerne) |
 | `Escape` | lukk modalen (den felles stigen) |
 
 **Første treff er aktivt fra start**: «skriv og trykk Enter» er den raskeste
@@ -61,6 +63,11 @@ står allerede over den. Objekttypen står IKKE lenger i klartekst i raden —
 ikonet dekker det visuelt — men ligger fortsatt i et `.visually-hidden`-spenn
 foran stien, for skjermlesere som ikke ser ikonet
 (`docs/tilgjengelighet.md`).
+
+**Stjernen** til høyre står på treff av typene som kan være favoritt
+([`favoritter.md`](favoritter.md)), tom eller fylt. Den legger til eller fjerner
+uten å lukke søket, og verken teksten, rullingen eller fokuset i feltet endres —
+på en telefon blir tastaturet stående, så man kan merke flere etter hverandre.
 
 Den aktive raden bæres av mer enn farge (`docs/tilgjengelighet.md`): kant,
 flate OG en pilspiss i enden av raden.
@@ -190,6 +197,10 @@ nå. En id fra et varsel som er timer eller dager gammelt fører derfor riktig
 sted, eller pent til ingen steder: er objektet borte, kommer en beskjed i
 stedet for en krasj.
 
+`opts.shortcut` er en snarvei (favorittene): er målet en sammenfoldet LISTE,
+foldes den ut, og en bokhylle eller kokebok pekes ut uten at den aktive plassen
+flyttes.
+
 `opts.announce === false` slår av opplesningen (aria-live); ellers sier den hvor
 man havnet.
 
@@ -201,7 +212,7 @@ man havnet.
 | **mappe** | `goToGroup()` (bytter både område og mappe), lukker nav-modalen, markerer breadcrumben. |
 | **liste** | Går til mappen, ruller kortet inn i visningen og markerer det. |
 | **kategori / listepunkt** | Går til mappen, folder ut det som må foldes ut, ruller målet inn i visningen og markerer det. |
-| **bokhylle** | Speiler området: åpner **notat-nav-modalen** og peker bokhyllen ut der. |
+| **bokhylle** | Speiler området: folder ut en sammenfoldet hylle, åpner **notat-nav-modalen** og peker bokhyllen ut der. |
 | **notatbok** | Speiler mappen: bytter plassering, lukker modalen, markerer breadcrumben. |
 | **notat** | Bytter plassering og ÅPNER EDITOREN. Kortet er en forhåndsvisning; selve notatet er editoren, og «åpne notatet» er det man ba om. |
 
@@ -227,7 +238,7 @@ overskriften sin), og en kollapset liste eller kategori målet ligger inne i.
 Kollapstilstanden er en visnings-preferanse som synkes som alt annet
 (`docs/data-model.md`), og et frosset objekt foldes ut lokalt uten å skrives,
 som `toggleCardCollapsed`. Er selve LISTEN målet, foldes den ikke ut: korthodet
-er synlig uansett, og det er hele objektet man søkte opp.
+er synlig uansett, og det er hele objektet man søkte opp. (Unntak: `shortcut`.)
 
 ### Rulling og markering
 
@@ -257,7 +268,7 @@ Vokter: `tests/search-navigation.test.js`; fanebyttet og notatnivåene i
 
 ## Tilgjengelighet
 
-- Dialogsemantikk på modalen, combobox/listbox på feltet og lista (over).
+- Dialogsemantikk på modalen, combobox/grid på feltet og lista (over).
 - Autofokus i feltet ved åpning; fokus tilbake til søkeknappen ved lukking.
 - Antall treff leses opp fra et visuelt skjult `role="status"`-felt; hvilket
   treff som er aktivt sier combobox-en selv (`aria-activedescendant`).

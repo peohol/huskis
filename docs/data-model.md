@@ -119,6 +119,11 @@ av gravsteinene, ikke av et register. I databasen er hver side sin egen
 fremmednøkkel med `on delete cascade`, så en kobling til et objekt som slettes
 for godt forsvinner av seg selv — det finnes ingen hengende koblinger å rydde.
 
+**`favorites` står også utenfor hierarkiet.** En favoritt er kontoens egen
+snarvei: `{ id, active, ts, org, pos, posTs, posOrg }`, der `id` er
+`<type>:<uuid>` for målet. Fjernede favoritter blir stående med
+`active: false`. Autoritativt: [`favoritter.md`](favoritter.md).
+
 **`ideas` står UTENFOR hierarkiet.** Idéene hører til kontoen, ikke til et
 område eller en mappe, så de har ingen forelder-peker — bare `cat` innen sin
 egen liste. De er den femte radtypen i synk-doc'et og har sin egen tabell

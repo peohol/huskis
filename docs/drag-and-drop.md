@@ -52,6 +52,11 @@ Kokebokmenyens to board kommer fra den SAMME fabrikken som nav-modalens
 (`buildNavBoards(S, …)`), og hele nav-maskineriet leser modalen, rullefeltet og
 board-ene fra scopet (`S.modal`, `S.scroller`, `S.cardBoard`, `S.rowBoard`).
 
+**Favorittvinduet** har ett board (`favBoard`, scope `favScope`): én kolonne,
+loddrett låst, ingen soner — raden kan bare sorteres
+([`favoritter.md`](favoritter.md)). Radene er merket `data-dnd-ignore` mens lista
+er filtrert.
+
 **Notat-scopene har ingen kategorier og ingen ekstrahering**, så et slipp kan
 bety tre ting: ny plass i rekka (for en notatbok i tillegg en ny bokhylle),
 SLETTING når det lander i kassen, eller ARKIVERING når det lander i arkivet.

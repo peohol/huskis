@@ -55,7 +55,7 @@ begin
   foreach t in array array[
     'profiles', 'universes', 'groups', 'cards', 'items', 'ideas',
     'note_projects', 'note_folders', 'notes', 'note_updates',
-    'note_versions', 'object_links',
+    'note_versions', 'object_links', 'favorites',
     'memberships', 'share_invites', 'tombstones',
     'notifications', 'notification_prefs',
     'push_subscriptions', 'push_deliveries', 'device_sessions',
@@ -177,6 +177,10 @@ begin
     'object_links:note_project_id', 'object_links:note_folder_id', 'object_links:note_id',
     'object_links:universe_id', 'object_links:group_id', 'object_links:card_id',
     'object_links:ts', 'object_links:org',
+    'favorites:user_id', 'favorites:id', 'favorites:active',
+    'favorites:universe_id', 'favorites:group_id', 'favorites:card_id',
+    'favorites:note_project_id', 'favorites:note_folder_id', 'favorites:note_id',
+    'favorites:ts', 'favorites:org', 'favorites:pos', 'favorites:pos_ts', 'favorites:pos_org',
 
     'memberships:id', 'memberships:user_id', 'memberships:universe_id',
     'memberships:group_id', 'memberships:role', 'memberships:pos',
@@ -318,7 +322,7 @@ begin
   foreach t in array array[
     'profiles', 'universes', 'groups', 'cards', 'items', 'ideas',
     'note_projects', 'note_folders', 'notes', 'note_updates',
-    'note_versions', 'object_links',
+    'note_versions', 'object_links', 'favorites',
     'memberships', 'share_invites', 'tombstones',
     'notifications', 'notification_prefs',
     'push_subscriptions', 'push_deliveries', 'device_sessions',
@@ -367,6 +371,7 @@ begin
     'note_versions:note_versions_select',
     'object_links:object_links_select', 'object_links:object_links_insert',
     'object_links:object_links_delete',
+    'favorites:favorites_select', 'favorites:favorites_insert', 'favorites:favorites_update',
     'memberships:memberships_select', 'memberships:memberships_update',
     'memberships:memberships_delete',
     'share_invites:share_invites_select', 'share_invites:share_invites_delete',
@@ -612,7 +617,7 @@ begin
              coalesce(p.qual, '') || ' ' || coalesce(p.with_check, '') as txt
         from pg_policies p
        where p.schemaname = 'public'
-         and p.tablename in ('note_projects', 'note_folders', 'notes', 'object_links')
+         and p.tablename in ('note_projects', 'note_folders', 'notes', 'object_links', 'favorites')
     )
     select navn from uttrykk
      -- antall `auth.uid()` i det hele tatt  vs.  antall som står i et subselect
@@ -665,6 +670,9 @@ begin
     -- En ny kokebok deles med alle som har oppretterens bibliotek.
     'note_projects:note_projects_recipe_library',
     'object_links:object_links_tombstone', 'object_links:object_links_insert_guard',
+    -- Favorittene: vakten, og avslaget når tilgangen er tapt (docs/favoritter.md).
+    'favorites:favorites_guard', 'memberships:memberships_favorites', 'groups:groups_favorites',
+    'cards:cards_favorites', 'note_folders:note_folders_favorites', 'notes:notes_favorites',
     'universes:universes_owner_seed', 'groups:groups_owner_seed',
     'note_projects:note_projects_owner_seed', 'note_folders:note_folders_owner_seed',
     'notes:notes_owner_seed',
@@ -714,6 +722,15 @@ begin
   end if;
   if has_table_privilege('authenticated', 'public.object_links', 'UPDATE') then
     feil := array_append(feil, 'authenticated HAR UPDATE på public.object_links (skal være trukket tilbake)');
+  end if;
+  -- favorites: fjerning er `active = false`, aldri en sletting.
+  if not has_table_privilege('authenticated', 'public.favorites', 'SELECT')
+     or not has_table_privilege('authenticated', 'public.favorites', 'INSERT')
+     or not has_table_privilege('authenticated', 'public.favorites', 'UPDATE') then
+    feil := array_append(feil, 'authenticated mangler SELECT/INSERT/UPDATE på public.favorites');
+  end if;
+  if has_table_privilege('authenticated', 'public.favorites', 'DELETE') then
+    feil := array_append(feil, 'authenticated HAR DELETE på public.favorites (skal være trukket tilbake)');
   end if;
   -- KI-assistentenes tabeller (tokens, tilkoblinger, aktivitet) er HELT lukket
   -- for klientrollene: appen når dem bare gjennom RPC-ene, og MCP-serveren
@@ -923,7 +940,10 @@ begin
                            'public.note_project_individual_member(uuid, uuid)',
                            'public.owner_set_lock_all(text, uuid[])',
                            'public.recipe_library_account_parties(uuid)',
-                           'public.owner_gate(text, uuid)'] loop
+                           'public.owner_gate(text, uuid)',
+                           'public.can_favorite(text, uuid, uuid)',
+                           'public.favorites_sweep(text, uuid, uuid)',
+                           'public.favorites_access_lock(boolean)'] loop
     if to_regprocedure(t) is null then
       feil := array_append(feil, 'funksjon ' || t || ' mangler');
     elsif has_function_privilege('anon', to_regprocedure(t), 'EXECUTE')
@@ -936,7 +956,7 @@ begin
   foreach t in array array[
     'profiles', 'universes', 'groups', 'cards', 'items', 'ideas',
     'note_projects', 'note_folders', 'notes', 'note_updates',
-    'note_versions', 'object_links',
+    'note_versions', 'object_links', 'favorites',
     'memberships', 'share_invites', 'tombstones',
     'notifications', 'notification_prefs', 'push_subscriptions', 'push_deliveries',
     'device_sessions', 'native_notif_devices', 'reminders', 'recipe_links', 'recipe_library_shares'
@@ -970,7 +990,7 @@ begin
   foreach t in array array[
     'universes', 'groups', 'cards', 'items', 'ideas',
     'note_projects', 'note_folders', 'notes', 'note_updates', 'object_links',
-    'memberships', 'share_invites'
+    'favorites', 'memberships', 'share_invites'
   ] loop
     select count(*) into n from pg_publication_tables
      where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t;
@@ -982,7 +1002,7 @@ begin
     perform set_config('huskis.smoke_feil',
       current_setting('huskis.smoke_feil', true) || array_to_string(feil, E'\n') || E'\n', false);
   else
-    raise notice '  ✓ alle elleve tabellene er i supabase_realtime';
+    raise notice '  ✓ alle tabellene klienten lytter på er i supabase_realtime';
   end if;
 end $$;
 

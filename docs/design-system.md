@@ -256,6 +256,7 @@ menyprikker) er uendret, `#c0c4c9`. Ingen av fyllene inverteres mellom drakter
 | Tannhjul (Innstillinger) | den nøytrale grå `#c0c4c9` med hvitt nav |
 | Hånd-opp (ansvarlig) | person palettens blågrønne `#85adad` (samme som kontoikonet, se over) |
 | Vindu (innstillingsmenyens «Utseende») | flaten hvit, topplinja himmelblå `#9db3d9` som månen |
+| Stjerne (`star`, favoritter) | gyllengul `#f2b52c` når noe ER favoritt; `starOutline` (samme form, bare strek) når det ikke er det |
 | Lyspære (introduksjon, innstillingsmenyen, idéknappen) | pæra bleik glødegul `#f0d772`, sokkelen kun streker |
 
 Unntak som beholder `currentColor` (rene glyfer på massive fargeknapper):
@@ -455,7 +456,7 @@ Størrelse/form kommer fra egne klasser: `.btn` (modaler), `.btn-small`,
   `.is-gone` og en avskrudd knapp — raden skal kunne ses og fjernes, ikke
   forsvinne.
 - `.corner-controls` + `.corner-btn`: toppkontrollgruppen i øvre høyre hjørne
-  (varsler, kalender, søk, idéer, innstillinger). ÉN fast flex-gruppe med
+  (varsler, kalender, søk, favoritter, idéer, innstillinger). ÉN fast flex-gruppe med
   flate-mønsteret på hver knapp;
   en ny knapp legges FØRST i gruppen og trenger ingen egen posisjonsregel.
   Bredden gruppen legger beslag på måles i JS (`--corner-btns-w`) — se
@@ -463,7 +464,8 @@ Størrelse/form kommer fra egne klasser: `.btn` (modaler), `.btn-small`,
   Variantene: `.notif-btn` (bjelle + `.menu-badge` som ulest-teller, åpner
   varselmodalen, `docs/varsler.md`), `.events-btn` (åpner «Kommende hendelser»,
   `docs/kommende-hendelser.md`), `.search-btn` (åpner søkemodalen,
-  `docs/sok-og-navigering.md`),
+  `docs/sok-og-navigering.md`), `.favorites-btn` (åpner favorittvinduet,
+  `docs/favoritter.md`),
   `.ideas-btn` og `.account-btn` (tannhjul + `.menu-badge` som invitasjons-teller).
   Innloggingsskjermens draktknapp (`.theme-toggle-btn`, `docs/mork-drakt.md`) bruker den samme `.corner-btn`-flaten inline
   i språkraden.

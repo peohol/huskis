@@ -43,6 +43,7 @@
   "tests/due-invariant.test.js": 8,
   "tests/events-modal.test.js": 17,
   "tests/external-links.test.js": 4,
+  "tests/favorites.test.js": 50,
   "tests/group-move.test.js": 46,
   "tests/i18n.test.js": 0,
   "tests/icon-colors.test.js": 0,

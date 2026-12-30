@@ -150,8 +150,8 @@ async function run(navn, viewport, mobil) {
   const title = await p.textContent('#ai-grant-title');
   log(tag('skjemaet åpner med klientens navn'), /ChatGPT/.test(title), title);
   const sw = await p.$$eval('#ai-grant-body .ai-switch-row .toggle-switch', (els) => els.map((e) => e.getAttribute('aria-checked') + (e.disabled ? '!' : '')));
-  log(tag('standard: lese (låst på), opprette, endre; ikke slette/delt/påminnelser'),
-    sw.slice(0, 6).join(',') === 'true!,true,true,false,false,false', sw.join(','));
+  log(tag('standard: lese (låst på), opprette, endre; ikke slette/delt/påminnelser/favoritter'),
+    sw.join(',') === 'true!,true,true,false,false,false,false', sw.join(','));
   if (SHOTS) await p.screenshot({ path: `${SHOTS}/ai-consent-${navn}.png`, fullPage: false });
   // Slå på sletting; avgrens til Hjem.
   const delBtn = (await p.$$('#ai-grant-body .ai-switch-row .toggle-switch'))[3];
@@ -238,6 +238,8 @@ async function run(navn, viewport, mobil) {
   // Endre Claude: slå på «endre».
   await p.locator('#ai-grant-list .ai-grant-row', { hasText: 'Claude' }).locator('button', { hasText: 'Endre' }).click();
   await p.waitForSelector('#ai-grant-modal:not([hidden])');
+  const favSw = p.locator('#ai-grant-body .ai-switch-row', { hasText: 'Favoritter' }).locator('.toggle-switch');
+  log(tag('en tilkobling fra før har ikke fått favorittene med på kjøpet'), await favSw.getAttribute('aria-checked') === 'false');
   const editBtn = (await p.$$('#ai-grant-body .ai-switch-row .toggle-switch'))[2];
   await editBtn.click();
   await p.click('#ai-grant-ok');

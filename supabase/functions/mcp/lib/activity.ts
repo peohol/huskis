@@ -24,13 +24,14 @@ import { TABLE_NAME, type Row } from './model.ts';
 import { type UndoEntry, Writer } from './write.ts';
 import { loadNote, noteContentKey, writeNote } from './notes.ts';
 import { stableJson, ToolError } from './util.ts';
+import { undoFavorite } from './tools/favorites.ts';
 import { deleteReminder, listReminders, lockedReminder, snoozeReminder, upsertReminder } from './tools/reminders.ts';
 
 const STAMP: Row = { content: ['ts', 'org'], pos: ['pos_ts', 'pos_org'], lab: ['lab_ts', 'lab_org'] };
 
 export type UndoGuard = {
   /** Kaster om tilkoblingen mangler fullmakten nå. */
-  need(perm: 'edit' | 'delete' | 'reminders'): void;
+  need(perm: 'edit' | 'delete' | 'reminders' | 'favorites'): void;
   /** Ser tilkoblingen dette objektet nå (innenfor avgrensningen, delt innhold bare med «shared»)? */
   sees(id: string): boolean;
   /** Ville det å legge disse i søppelkassen få noe delt til å forsvinne for andre? */
@@ -101,15 +102,20 @@ export async function undoActivity(t: Sql, uid: string, activityId: string,
     for (const { e, k } of entries) {
       if (handled.has(k)) continue;
       const clashes = conflicts.length;
+      // En favoritt som bare ble tellet opp på nytt for å gi plass: tilbake om
+      // den står urørt, ellers blir den stående. Den er ikke noe agenten gjorde
+      // med objektet, og kan ligge utenfor avgrensningen: aldri i et svar.
+      if (e.op === 'favorite' && e.aux) { await undoFavorite(w, e); settled.add(k); continue; }
       const name = (r: Row) => r.name ?? r.title ?? r.text;
       try {
         if (g) {
           // Hvert objekt oppføringen rører — og hver forelder den skulle flyttes tilbake til.
           const ids = e.op === 'link' ? [e.row.note, e.row.list]
-            : e.op === 'reminder' ? [e.obj]
+            : e.op === 'reminder' || e.op === 'favorite' ? [e.obj]
             : [e.id, ...Object.entries(e.before || {}).filter(([c, v]) => c.endsWith('_id') && v).map(([, v]) => v)];
           if (ids.some((id) => !g.sees(String(id)))) { conflicts.push({ id: null, reason: 'outside_access' }); continue; }
           if (e.op === 'reminder') g.need('reminders');
+          else if (e.op === 'favorite') g.need('favorites');
           else g.need(e.op === 'insert' || (e.op === 'update' && e.reg === 'content' && 'trashed' in (e.before || {}) &&
             !!(await lockOrNull(sp, e.table, e.id))?.trashed !== !!e.before.trashed) ? 'delete' : 'edit');
         }
@@ -167,6 +173,11 @@ export async function undoActivity(t: Sql, uid: string, activityId: string,
           if (r === 'ok') { settled.add(k); done++; } else conflicts.push({ id: e.obj, reason: r });
           continue;
         }
+        if (e.op === 'favorite') {
+          const r = await undoFavorite(w, e);
+          if (r === 'ok') { settled.add(k); done++; } else conflicts.push({ id: e.obj, name: e.name, reason: r });
+          continue;
+        }
         if (e.op === 'insert') {
           const cur = await lockOrNull(sp, e.table, e.id);
           // Borte for brukeren (mistet tilgang): ikke det samme som «allerede angret».
@@ -217,7 +228,7 @@ export async function undoActivity(t: Sql, uid: string, activityId: string,
           done++;
         }
       } catch (err) {
-        if (err instanceof ToolError && err.code !== 'permission_missing') { conflicts.push({ id: e.id ?? null, reason: err.code, message: err.message }); continue; }
+        if (err instanceof ToolError && err.code !== 'permission_missing') { conflicts.push({ id: e.obj ?? e.id ?? null, reason: err.code, message: err.message }); continue; }
         throw err;
       } finally {
         // Står noe igjen i konflikt, skal ingen forelder av det i søppelkassen.

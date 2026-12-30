@@ -31,6 +31,7 @@ $PSQL --no-psqlrc --echo-errors -f tests/test-ideas.sql
 $PSQL --no-psqlrc --echo-errors -f tests/test-notes.sql
 $PSQL --no-psqlrc --echo-errors -f tests/test-note-sharing.sql
 $PSQL --no-psqlrc --echo-errors -f tests/test-note-links.sql
+$PSQL --no-psqlrc --echo-errors -f tests/test-favorites.sql
 $PSQL --no-psqlrc --echo-errors -f tests/test-note-collab.sql
 $PSQL --no-psqlrc --echo-errors -f tests/test-note-versions.sql
 $PSQL --no-psqlrc --echo-errors -f tests/test-recipes.sql
@@ -69,6 +70,10 @@ tests/test-recipe-library-race.sh
 # Den automatiske tømmingen: en gjenoppretting som lyktes, skal aldri bli
 # slettet etterpå — kandidatene låses mellom valget og slettingen.
 tests/test-trash-race.sh
+
+# Favorittene: en favoritt som er på, peker alltid på noe brukeren kan lese —
+# også når tilgangen forsvinner i samme øyeblikk som den merkes.
+tests/test-favorites-race.sh
 
 # Smoke-testen som produksjonsdeployen henger på (release.yml) må bevises her:
 # den skal være GRØNN mot et ferdig migrert skjema. Er den det ikke lokalt,
@@ -114,7 +119,7 @@ $PSQL --no-psqlrc --echo-errors -f tests/test-password-migration.sql
 $PSQL --no-psqlrc --echo-errors -f smoke-test.sql
 
 echo "✅ Alle SQL-tester grønne (roller, capabilities, mappeflytting, e-postvarsel,"
-echo "   gravsteiner, automatisk tømming av søppelkassene, idéer, notater, arkiv, koblinger, notatdeling, samskriving og
+echo "   gravsteiner, automatisk tømming av søppelkassene, idéer, notater, arkiv, koblinger, favoritter (òg samtidighet), notatdeling, samskriving og
    notathistorikk (òg samtidighet), oppskrifter, offentlige lenker og kokebokbiblioteket (òg samtidighet),
    kontosletting, varsler,"
 echo "   web push (òg samtidighet), økter,"

@@ -55,6 +55,8 @@ export type UndoEntry =
   | { op: 'link'; action: 'insert' | 'delete'; row: Row }
   /** En påminnelse (tools/reminders.ts): `before` er innstillingene før (null = agenten laget den), `ts` stempelet agenten etterlot (null = agenten slettet den), `others` de andre påminnelsene på objektet da den ble slettet. */
   | { op: 'reminder'; id: string; obj: string; objType: string; before: Row | null; ts: number | null; others?: string[] }
+  /** En favoritt (tools/favorites.ts): stemplene agenten etterlot per register (null = ikke rørt). `aux` = bare tellet opp på nytt for å gi plass til en annen; nevnes aldri i et svar. */
+  | { op: 'favorite'; id: string; obj: string; table: Table; name: string; before: { active: boolean; pos: number }; ts: number | null; pos_ts: number | null; org: string; aux?: true }
   | { op: 'irreversible'; reason: string };
 
 export type Touched = { id: string; table: Table; name: string; role: string };

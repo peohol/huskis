@@ -151,6 +151,8 @@
     if (!Array.isArray(db.note_versions)) db.note_versions = [];
     // De offentlige oppskriftslenkene (docs/oppskrifter.md).
     if (!Array.isArray(db.recipe_links)) db.recipe_links = [];
+    // Favorittene (docs/favoritter.md): kontoens egne, én rad per objekt.
+    if (!Array.isArray(db.favorites)) db.favorites = [];
     // Hele kokebokbiblioteket delt (docs/oppskrifter.md, «Hele biblioteket»).
     if (!Array.isArray(db.recipe_library_shares)) db.recipe_library_shares = [];
     if (typeof db.note_mark !== 'number') db.note_mark = 1;
@@ -278,6 +280,7 @@
       var db = loadDB();
       var ut = run(db);
       sweepRecipeLinks(db);
+      sweepFavorites(db);
       // Ingen `await` mellom sjekken og skrivingen: den optimistiske sjekken
       // fanger den som skrev UTENOM låsen — en test som redigerer databasen
       // direkte med `_loadDB`/`_saveDB` mens en runde er i lufta.
@@ -1865,6 +1868,11 @@
           ts: l.ts, org: l.org,
         };
       }),
+      favorites: db.favorites.filter(function (f) {
+        return f.user_id === uid && canFavorite(db, favTargetOf(f), uid);
+      }).map(function (f) {
+        return { id: f.id, active: !!f.active, ts: f.ts, org: f.org, pos: f.pos, posTs: f.pos_ts, posOrg: f.pos_org };
+      }),
       invites_in: db.share_invites.filter(function (s) {
         return s.status === 'pending' && (s.invitee_id === uid ||
           (email && String(s.invitee_email).toLowerCase() === email.toLowerCase()));
@@ -3182,6 +3190,55 @@
       return canManageMembers(db, type, l.note_project_id || l.note_folder_id || l.note_id, l.created_by);
     });
   }
+  /* ---------------- Favoritter (users-and-sharing.sql 2d og 9f-2) ----------------
+     `favoriteWrite` er `favorites_before_write` + RLS, `sweepFavorites` er
+     fremmednøklenes kaskade og de utsatte triggerne: et slettet mål tar raden
+     med seg, og tapt lesetilgang slår den av for godt. */
+  var FAV_COL = { universe: 'universe_id', group: 'group_id', card: 'card_id',
+    note_project: 'note_project_id', note_folder: 'note_folder_id', note: 'note_id' };
+  var FAV_PREFIX = { universe: 'universe', group: 'group', card: 'card',
+    note_project: 'noteProject', note_folder: 'noteFolder', note: 'note' };
+  function favTargetOf(f) {
+    var types = Object.keys(FAV_COL).filter(function (t) { return f[FAV_COL[t]]; });
+    return types.length === 1 ? { type: types[0], id: f[FAV_COL[types[0]]] } : null;
+  }
+  function favExists(db, t) {
+    return t.type === 'universe' ? !!findU(db, t.id) : t.type === 'group' ? !!findG(db, t.id)
+      : t.type === 'card' ? !!findC(db, t.id) : t.type === 'note_project' ? !!findNP(db, t.id)
+      : t.type === 'note_folder' ? !!findNF(db, t.id) : !!findN(db, t.id);
+  }
+  function canFavorite(db, t, uid) {
+    return favExists(db, t) && canReadAny(db, t.type, t.id, uid) && !(t.type === 'group' && findG(db, t.id).is_cat);
+  }
+  function favoriteWrite(db, uid, row, patch) {
+    var fail = function (code, message) { return { data: null, error: { code: code, message: message } }; };
+    if (!row) {
+      var t = favTargetOf(patch);
+      if (patch.user_id !== uid) return fail('42501', 'new row violates row-level security policy for table "favorites"');
+      if (!t || patch.id !== FAV_PREFIX[t.type] + ':' + t.id) return fail('23514', 'new row for relation "favorites" violates check constraint');
+      if (!canFavorite(db, t, uid)) return fail('42501', 'objektet kan ikke være en favoritt');
+      db.favorites.push(clone(patch));
+      return { data: null, error: null };
+    }
+    var next = Object.assign({}, row);
+    if (regNewer(patch.ts, patch.org, row.ts, row.org)) {
+      next.active = patch.active; next.ts = patch.ts; next.org = patch.org;
+    }
+    if (regNewer(patch.pos_ts, patch.pos_org, row.pos_ts, row.pos_org)) {
+      next.pos = patch.pos; next.pos_ts = patch.pos_ts; next.pos_org = patch.pos_org;
+    }
+    if (next.active && !row.active && !canFavorite(db, favTargetOf(row), uid)) return fail('42501', 'objektet kan ikke være en favoritt');
+    Object.assign(row, next);
+    return { data: null, error: null };
+  }
+  function sweepFavorites(db) {
+    if (!db.favorites.length) return;
+    db.favorites = db.favorites.filter(function (f) { return favExists(db, favTargetOf(f)); });
+    db.favorites.forEach(function (f) {
+      if (!f.active || canFavorite(db, favTargetOf(f), f.user_id)) return;
+      f.active = false; f.ts = Math.max(Date.now(), (f.ts || 0) + 1); f.org = 'server';
+    });
+  }
   function recipeLinkAuthorize(db, type, id, uid) {
     if (!LINK_COL[type]) throw new Error('ukjent type: ' + type);
     if (!canManageMembers(db, type, id, uid)) {
@@ -3839,6 +3896,7 @@
         //      innhold). Notatobjektene er det derimot ikke lenger: de som sto
         //      uten eier etter meg er alt slettet i steg 2b, og resten
         //      overlever med en arvet oppretter (steg 3).
+        db.favorites = db.favorites.filter(function (f) { return f.user_id !== uid; });
         db.object_links = (db.object_links || []).filter(function (r) {
           if (r.owner_id !== uid) return true;
           writeTombstone(db, 'object_link', r.id);
@@ -3935,6 +3993,14 @@
             responsible: i.responsible && isGroupMember(db, newG, i.responsible) ? i.responsible : null,
           }));
         });
+        // Favorittene følger med til de nye id-ene for den som fortsatt kan lese dem.
+        db.favorites.slice().forEach(function (f) {
+          var t = favTargetOf(f), til = t && mapping[t.id] && { type: t.type, id: mapping[t.id] };
+          if (!til || !canFavorite(db, til, f.user_id)) return;
+          var kopi = Object.assign({}, f, { id: FAV_PREFIX[t.type] + ':' + til.id });
+          kopi[FAV_COL[t.type]] = til.id;
+          db.favorites.push(kopi);
+        });
         writeTombstone(db, 'group', g.id);
         cascadeDelete(db, 'group', g.id);
         db.groups = db.groups.filter(function (x) { return x.id !== g.id; });
@@ -3950,7 +4016,7 @@
      test legger inn en forespørsel eller en aktivitet med `_edit` og ser
      hvordan appen viser den. Angringen (MCP-funksjonens /api/undo) speiles av
      `functions.invoke` i klienten under. */
-  var MCP_PERMS = ['read', 'create', 'edit', 'delete', 'shared', 'reminders'];
+  var MCP_PERMS = ['read', 'create', 'edit', 'delete', 'shared', 'reminders', 'favorites'];
   var MCP_ISS = 'https://huskis.no';
   function mcpDb(db) {
     if (!db.mcp) db.mcp = { clients: [], grants: [], requests: [], prefs: {}, activity: [] };
@@ -4436,10 +4502,25 @@
               });
             });
           },
+          // Bare favorittene skrives slik (`onConflict: 'user_id,id'`).
+          upsert: function (payload) {
+            return thenable(function () {
+              var u = getSess(); if (!u) return { data: null, error: { message: 'ikke innlogget' } };
+              if (table !== 'favorites') throw new Error('mocken kan bare upserte favoritter');
+              return transact(function (db) {
+                var row = db.favorites.find(function (f) { return f.user_id === u.id && f.id === payload.id; });
+                return favoriteWrite(db, u.id, row, clone(payload));
+              });
+            });
+          },
           update: function (payload) {
             return thenable(function (filters, returning) {
               var u = getSess(); if (!u) return { data: null, error: { message: 'ikke innlogget' } };
               return transact(function (db) {
+                if (table === 'favorites') {
+                  var fav = db.favorites.find(function (f) { return f.user_id === u.id && matches(f, filters); });
+                  return fav ? favoriteWrite(db, u.id, fav, clone(payload)) : { data: null, error: null };
+                }
                 var fk = catFkError(db, table, payload);
                 if (fk) return { data: null, error: fk };
                 var førUpdate = trashSnapshot(db);
