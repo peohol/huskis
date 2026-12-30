@@ -24,7 +24,7 @@ import { TABLE_NAME, type Row } from './model.ts';
 import { type UndoEntry, Writer } from './write.ts';
 import { loadNote, noteContentKey, writeNote } from './notes.ts';
 import { stableJson, ToolError } from './util.ts';
-import { undoFavorite } from './tools/favorites.ts';
+import { lockTargets, undoFavorite } from './tools/favorites.ts';
 import { deleteReminder, listReminders, lockedReminder, snoozeReminder, upsertReminder } from './tools/reminders.ts';
 
 const STAMP: Row = { content: ['ts', 'org'], pos: ['pos_ts', 'pos_org'], lab: ['lab_ts', 'lab_org'] };
@@ -75,6 +75,8 @@ export async function undoActivity(t: Sql, uid: string, activityId: string,
   const orig: UndoEntry[] = a.undo.entries;
   // Nyeste først; `k` er plassen i handlingens egne angredata.
   const entries = orig.map((e, k) => ({ e: e as Row, k })).reverse();
+  const favs = orig.filter((e) => e.op === 'favorite') as Row[];
+  if (favs.length) await lockTargets(t, favs.map((e) => ({ table: e.table, id: e.obj })));
   const settled = new Set<number>();     // angret, eller allerede slik angringen ville gjort det
   const handled = new Set<number>();     // tatt med i en gruppe (et notat)
   const conflicts: Row[] = [];

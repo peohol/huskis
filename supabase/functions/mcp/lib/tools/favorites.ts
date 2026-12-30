@@ -4,6 +4,7 @@
 // hva som kan være favoritt. Her ligger det en tilkobling trenger i tillegg:
 // avgrensningen (en favoritt på noe den ikke ser, finnes ikke — heller ikke
 // som et hull i en nummerering), angring og aktivitetsloggen.
+import type { Sql } from '../db.ts';
 import type { Ctx, ToolDef } from '../mcp.ts';
 import type { ExtType, Model, Obj, Row, Table } from '../model.ts';
 import { dbError, type Writer } from '../write.ts';
@@ -51,21 +52,23 @@ function status(m: Model, rows: Fav[], o: Obj): Row {
 // ---------------------------------------------------------------- skriving
 
 /**
- * Brukerens favoritter, låst og ferske. Låsene tas i den rekkefølgen databasens
- * egen opprydding bruker (målene, favorittlåsen, favorittradene), så de to
- * aldri venter på hverandre. De to første går utenom brukerrollen — de leser
- * ingenting, og målene er alt sjekket mot lesemodellen.
+ * Målene og favorittlåsen, som må tas FØR en favorittrad låses: det er
+ * rekkefølgen databasens egen opprydding (`favorites_sweep`) bruker, så de to
+ * aldri venter på hverandre. Kjøres utenom brukerrollen; ingenting leses ut.
  */
-async function lockFavorites(ctx: Ctx, targets: Obj[]): Promise<Fav[]> {
-  await ctx.system(async () => {
-    for (const table of Object.keys(FAV) as Table[]) {
-      const ids = targets.filter((o) => o.table === table).map((o) => o.id);
-      if (ids.length) {
-        await ctx.t.unsafe(`select 1 from public.${TABLE_NAME[table]} where id = any($1::uuid[]) order by id for key share`, [ids]);
-      }
+export async function lockTargets(t: Sql, targets: { table: Table; id: string }[]) {
+  for (const table of Object.keys(FAV) as Table[]) {
+    const ids = targets.filter((o) => o.table === table).map((o) => o.id);
+    if (ids.length) {
+      await t.unsafe(`select 1 from public.${TABLE_NAME[table]} where id = any($1::uuid[]) order by id for key share`, [ids]);
     }
-    await ctx.t`select public.favorites_access_lock(false)`;
-  });
+  }
+  await t`select public.favorites_access_lock(false)`;
+}
+
+/** Brukerens favoritter, låst og ferske. */
+async function lockFavorites(ctx: Ctx, targets: Obj[]): Promise<Fav[]> {
+  await ctx.system(() => lockTargets(ctx.t, targets));
   const rows: Row[] = await ctx.t`select * from public.favorites where user_id = ${ctx.uid} order by id for update`;
   return rows.map(favOf);
 }
@@ -77,18 +80,25 @@ export async function writeFavorite(w: Writer, id: string, cur: Fav | null, next
   const ts = setActive ? w.stamp(cur?.ts) : cur!.ts;
   const posTs = setPos ? w.stamp(cur?.pos_ts) : cur!.pos_ts;
   const col = FAV[tableOf(id)]![1];
+  const reg = [next.active, ts, setActive ? w.org : cur!.org, next.pos, posTs, setPos ? w.org : cur!.pos_org];
   let out: Row;
   try {
-    out = (await w.safe((s) => s.unsafe(
+    // En rad som finnes, OPPDATERES: en upsert ville kjørt vakten for nye rader
+    // også når favoritten bare flyttes. Konfliktgrenen er for en rad en annen
+    // enhet rakk å lage etter at vi leste.
+    out = (await w.safe((s) => cur ? s.unsafe(
+      `update public.favorites set active = $3, ts = $4, org = $5, pos = $6, pos_ts = $7, pos_org = $8
+        where user_id = $1 and id = $2 returning *`, [w.uid, id, ...reg]) : s.unsafe(
       `insert into public.favorites as f (user_id, id, ${col}, active, ts, org, pos, pos_ts, pos_org)
        values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
        on conflict (user_id, id) do update set active = excluded.active, ts = excluded.ts, org = excluded.org,
          pos = excluded.pos, pos_ts = excluded.pos_ts, pos_org = excluded.pos_org
        returning *`,
-      [w.uid, id, targetId(id), next.active, ts, setActive ? w.org : cur!.org, next.pos, posTs, setPos ? w.org : cur!.pos_org])))[0];
+      [w.uid, id, targetId(id), ...reg])))[0];
   } catch (e) {
     throw dbError(e, 'edit');
   }
+  if (!out) fail('busy', 'Favorittene ble endret et annet sted akkurat nå. Prøv igjen.');
   const f = favOf(out);
   if (f.active !== next.active || f.pos !== next.pos) fail('busy', 'Favorittene ble endret et annet sted akkurat nå. Prøv igjen.');
   return f;
@@ -134,6 +144,7 @@ function indexFor(m: Model, rows: Fav[], f: Fav, position: unknown): number {
  * Én favoritt tilbake til det den var før agentens endring, register for
  * register. Et register noen har skrevet siden, er nyere arbeid. At målet
  * fortsatt er lesbart når en favoritt slås på igjen, avgjør databasen.
+ * Kalleren har tatt `lockTargets` først.
  */
 export async function undoFavorite(w: Writer, e: Row): Promise<string> {
   const rows = await w.safe((s) => s`select * from public.favorites where user_id = ${w.uid} and id = ${e.id} for update`);

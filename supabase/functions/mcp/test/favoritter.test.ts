@@ -212,6 +212,28 @@ Deno.test('favoritter: angring av legg til, fjern og flytt — ikke over brukere
   eq(json([akt.tool, akt.summary.verb, akt.objects.length, akt.objects[0].role]), json(['manage_favorites', 'favorites', 1, 'favorite_moved']), 'loggen');
 });
 
+Deno.test('favoritter: angring og opprydding etter tapt tilgang låser ikke hverandre', opts, async () => {
+  const { u, c, liste } = await oppsett('fav-las');
+  const [a, b] = [await liste('A'), await liste('B')];
+  await endre(c.access, { op: 'add', target_id: a }, { op: 'add', target_id: b });
+  const m = await endre(c.access, { op: 'move', target_id: b, position: 0 });
+  let angring!: Promise<any>;
+  // Som `favorites_sweep`: favorittlåsen først, så raden — mens angringen er i gang.
+  await sql.begin(async (t: any) => {
+    await t`select public.favorites_access_lock(true)`;
+    angring = tool(c.access, 'undo_agent_action', { activity_id: m.activity_id });
+    for (let i = 0; i < 100; i++) {
+      const [w] = await t`select count(*)::int as n from pg_locks where locktype = 'advisory' and not granted`;
+      if (w.n) break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    await t`update public.favorites set active = active where user_id = ${u} and id = ${'card:' + b}`;
+  });
+  const r = await angring;
+  eq(r.undone, 1, json(r));
+  eq(await navn(c.access), 'A,B', 'angret etter at oppryddingen var ferdig');
+});
+
 Deno.test('favoritter: plasseringen teller opp på nytt når det ikke er plass mellom naboene', opts, () => {
   const f = (id: string, pos: number) => ({ id, active: true, pos, ts: 0, org: '', pos_ts: 0, pos_org: '' });
   const rows = [f('a', 1), f('b', 1), f('c', 2)];
