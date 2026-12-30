@@ -155,8 +155,9 @@ select public.t_fails_with('uten lesetilgang kan ingenting merkes', '42501',
   format('select public.t_fav(''universe'', %L, true, 1)', :'U'));
 select public.t_fails_with('… heller ikke som avslått rad', '42501',
   format('select public.t_fav(''note'', %L, false, 1)', :'N'));
-select public.t_fails('ingen kan skrive for en annen',
-  format('insert into public.favorites (user_id, id, universe_id) values (%L, %L, %L)', :'A', 'universe:' || :'U', :'U'));
+-- K2 er lesbar for A og ikke merket fra før: bare policyen kan stoppe dette.
+select public.t_fails_with('ingen kan skrive for en annen', '42501',
+  format('insert into public.favorites (user_id, id, card_id) values (%L, %L, %L)', :'A', 'card:' || :'K2', :'K2'));
 update public.favorites set active = false, ts = 999;
 select public.t_check('… eller endre en annens', public.t_on(:'A', :'U'));
 
@@ -182,6 +183,13 @@ update public.universes set trashed = true, ts = 50, org = 'a' where id = :'U';
 update public.notes set archived = true, ts = 50, org = 'a' where id = :'N';
 select public.t_check('søppelkasse og arkiv beholder favoritten', public.t_on(:'A', :'U') and public.t_on(:'A', :'N')
   and public.t_on(:'B', :'K') and public.t_on(:'B', :'N'));
+-- … også når oppryddingen går mens de ligger der.
+reset role;
+select public.favorites_sweep('universe', :'U'), public.favorites_sweep('note', :'N'), public.favorites_sweep('note_project', :'P');
+select public.t_check('oppryddingen rører ikke det som ligger i søppelkassen eller arkivet',
+  (select count(*) from public.favorites where user_id = :'A' and active) = 9
+  and (select count(*) from public.favorites where user_id = :'B' and active) = 6);
+select set_config('request.jwt.claim.sub', :'A', false); set role authenticated;
 update public.universes set trashed = false, ts = 51, org = 'a' where id = :'U';
 update public.notes set archived = false, ts = 51, org = 'a' where id = :'N';
 
@@ -201,6 +209,27 @@ update public.note_folders set project_id = :'P2', pos_ts = 60, pos_org = 'a' wh
 select public.t_check('notatboken flyttet: både den og notatet i den er av for B',
   not public.t_on(:'B', :'F') and not public.t_on(:'B', :'N') and public.t_on(:'B', :'P'));
 select public.t_check('… og begge står for A', public.t_on(:'A', :'F') and public.t_on(:'A', :'N'));
+-- En vanlig oppdatering av raden som finnes, slår den heller ikke på uten tilgang.
+reset role; select set_config('request.jwt.claim.sub', :'B', false); set role authenticated;
+select public.t_fails_with('en bortfalt favoritt kan ikke slås på igjen uten lesetilgang', '42501', format(
+  'update public.favorites set active = true, ts = ts + 100000, org = ''b'' where note_folder_id = %L', :'F'));
+-- 6b-2. Ett notat flyttes til en annen bokhylle, uten notatboken.
+reset role; select set_config('request.jwt.claim.sub', :'A', false); set role authenticated;
+insert into public.notes (id, owner_id, project_id, title, ts, org) values ('fa000000-0000-0000-0000-0000000000e1', :'A', :'P', 'Løst', 1, 'a');
+reset role; select set_config('request.jwt.claim.sub', :'B', false); set role authenticated;
+select public.t_fav('note', 'fa000000-0000-0000-0000-0000000000e1', true, 1);
+reset role; select set_config('request.jwt.claim.sub', :'A', false); set role authenticated;
+update public.notes set project_id = :'P2', pos_ts = 60, pos_org = 'a' where id = 'fa000000-0000-0000-0000-0000000000e1';
+select public.t_check('notatet flyttet til en privat bokhylle: av for B', not public.t_on(:'B', 'fa000000-0000-0000-0000-0000000000e1'));
+-- 6b-3. En mappe flyttes til et område med de samme eierne (id-en består).
+insert into public.groups (id, owner_id, universe_id, name, ts, org) values ('fa000000-0000-0000-0000-0000000000e2', :'A', :'U', 'Flyttes', 1, 'a');
+insert into public.cards (id, owner_id, group_id, title, ts, org) values ('fa000000-0000-0000-0000-0000000000e3', :'A', 'fa000000-0000-0000-0000-0000000000e2', 'I den', 1, 'a');
+reset role; select set_config('request.jwt.claim.sub', :'B', false); set role authenticated;
+select public.t_fav('group', 'fa000000-0000-0000-0000-0000000000e2', true, 1), public.t_fav('card', 'fa000000-0000-0000-0000-0000000000e3', true, 1);
+reset role; select set_config('request.jwt.claim.sub', :'A', false); set role authenticated;
+select public.t_check('flyttingen beholdt id-en', public.move_group('fa000000-0000-0000-0000-0000000000e2', :'U2') ->> 'mode' = 'reparent');
+select public.t_check('mappen flyttet til et privat område: den og listen i den er av for B',
+  not public.t_on(:'B', 'fa000000-0000-0000-0000-0000000000e2') and not public.t_on(:'B', 'fa000000-0000-0000-0000-0000000000e3'));
 -- 6c. En mappe blir en mappekategori.
 insert into public.groups (id, owner_id, universe_id, name, ts, org) values ('fa000000-0000-0000-0000-0000000000f0', :'A', :'U', 'Blir kategori', 1, 'a');
 select public.t_fav('group', 'fa000000-0000-0000-0000-0000000000f0', true, 1);
@@ -232,12 +261,25 @@ select public.create_share_invite('universe', 'fa000000-0000-0000-0000-000000000
 reset role; select set_config('request.jwt.claim.sub', :'A', false); set role authenticated;
 select public.accept_share_invite(:'invu'::uuid);
 select pos as gpos from public.favorites where group_id = :'G' \gset
+-- B kan lese mappen her, men ikke i Cs område.
+reset role;
+insert into public.memberships (user_id, universe_id, role) values (:'B', :'U', 'member');
+select set_config('request.jwt.claim.sub', :'B', false); set role authenticated;
+select public.t_fav('group', :'G', true, (extract(epoch from now()) * 1000)::bigint + 9000), public.t_fav('card', :'K', true, (extract(epoch from now()) * 1000)::bigint + 9000);
+select public.t_check('B har merket mappen og listen', public.t_on(:'B', :'G') and public.t_on(:'B', :'K'));
+reset role; select set_config('request.jwt.claim.sub', :'A', false); set role authenticated;
 select public.move_group(:'G', 'fa000000-0000-0000-0000-0000000000f1') as flytt \gset
 select public.t_check('flyttingen var en kopi', (:'flytt'::jsonb ->> 'mode') = 'copy');
 select public.t_check('favorittene fulgte med til de nye id-ene, på samme plass',
   (select active and pos = :gpos from public.favorites where group_id = (:'flytt'::jsonb ->> 'group')::uuid)
   and (select active from public.favorites where card_id = (:'flytt'::jsonb #>> array['mapping', :'K'])::uuid)
   and (select count(*) from public.favorites where group_id = :'G' or card_id = :'K') = 0);
+
+reset role;
+select public.t_check('… men ikke for den som ikke kan lese det nye stedet', (select count(*) from public.favorites
+  where user_id = :'B' and (group_id is not null or card_id is not null) and active) = 0
+  and (select count(*) from public.favorites where user_id = :'B' and group_id = (:'flytt'::jsonb ->> 'group')::uuid) = 0);
+select set_config('request.jwt.claim.sub', :'A', false); set role authenticated;
 
 -- ---------- 8. Permanent sletting og kontosletting ----------
 delete from public.note_folders where id = :'F';

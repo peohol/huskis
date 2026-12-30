@@ -98,7 +98,14 @@ tests/test-drift-stempel.sh
 fresh_schema
 $PSQL -f tests/legacy-share-fixture.sql
 $PSQL -f users-and-sharing.sql
+# En tilkobling brukeren alt har godkjent, får aldri en fullmakt av en migrering.
+$PSQL -c "insert into auth.users (id, email) values ('fa1c0000-0000-0000-0000-0000000000cc', 'gammel-ki@example.com');
+          insert into public.mcp_clients (id, kind, name, redirect_uris) values ('gammel-klient', 'dcr', 'Gammel', array['https://x.test/cb']);
+          insert into public.mcp_grants (user_id, client_id, label, perms) values ('fa1c0000-0000-0000-0000-0000000000cc', 'gammel-klient', 'Gammel', array['read','edit','shared'])"
 $PSQL -f users-and-sharing.sql   # idempotens også på migreringen av gamle data
+[ "$($PSQL -t -A -c "select perms from public.mcp_grants where client_id = 'gammel-klient'")" = '{read,edit,shared}' ] \
+  || { echo "FAIL: migreringen endret fullmaktene til en eksisterende tilkobling" >&2; exit 1; }
+echo "PASS: en eksisterende tilkobling beholder nøyaktig fullmaktene sine"
 $PSQL --no-psqlrc --echo-errors -f tests/test-list-share-migration.sql
 $PSQL --no-psqlrc --echo-errors -f tests/test-password-migration.sql
 # Også en oppgradert gammel database må tilfredsstille deploy-kontrakten.

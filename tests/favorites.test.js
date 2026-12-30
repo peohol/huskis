@@ -208,6 +208,13 @@ async function hoved(label, opts, touch) {
   const liste = await p.$$eval('#fav-list > li', (els) => els.map((e) => [e.querySelector('.search-result-name').textContent,
     [...e.querySelector('.search-result-meta').childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('')]));
   L('vinduet viser navn og plassering i rekkefølge', JSON.stringify(liste) === JSON.stringify(NI.map((n) => [n[2], n[3]])), JSON.stringify(liste));
+  await p.waitForTimeout(250);   // dra-motoren setter sine egne attributter på et tikk
+  await p.focus('#favorites-close');
+  const stopp = [];
+  for (let i = 0; i < 4; i++) { await p.keyboard.press('Tab'); stopp.push(await p.evaluate(() => document.activeElement.className.split(' ').pop())); }
+  const radRolle = await p.$$eval('#fav-list > li', (els) => els.map((e) => [e.getAttribute('role'), e.getAttribute('aria-roledescription'), e.tabIndex, e.getAttribute('aria-describedby')].join()));
+  L('to tabstopp per rad: åpne og stjerne', stopp.join() === 'fav-open,fav-star,fav-open,fav-star', stopp.join());
+  L('raden selv er et listepunkt, ikke en knapp', radRolle.every((x) => x === 'listitem,,-1,'), radRolle[0]);
   L('filterfeltet er skjult ved ti eller færre', await p.$eval('#fav-filter-wrap', (e) => e.hidden));
   await lukk(p);
   // Fold sammen igjen det testen har åpnet, og stå i den ANDRE hylla.
@@ -320,6 +327,12 @@ async function hoved(label, opts, touch) {
   L('flere kan merkes etter hverandre', (await vis(p)).slice(-2).join() === [ID.C2, ID.P2].join());
   await p.click(sr); await p.click(sr2);
   L('… og slås av igjen', !(await vis(p)).includes(ID.C2) && !(await vis(p)).includes(ID.P2));
+  const runde = async (tast, n) => { const ut = []; for (let i = 0; i < n; i++) { await p.keyboard.press(tast);
+    ut.push(await p.evaluate(() => { const a = document.activeElement; return a.id || (a.classList.contains('fav-star') ? (a.closest('li').classList.contains('is-active') ? 'stjerne' : 'FEIL stjerne') : a.dataset.scope || a.tagName); })); } return ut.join(); };
+  await p.focus('#search-input');
+  const fram = await runde('Tab', 4), bak = await runde('Shift+Tab', 4);
+  L('Tab går feltet → omfang → aktiv stjerne → Lukk, uten tomme stopp', fram === 'all,stjerne,search-close,search-input', fram);
+  L('Shift+Tab går den samme veien tilbake', bak === 'search-close,stjerne,all,search-input', bak);
   await p.fill('#search-input', 'mappe');
   const sem = await p.evaluate(() => { const i = document.getElementById('search-input'); return [i.getAttribute('aria-haspopup'), document.getElementById('search-results').getAttribute('role'),
     [...document.querySelectorAll('#search-results > li')].every((e) => e.getAttribute('role') === 'row' && e.querySelector('[role=gridcell]')), document.querySelectorAll('#search-results [tabindex="0"]').length].join(); });
@@ -378,6 +391,20 @@ async function resten() {
   const feil = [];
   p.on('pageerror', (e) => feil.push(String(e)));
   await start(p, buildDB(12));
+
+  /* En ny enhet: serveren har ikke svart ennå, så «ingen favoritter» er ikke sant. */
+  await p.goto(BASE + '/?mock=1&lag=1500');
+  await p.evaluate(() => { const db = localStorage.getItem('hk-mock-db'); localStorage.clear(); localStorage.setItem('hk-mock-db', db); });
+  await p.reload();
+  await p.waitForFunction(() => window.__huskis && window.__huskis.authUser);
+  await p.evaluate(() => document.getElementById('favorites-btn').click());
+  const venter = await p.evaluate(() => [!window.__huskis.lastMy, document.getElementById('fav-empty').innerText.trim()].join('|'));
+  await klar(p);
+  await p.waitForTimeout(50);
+  const svart = await p.evaluate(() => document.getElementById('fav-empty').innerText.trim());
+  log('før serveren har svart, sier vinduet at det henter', venter === 'true|Henter favorittene …' && /^Du har ingen favoritter ennå/.test(svart), venter + ' → ' + svart);
+  await p.goto(BASE + '/?mock=1');
+  await klar(p);
   await merk(p, Array.from({ length: 11 }, (_, i) => ['card', id(300 + i)]));
   await apne(p);
   await p.waitForTimeout(150);
@@ -427,6 +454,60 @@ async function resten() {
   await synket(p);
   const db = await favDb(p, ID.A);
   log('… og kommer fram til serveren', db[0] === 'group:' + ID.G2 && !db.includes('card:' + id(305)) && db.length === 11, db.length);
+
+  /* Klienten FINNER IKKE objektet: skjult, aldri slått av eller fjernet. Svaret
+     fra serveren har favorittene, men mangler listene, gjennom hele synken. */
+  await p.addInitScript(() => {
+    let ekte;
+    Object.defineProperty(window, 'HK_MOCK', { configurable: true, get: () => ekte, set: (v) => {
+      const lag = v.createClient;
+      v.createClient = () => {
+        const c = lag(), rpc = c.rpc.bind(c);
+        c.rpc = (navn, a) => (navn !== 'get_my_doc' || !window.__utenLister ? rpc(navn, a)
+          : rpc(navn, a).then((r) => { window.__ufullstendig = (window.__ufullstendig || 0) + 1; return Object.assign({}, r, { data: Object.assign({}, r.data, { cards: [], items: [] }) }); }));
+        return c;
+      };
+      ekte = v;
+    } });
+  });
+  await p.goto(BASE + '/?mock=1');
+  await klar(p);
+  await synket(p);
+  const favRader = () => p.evaluate(() => [window.__huskis.state.favorites, JSON.parse(localStorage.getItem('hk-mock-db')).favorites]
+    .map((l) => JSON.stringify(l.map((f) => [f.id, f.active, f.pos, f.ts]).sort())).join('|'));
+  const helt = (await vis(p)).join(), radene = await favRader();
+  await p.evaluate(() => { window.__utenLister = true; return window.__huskis.cloudCycle(); });
+  await p.waitForFunction(() => window.__huskis.shownFavorites().length === 1, null, { timeout: 9000 }).catch(() => {});
+  await apne(p);                       // også mens vinduet tegnes
+  await p.evaluate(() => { window.__huskis.save(); window.__ufullstendig = 0; });
+  await p.waitForFunction(() => window.__ufullstendig >= 2, null, { timeout: 15000 });   // to hele runder til
+  await synket(p);
+  const mens = (await rader(p)).length;
+  log('mangler objektet her, skjules favoritten bare — raden er urørt her og på serveren', mens === 1 && await favRader() === radene, mens);
+  await lukk(p);
+  await p.evaluate(() => { window.__utenLister = false; return window.__huskis.cloudCycle(); });
+  await p.waitForFunction(() => window.__huskis.shownFavorites().length > 1, null, { timeout: 9000 }).catch(() => {});
+  log('… og alle er tilbake på plassen når objektene kommer', (await vis(p)).join() === helt && await favRader() === radene);
+
+  /* Avslag på en ny favoritt (`dropDeadFavorite`): bare et endelig nei til et
+     objekt som heller ikke finnes her, fjerner raden. */
+  const avslag = await p.evaluate(({ finnes, borte }) => {
+    const H = window.__huskis, ut = {};
+    const prøv = (navn, favId, code) => {
+      H.state.favorites = H.state.favorites.filter((f) => f.id !== favId);
+      H.state.favorites.push({ id: favId, active: true, ts: 1, org: 'x', pos: 99, posTs: 1, posOrg: 'x' });
+      ut[navn] = [H.dropDeadFavorite(favId, code && { code }), H.state.favorites.some((f) => f.id === favId)].join();
+      H.state.favorites = H.state.favorites.filter((f) => f.id !== favId);
+    };
+    const kopi = H.state.favorites;
+    for (const c of ['40P01', '40001', '57014', '', '42501', '23503', '23514']) prøv('borte ' + c, 'card:' + borte, c);
+    for (const c of ['42501', '23503', '23514']) prøv('finnes ' + c, 'card:' + finnes, c);
+    H.state.favorites = kopi;
+    return ut;
+  }, { finnes: ID.C2, borte: id(777) });
+  const nei = 'false,true', ja = 'true,false';
+  log('en forbigående feil fjerner aldri en ny favoritt', ['40P01', '40001', '57014', ''].every((c) => avslag['borte ' + c] === nei), JSON.stringify(avslag));
+  log('et endelig avslag fjerner den bare når objektet ikke finnes her', ['42501', '23503', '23514'].every((c) => avslag['borte ' + c] === ja && avslag['finnes ' + c] === nei));
 
   /* 10: Bo */
   const q = await ctx.newPage();

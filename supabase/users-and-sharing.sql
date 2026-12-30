@@ -9011,9 +9011,10 @@ create trigger notes_recipe_links after update of project_id, folder_id on publi
 --
 --    KAPPLØPET mellom dem avgjøres av én rådgivende lås: den som slår på holder
 --    den delt, den som rydder etter tapt tilgang tar den eksklusivt helt sist i
---    transaksjonen. Rekkefølgen er alltid «målraden først, så favorittlåsen», og
---    den som slår på flere i én transaksjon gjør det FØR den endrer rekkefølgen
---    på andre — ellers kan de to vente på hverandre.
+--    transaksjonen. Rekkefølgen er alltid «målraden, favorittlåsen, favoritt-
+--    raden». Den som alt HOLDER en favorittrad, venter derfor aldri på de to
+--    andre: å slå på en rad som finnes, prøver låsen og sier fra (40001) i
+--    stedet, og er målet slettet, har oppryddingen ingenting å vente for.
 -- ------------------------------------------------------------
 
 create or replace function public.favorites_access_lock(p_exclusive boolean)
@@ -9069,15 +9070,23 @@ begin
     if old.active or not new.active then return new; end if;
   end if;
   if public.in_privileged_op() then return new; end if;
-  case public.favorite_target_type(new)
-    when 'universe'     then perform 1 from public.universes     where id = v_id for key share;
-    when 'group'        then perform 1 from public.groups        where id = v_id for key share;
-    when 'card'         then perform 1 from public.cards         where id = v_id for key share;
-    when 'note_project' then perform 1 from public.note_projects where id = v_id for key share;
-    when 'note_folder'  then perform 1 from public.note_folders  where id = v_id for key share;
-    else                     perform 1 from public.notes         where id = v_id for key share;
-  end case;
-  perform public.favorites_access_lock(false);
+  if tg_op = 'UPDATE' then
+    -- Raden er låst alt: vent ikke på noe (se over). Målraden trengs ikke — en
+    -- sletting av målet må uansett forbi denne raden.
+    if not pg_try_advisory_xact_lock_shared(hashtextextended('huskis:favorites-access', 0)) then
+      raise exception 'tilgangen endres akkurat nå — prøv igjen' using errcode = '40001';
+    end if;
+  else
+    case public.favorite_target_type(new)
+      when 'universe'     then perform 1 from public.universes     where id = v_id for key share;
+      when 'group'        then perform 1 from public.groups        where id = v_id for key share;
+      when 'card'         then perform 1 from public.cards         where id = v_id for key share;
+      when 'note_project' then perform 1 from public.note_projects where id = v_id for key share;
+      when 'note_folder'  then perform 1 from public.note_folders  where id = v_id for key share;
+      else                     perform 1 from public.notes         where id = v_id for key share;
+    end case;
+    perform public.favorites_access_lock(false);
+  end if;
   -- Ett svar for «finnes ikke», «ikke din» og «feil type»: ingen av dem røpes.
   if not public.can_favorite(public.favorite_target_type(new), v_id, new.user_id) then
     raise exception 'objektet kan ikke være en favoritt' using errcode = '42501';
@@ -9095,7 +9104,19 @@ create or replace function public.favorites_sweep(p_type text, p_id uuid, p_user
 returns void language plpgsql security definer set search_path = public as $$
 declare now_ms bigint := (extract(epoch from clock_timestamp()) * 1000)::bigint;
 begin
-  if p_id is null then return; end if;
+  -- Er objektet eller brukeren slettet, har kaskaden tatt favorittene (og alt
+  -- som ble løsnet fra objektet, har sin egen utløser).
+  if (not case p_type
+       when 'universe'     then exists (select 1 from public.universes     where id = p_id)
+       when 'group'        then exists (select 1 from public.groups        where id = p_id)
+       when 'card'         then exists (select 1 from public.cards         where id = p_id)
+       when 'note_project' then exists (select 1 from public.note_projects where id = p_id)
+       when 'note_folder'  then exists (select 1 from public.note_folders  where id = p_id)
+       when 'note'         then exists (select 1 from public.notes         where id = p_id)
+       else false end
+     or (p_user is not null and not exists (select 1 from public.profiles where id = p_user))) then
+    return;
+  end if;
   perform public.favorites_access_lock(true);
   update public.favorites f
      set active = false, ts = greatest(now_ms, f.ts + 1), org = 'server'
@@ -11207,6 +11228,8 @@ end $$;
 -- ------------------------------------------------------------
 -- 13. REALTIME — legg tabellene i supabase_realtime-publikasjonen.
 --     Hoppes over utenfor Supabase (ingen slik publikasjon).
+--     `favorites` skal ALDRI med: realtime kan ikke håndheve RLS på DELETE og
+--     sender primærnøkkelen (hvem og hva) til alle som lytter på tabellen.
 -- ------------------------------------------------------------
 
 do $$
@@ -11215,7 +11238,7 @@ begin
   if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
     foreach t in array array['universes', 'groups', 'cards', 'items', 'ideas',
                              'note_projects', 'note_folders', 'notes',
-                             'note_updates', 'object_links', 'favorites',
+                             'note_updates', 'object_links',
                              'memberships', 'share_invites'] loop
       if not exists (
         select 1 from pg_publication_tables

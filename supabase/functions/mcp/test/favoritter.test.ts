@@ -142,9 +142,11 @@ Deno.test('favoritter: avgrensningen — ingenting utenfor synes, og rekkefølge
   }
 
   const andre = async () => (await alle(u)).filter((i: string) => i === x || i === y).join();
-  for (const position of ['end', 'start', 1, { before: a }, { after: b }]) {
+  // Tallet er plassen blant dem tilkoblingen SER, ikke i hele rekken.
+  for (const [position, ventet] of [['end', 'A,B,D'], ['start', 'D,A,B'], [1, 'A,D,B'], [2, 'A,B,D'], [0, 'D,A,B'], [{ before: a }, 'D,A,B'], [{ after: b }, 'A,B,D']] as const) {
     const r = await endre(smal.access, { op: 'move', target_id: d, position });
     assert(!r.isError && !json(r).includes('Hemmelig'), json(r));
+    eq(await navn(smal.access), ventet, 'plassen etter ' + json(position));
     eq(await andre(), [x, y].join(), 'de skjultes innbyrdes rekkefølge etter ' + json(position));
   }
   // Like posisjoner: hele rekken telles opp på nytt, de skjulte i samme orden,
@@ -154,6 +156,8 @@ Deno.test('favoritter: avgrensningen — ingenting utenfor synes, og rekkefølge
   const flytt = await endre(smal.access, { op: 'move', target_id: d, position: { before: a } });
   assert(!flytt.isError, json(flytt));
   eq(json((await alle(u)).filter((i: string) => i !== d)), json(lik.filter((i: string) => i !== d)), 'alle andre i samme orden');
+  const [logg] = await sql`select objects from public.mcp_activity where id = ${flytt.activity_id}`;
+  eq(json(logg.objects.map((o: any) => o.id)), json([d]), 'loggen nevner bare det som ble bedt om');
   const ang = await tool(smal.access, 'undo_agent_action', { activity_id: flytt.activity_id });
   eq(json([ang.undone, ang.remaining, ang.conflicts]), json([1, 0, []]), 'svaret teller bare det ene');
   eq(json(await alle(u)), json(lik), 'og rekken er tilbake');
@@ -232,6 +236,29 @@ Deno.test('favoritter: angring og opprydding etter tapt tilgang låser ikke hver
   const r = await angring;
   eq(r.undone, 1, json(r));
   eq(await navn(c.access), 'A,B', 'angret etter at oppryddingen var ferdig');
+});
+
+Deno.test('favoritter: eieren sletter området mens et medlem endrer favorittene sine — ingen vranglås', opts, async () => {
+  const { u, area, liste, lag } = await oppsett('fav-slett');
+  const annet = await lag('area', 'Består'), mappe = await lag('folder', 'M', annet);
+  const [a, b] = [await liste('A'), await liste('B', mappe)];
+  const annen = await user('fav-slett-b');
+  for (const id of [area, annet]) await sql`insert into public.memberships (universe_id, user_id, role) values (${id}, ${annen}, 'member')`;
+  const c = await connect(annen, ['read', 'shared', 'favorites']);
+  await endre(c.access, { op: 'add', target_id: a });
+  let kall!: Promise<any>;
+  await asUser(u, async (t: any) => {
+    await t`delete from public.universes where id = ${area}`;
+    kall = endre(c.access, { op: 'add', target_id: b });
+    for (let i = 0; i < 40; i++) {
+      const [w] = await sql`select count(*)::int as n from pg_locks where not granted`;
+      if (w.n) break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  });
+  const r = await kall;
+  assert(!r.isError, json(r));
+  eq(json(await alle(annen)), json([b]), 'den ene er borte, den andre lagt til');
 });
 
 Deno.test('favoritter: plasseringen teller opp på nytt når det ikke er plass mellom naboene', opts, () => {

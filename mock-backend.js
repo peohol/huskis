@@ -4509,6 +4509,8 @@
               if (table !== 'favorites') throw new Error('mocken kan bare upserte favoritter');
               return transact(function (db) {
                 var row = db.favorites.find(function (f) { return f.user_id === u.id && f.id === payload.id; });
+                // Vakten for nye rader kjører før konflikten avgjøres, også på en avslått rad.
+                if (row && !canFavorite(db, favTargetOf(row), u.id)) return { data: null, error: { code: '42501', message: 'objektet kan ikke være en favoritt' } };
                 return favoriteWrite(db, u.id, row, clone(payload));
               });
             });

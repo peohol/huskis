@@ -81,7 +81,13 @@ for (const t of tabeller) {
 const rtMatch = app.match(/\[([^\]]*)\]\.forEach\(\(t\) => \{\s*cloudChan\.on\('postgres_changes'/);
 check('fant realtime-tabellisten i app.js', !!rtMatch);
 const rtTabeller = rtMatch ? [...rtMatch[1].matchAll(/'([a-z_]+)'/g)].map((m) => m[1]) : [];
-check('realtime-listen har tolv tabeller', rtTabeller.length === 12, rtTabeller.join(', '));
+check('realtime-listen har elleve tabeller', rtTabeller.length === 11, rtTabeller.join(', '));
+/* Realtime håndhever ikke RLS på DELETE og sender primærnøkkelen til alle som
+   lytter. Favorittens nøkkel er (bruker, objekt), så den skal verken abonneres
+   på eller publiseres (docs/favoritter.md). */
+const publisert = (sql.match(/pubname = 'supabase_realtime'\) then\s*foreach t in array array\[([^\]]*)\]/) || [])[1] || '';
+check('favorittene er utenfor realtime, i klienten og i publikasjonen',
+  /'note_updates'/.test(publisert) && !/'favorites'/.test(publisert) && !rtTabeller.includes('favorites'), publisert.replace(/\s+/g, ' '));
 
 const rtSeksjon = smoke.slice(smoke.indexOf('8. Realtime-publikasjon'),
                               smoke.indexOf('9. Virker det?'));

@@ -95,16 +95,30 @@ manglende mål betyr bare «vis den ikke nå».
 koster ingen favoritt. De skriver `active = false` med `org = 'server'`.
 
 **Låserekkefølgen** er målraden, så `favorites_access_lock` (delt når noe slås
-på, eksklusiv når det ryddes), så favorittradene. Den som slår på flere i én
-transaksjon, gjør det før den endrer rekkefølgen på andre. En ny vei til endret
+på, eksklusiv når det ryddes), så favorittradene. Den som alt holder en
+favorittrad, venter aldri på de to andre: å slå på en rad som finnes, prøver
+låsen og svarer `40001` («prøv igjen») om den er opptatt. Klienten skriver derfor
+en påslagning som en upsert, som tar låsene i rekkefølge, og MCP tar målene til
+alle brukerens favoritter før den låser radene. Er objektet eller brukeren
+slettet, har kaskaden gjort jobben, og oppryddingen tar ingen lås.
+Låsen er én for alle kontoer: en flytting kan ta tilgangen fra hvem som helst, og
+hvem som holder på å merke noe i det, kan ikke ses utenfra. Den holdes bare fra
+det siste skrittet i en transaksjon til den er ferdig (`move_group` med kopi:
+under kopieringen). En ny vei til endret
 lesetilgang må ende i `favorites_sweep`; `supabase/tests/test-favorites.sql` og
 `test-favorites-race.sh` vokter begge deler.
 
 ## Synk og samtidighet
 
 Favorittene går gjennom den vanlige motoren ([`accounts.md`](accounts.md)): lokal
-lagring per konto, operasjonskø, treveis fletting, realtime og lagringsstatus.
-Alt virker uten nett og overlever omstart.
+lagring per konto, operasjonskø, treveis fletting og lagringsstatus. Alt virker
+uten nett og overlever omstart.
+
+**`favorites` er ikke i realtime, med vilje.** Supabase kan ikke håndheve RLS på
+DELETE og sender primærnøkkelen til alle som lytter på tabellen, og nøkkelen er
+hvem og hva. En endring på en annen enhet kommer derfor med pollet (hvert 5.
+sekund, og straks appen hentes fram). `tests/db-contract.test.js` og
+`smoke-test.sql` låser valget.
 
 | To enheter samtidig | Utfall |
 |---|---|
@@ -114,8 +128,9 @@ Alt virker uten nett og overlever omstart.
 | én fjerner, en gammel enhet kommer på nett | den blir fjernet |
 | begge flytter den samme raden | siste flytting gjelder |
 
-Avviser serveren en ny favoritt (tilgangen forsvant i mellomtiden), slås den av
-lokalt (`dropDeadFavorite`) i stedet for å prøves for alltid.
+Avviser serveren en ny favoritt for godt (tilgangen forsvant i mellomtiden) og
+objektet heller ikke finnes her, fjernes raden lokalt (`dropDeadFavorite`) i
+stedet for å prøves for alltid. En forbigående feil prøves alltid igjen.
 
 ## KI-assistenter
 

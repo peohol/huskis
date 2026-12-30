@@ -1186,7 +1186,7 @@
   // men den kan ikke nås.
   function focusablesIn(root) {
     return [].slice.call(root.querySelectorAll(FOCUSABLE))
-      .filter((el) => !el.closest('[hidden], [inert]') && el.offsetParent !== null);
+      .filter((el) => el.tabIndex >= 0 && !el.closest('[hidden], [inert]') && el.offsetParent !== null);
   }
   // Tegnes elementet? (`offsetParent` er alltid null for `position: fixed`.)
   const isRendered = (el) => el.getClientRects().length > 0;
@@ -12047,6 +12047,7 @@
   const favFilterClear = document.getElementById('fav-filter-clear');
   const favList = document.getElementById('fav-list');
   const favEmptyEl = document.getElementById('fav-empty');
+  const favEmptyText = favEmptyEl.querySelector('p');
   const favNoHitsEl = document.getElementById('fav-no-hits');
   const favCountEl = document.getElementById('fav-count');
   const favoritesOpen = () => !favoritesModal.hidden;
@@ -12086,6 +12087,8 @@
     rows.forEach((r) => favList.appendChild(favoriteRow(r, !q)));
     favList.hidden = !rows.length;
     favEmptyEl.hidden = !!all.length;
+    // «Ingen» er ikke sant før serveren har svart (en ny enhet).
+    favEmptyText.textContent = tr(!lastMy && syncStatus.snapshot().state !== 'offline' ? 'fav.loading' : 'fav.empty');
     favNoHitsEl.hidden = !(all.length && !rows.length);
     if (!favNoHitsEl.hidden) favNoHitsEl.textContent = tr('search.noHits', { q: quoted(favFilter.value.trim()) });
     applyFocusIntent();
@@ -12097,6 +12100,11 @@
     const li = document.createElement('li');
     li.className = 'search-result fav-row';
     li.dataset.id = r.favId;
+    // Raden er bare en rad: uten disse gjør dra-motoren den til en egen knapp.
+    li.tabIndex = -1;
+    li.setAttribute('role', 'listitem');
+    li.setAttribute('aria-roledescription', '');
+    li.setAttribute('aria-describedby', '');
     // I et filtrert utsnitt betyr «mellom disse to» ikke noe bestemt.
     if (!sortable) li.dataset.dndIgnore = '';
     const open = document.createElement('div');
@@ -30193,8 +30201,12 @@
     if (tombed) saveLocal();
     for (const o of upd) {
       try {
-        let q = client.from(TABLE[o.t]).update(updatePayload(o.t, o.row, o.base)).eq('id', o.row.id);
-        if (o.t === 'favorite') q = q.eq('user_id', uid);   // id-en er bare unik per konto
+        // En favoritt som slås PÅ, skrives som en ny: da tar serveren låsene i
+        // riktig rekkefølge (favorites_before_write). Ellers er id-en bare unik per konto.
+        let q = o.t === 'favorite' && o.row.active && !(o.base && o.base.active)
+          ? client.from(TABLE[o.t]).upsert(insertPayload(o.t, o.row, uid), { onConflict: 'user_id,id' })
+          : client.from(TABLE[o.t]).update(updatePayload(o.t, o.row, o.base)).eq('id', o.row.id);
+        if (o.t === 'favorite' && q.eq) q = q.eq('user_id', uid);
         if (o.ack) q = q.select('ts,org');   // hvilken versjon står nå? (ackRecipeWrite)
         const res = await q;
         if (o.t === 'favorite' && dropDeadFavorite(o.row.id, res && res.error)) continue;
@@ -30856,7 +30868,9 @@
          Vakten på toppen fanger bare runder som ikke har begynt; denne fanger
          den som allerede var i gang. Runden tas igjen når demoen er ferdig. */
       if (demoActive) return;
+      const first = !lastMy;
       lastMy = my;
+      if (first) refreshFavoritesModal();   // «Henter …» er ikke sant lenger
       // Et navnefelt som har mistet fokus uten å bli avsluttet, stopper ikke
       // ombyggingen under (`isBusyEditing`). Teksten må inn i `state` først.
       if (!isBusyEditing()) settleEdit();
@@ -31045,8 +31059,10 @@
     if (!client || !authUser) return;
     if (cloudChan) { try { client.removeChannel(cloudChan); } catch (e) {} cloudChan = null; }
     cloudChan = client.channel('hk-user-' + authUser.id);
+    // Favorittene står IKKE her: en slettehendelse ville røpet dem for andre
+    // (docs/favoritter.md). De kommer med pollet.
     ['universes', 'groups', 'cards', 'items', 'ideas',
-     'note_projects', 'note_folders', 'notes', 'object_links', 'favorites',
+     'note_projects', 'note_folders', 'notes', 'object_links',
      'memberships', 'share_invites'].forEach((t) => {
       cloudChan.on('postgres_changes', { event: '*', schema: 'public', table: t }, () => scheduleCloud(150));
     });
@@ -35351,7 +35367,7 @@
     addLink, removeLink, linksFor, linkCount, tombLinksTo, openLinksModal, closeLinksModal,
     commitAllPending,
     get searchScope() { return searchScope; }, setSearchScope,
-    setFavorite, moveFavorite, shownFavorites, favIdOf,
+    setFavorite, moveFavorite, shownFavorites, favIdOf, dropDeadFavorite,
     get favBoard() { return favBoard; },
     get notesCardBoard() { return notesCardBoard; },
     get notesNavCardBoard() { return notesNavCardBoard; },

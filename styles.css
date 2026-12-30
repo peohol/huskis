@@ -4740,7 +4740,7 @@ body.no-auth .corner-controls { display: none; }
 .fav-star .icon { font-size: 26px; }
 .fav-filter { position: relative; flex: 0 0 auto; }
 .fav-filter[hidden] { display: none; }
-.fav-filter .search-input { padding-right: 48px; }
+.fav-filter .search-input { width: 100%; min-width: 0; padding-right: 48px; }
 .fav-filter .icon-btn {
   position: absolute;
   right: 4px;

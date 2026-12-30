@@ -15,6 +15,11 @@
 #   5. Mappen flyttes til et annet eierskapsdomene (kopi) mens A merker en liste
 #      i den: ingen vranglås, og ingen favoritt på en liste som er borte.
 #   6. To enheter merker det samme samtidig: én rad, ingen feil.
+#   7. En avslått favoritt slås på med en vanlig oppdatering mens listen slettes:
+#      den som holder favorittraden, venter ikke på målraden. Ingen vranglås.
+#   8. … eller mens en opprydding holder favorittlåsen: beskjeden er «prøv igjen».
+#   9. Området slettes for godt mens noen holder favorittlåsen: slettingen har
+#      ingenting å rydde etter medlemmene og venter ikke.
 #
 # Kjøres av run-tests.sh. Autoritativt: docs/favoritter.md.
 # ============================================================
@@ -110,3 +115,35 @@ fikstur
 kappløp 6 "$B" "$(merk "$B" "$K" b1)" "$B" "$(merk "$B" "$K" b2)"
 [ "$(på "$B" "$K")" = 1 ] || feil "6: ventet nøyaktig én rad"
 ok "6: to enheter merket det samme samtidig — én rad"
+
+PAA_IGJEN="update public.favorites set active = true, ts = ts + 900000, org = 'b2' where user_id = '$B' and card_id = '$K'"
+avslaatt() { fikstur; som "$B" 0 "$(merk "$B" "$K" b)" >/dev/null; som "$B" 0 "update public.favorites set active = false, ts = ts + 1000 where user_id = '$B'" >/dev/null; }
+
+avslaatt
+som "$A" 0 "select 1 from public.cards where id = '$K' for update; select pg_sleep(0.8); delete from public.cards where id = '$K'" > "$UT/1.out" 2>&1 & p1=$!
+sleep 0.3
+som "$B" 1 "$PAA_IGJEN" > "$UT/2.out" 2>&1 || feil "7: påslagingen feilet"
+wait "$p1" || feil "7: slettingen feilet"
+ok "7: slått på igjen mens listen ble slettet — begge fullførte, ingen vranglås"
+
+avslaatt
+$PSQL > "$UT/1.out" 2>&1 <<SQL & p1=$!
+begin; select public.favorites_access_lock(true); select pg_sleep(1.2);
+update public.favorites set org = org where user_id = '$B'; commit;
+SQL
+sleep 0.4
+if som "$B" 0 "$PAA_IGJEN" > "$UT/2.out" 2>&1; then feil "8: påslagingen skulle bedt om et nytt forsøk"; fi
+grep -q 'prøv igjen' "$UT/2.out" || feil "8: påslagingen feilet av en annen grunn"
+wait "$p1" || feil "8: oppryddingen feilet"
+som "$B" 0 "$PAA_IGJEN" >/dev/null
+[ "$(på "$B" "$K")" = 1 ] || feil "8: det nye forsøket skulle lyktes"
+ok "8: slått på igjen under en opprydding — nytt forsøk, ingen vranglås"
+
+fikstur
+som "$B" 0 "$(merk "$B" "$K" b)" >/dev/null
+$PSQL -c "begin; select public.favorites_access_lock(false); select pg_sleep(1.2); commit" > "$UT/1.out" 2>&1 & p1=$!
+sleep 0.4
+som "$A" 0 "set local lock_timeout = '300ms'; delete from public.universes where id = '$U'" > "$UT/2.out" 2>&1 || feil "9: slettingen ventet på favorittlåsen"
+wait "$p1"
+[ "$(på "$B" "$K")" = 0 ] || feil "9: favoritt på en slettet liste"
+ok "9: området slettet mens noen holdt favorittlåsen — ingen venting"

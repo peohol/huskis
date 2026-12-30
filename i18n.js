@@ -608,6 +608,7 @@
     'fav.restored':         ['Favoritten er tilbake på plassen sin', 'The favorite is back in its place'],
     'fav.filterPlaceholder': ['Søk i favorittene', 'Search favorites'],
     'fav.filterClear':      ['Tøm søkefeltet', 'Clear the search field'],
+    'fav.loading':          ['Henter favorittene …', 'Loading favorites …'],
     'fav.empty':            ['Du har ingen favoritter ennå. Åpne menyen på et objekt og velg «Legg til i favoritter».',
                              'You have no favorites yet. Open the menu on an item and choose “Add to favorites”.'],
 

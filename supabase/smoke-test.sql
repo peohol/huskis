@@ -990,7 +990,7 @@ begin
   foreach t in array array[
     'universes', 'groups', 'cards', 'items', 'ideas',
     'note_projects', 'note_folders', 'notes', 'note_updates', 'object_links',
-    'favorites', 'memberships', 'share_invites'
+    'memberships', 'share_invites'
   ] loop
     select count(*) into n from pg_publication_tables
      where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t;
@@ -998,6 +998,11 @@ begin
       feil := array_append(feil, 'public.' || t || ' er ikke med i supabase_realtime');
     end if;
   end loop;
+  -- Slettehendelser går til alle som lytter, med primærnøkkelen (docs/favoritter.md).
+  if exists (select 1 from pg_publication_tables
+              where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'favorites') then
+    feil := array_append(feil, 'public.favorites ligger i supabase_realtime (røper hvem som har hvilken favoritt)');
+  end if;
   if array_length(feil, 1) > 0 then
     perform set_config('huskis.smoke_feil',
       current_setting('huskis.smoke_feil', true) || array_to_string(feil, E'\n') || E'\n', false);

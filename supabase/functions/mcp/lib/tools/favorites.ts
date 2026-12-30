@@ -66,9 +66,14 @@ export async function lockTargets(t: Sql, targets: { table: Table; id: string }[
   await t`select public.favorites_access_lock(false)`;
 }
 
-/** Brukerens favoritter, låst og ferske. */
+/**
+ * Brukerens favoritter, låst og ferske. Alle radene låses (rekken kan bli telt
+ * opp på nytt), så målene til ALLE tas først: ellers kunne vi holdt
+ * favorittlåsen og ventet på en rad som slettes sammen med objektet sitt.
+ */
 async function lockFavorites(ctx: Ctx, targets: Obj[]): Promise<Fav[]> {
-  await ctx.system(() => lockTargets(ctx.t, targets));
+  const ids: Row[] = await ctx.t`select id from public.favorites where user_id = ${ctx.uid}`;
+  await ctx.system(() => lockTargets(ctx.t, [...targets, ...ids.map((r) => ({ table: tableOf(r.id), id: targetId(r.id) }))]));
   const rows: Row[] = await ctx.t`select * from public.favorites where user_id = ${ctx.uid} order by id for update`;
   return rows.map(favOf);
 }
