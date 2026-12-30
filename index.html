@@ -166,6 +166,15 @@
       <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" fill="#6fa8e0"></circle><path d="M15.2 15.2 20 20"></path></svg>
     </button>
 
+    <!-- Favoritter: åpner favorittvinduet (kontoens egne snarveier). Ingen
+         badge: et antall her er ikke noe man skal gjøre noe med.
+         Se docs/favoritter.md. -->
+    <button class="corner-btn favorites-btn" id="favorites-btn" type="button"
+            data-i18n-title="fav.title" data-i18n-aria-label="fav.open"
+            aria-haspopup="dialog">
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.4 14.6 8.9 20.6 9.7 16.2 13.9 17.3 19.9 12 17 6.7 19.9 7.8 13.9 3.4 9.7 9.4 8.9Z" fill="#f2b52c"></path></svg>
+    </button>
+
     <!-- Idéer: åpner idémodalen (kontoens egen hurtigblokk — den samme
          listen uansett hvilket område/mappe man står i). Se docs/ideer.md. -->
     <button class="corner-btn ideas-btn" id="ideas-btn" type="button"
@@ -193,7 +202,7 @@
     <!-- HOVEDFANENE: Lister ↔ Notater, ÉN segmentert kontroll (modusbryter)
          sentrert på panelets egen ØVERSTE linje — over alt annet, også over
          toppkontrollene, som skyves ned like mye (--main-tabs-h, syncTopChrome).
-         Toppkontrollene (varsler, kalender, søk, idéer, drakt, konto) tilhører
+         Toppkontrollene (varsler, kalender, søk, favoritter, idéer, innstillinger) tilhører
          hele appen og dupliseres ikke per fane. Visuelt er den én bryter;
          semantisk er den fortsatt en tablist med to tab-er.
          Se docs/notater-plan.md og docs/menus.md. -->
@@ -790,7 +799,7 @@
 
   <!-- Søkemodal: globalt søk over alle levende områder, mapper, lister,
        kategorier og listepunkter man har tilgang til. Feltet er en combobox
-       over resultatlisten (`role="listbox"`), så piltastene flytter det aktive
+       over resultatlisten (`role="grid"`), så piltastene flytter det aktive
        treffet uten at fokus forlater feltet. Lukkes FØR nav-modalen i stigen
        (`closeTopLayer`), men er aldri åpen samtidig med den: et områdetreff
        lukker søket og åpner nav-modalen. Se docs/sok-og-navigering.md. -->
@@ -807,7 +816,7 @@
         <input class="field search-input" id="search-input" type="text"
                autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"
                role="combobox" aria-expanded="false" aria-controls="search-results"
-               aria-autocomplete="list"
+               aria-haspopup="grid" aria-autocomplete="list"
                data-i18n-placeholder="search.placeholder" data-i18n-aria-label="search.inputLabel">
         <!-- Scopevalget: ÉN segmentert kontroll, som hovedbryteren øverst.
              Søket er fortsatt én global funksjon — dette er et filter over den
@@ -825,12 +834,44 @@
         <!-- Tomt felt gir ingen resultatdump — bare en linje som sier hva som skjer. -->
         <p class="search-note" id="search-hint" data-i18n="search.hint.all">Søket dekker alt du har tilgang til — i Lister, Notater og Oppskrifter.</p>
         <p class="search-note" id="search-empty" hidden></p>
-        <ul class="search-results" id="search-results" role="listbox"
+        <ul class="search-results" id="search-results" role="grid"
             data-i18n-aria-label="search.resultsLabel"></ul>
         <p class="search-note search-more" id="search-more" hidden></p>
-        <!-- Antall treff leses opp; selve listen har `role="listbox"` og sier
+        <!-- Antall treff leses opp; selve listen har `role="grid"` og sier
              det aktive treffet gjennom aria-activedescendant. -->
         <p class="visually-hidden" id="search-count" role="status" aria-live="polite"></p>
+      </div>
+    </div>
+  </div>
+
+  <!-- FAVORITTVINDUET: søkemodalens skall og rader, med stjernen til høyre.
+       Rekkefølgen er brukerens egen. Filterfeltet vises først når lista er lang
+       (`renderFavorites`), og tar aldri fokus selv. Se docs/favoritter.md. -->
+  <div class="modal-overlay" id="favorites-modal" hidden>
+    <div class="modal search-modal" role="dialog" aria-modal="true" aria-labelledby="favorites-modal-title">
+      <header class="modal-head">
+        <h2 id="favorites-modal-title">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.4 14.6 8.9 20.6 9.7 16.2 13.9 17.3 19.9 12 17 6.7 19.9 7.8 13.9 3.4 9.7 9.4 8.9Z" fill="#f2b52c"></path></svg>
+          <span data-i18n="fav.title">Favoritter</span>
+        </h2>
+        <button class="icon-btn" id="favorites-close" type="button" data-i18n-title="common.close" data-i18n-aria-label="common.close"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 6.5 17.5 17.5"></path><path d="M17.5 6.5 6.5 17.5"></path></svg></button>
+      </header>
+      <div class="modal-body search-body">
+        <div class="fav-filter" id="fav-filter-wrap" hidden>
+          <input class="field search-input" id="fav-filter" type="text"
+                 autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"
+                 aria-controls="fav-list"
+                 data-i18n-placeholder="fav.filterPlaceholder" data-i18n-aria-label="fav.filterPlaceholder">
+          <button class="icon-btn" id="fav-filter-clear" type="button" hidden
+                  data-i18n-title="fav.filterClear" data-i18n-aria-label="fav.filterClear"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 6.5 17.5 17.5"></path><path d="M17.5 6.5 6.5 17.5"></path></svg></button>
+        </div>
+        <ul class="search-results" id="fav-list" role="list" data-i18n-aria-label="fav.title"></ul>
+        <p class="search-note" id="fav-no-hits" hidden></p>
+        <div class="fav-empty" id="fav-empty" hidden>
+          <span class="fav-empty-icon" id="fav-empty-icon" aria-hidden="true"></span>
+          <p></p>
+        </div>
+        <p class="visually-hidden" id="fav-count" role="status" aria-live="polite"></p>
       </div>
     </div>
   </div>

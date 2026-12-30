@@ -6,7 +6,7 @@
   Gruppen erstattet to knapper som hver hadde sin egen `right:`-utregning.
   Poenget med denne fila er å låse at den TÅLER FLERE: kalender-, varsel- og
   idéknappen kom til uten en eneste ny utregning, og gruppen er fortsatt
-  nøyaktig to rader under 560 px — en sjette knapp koster ikke board-et høyde.
+  nøyaktig to rader under 560 px — seks knapper fyller begge.
 
   Dekker:
      1. Gruppen finnes, og knappene ligger i rekkefølgen varsler → kalender →
@@ -215,7 +215,7 @@ async function run(label, viewport, mobile) {
   const g = await geo(p);
   const ids = g.kids.map((k) => k.id);
   log(label + ' 1a: gruppen holder varsler, kalender, søk, idéer og innstillinger i den rekkefølgen',
-    JSON.stringify(ids) === JSON.stringify(['notif-btn', 'events-btn', 'search-btn', 'ideas-btn', 'account-btn']),
+    JSON.stringify(ids) === JSON.stringify(['notif-btn', 'events-btn', 'search-btn', 'favorites-btn', 'ideas-btn', 'account-btn']),
     JSON.stringify(ids));
   const rader0 = radvis(g.kids);
   log(label + ' 1b: kontoknappen ligger ytterst til høyre i sin rad',
@@ -226,12 +226,12 @@ async function run(label, viewport, mobile) {
     g.kids.every((k) => nær(k.w, g.kontrollH) && nær(k.h, g.kontrollH)),
     JSON.stringify(g.kids.map((k) => k.w + 'x' + k.h)) + ' vs ' + g.kontrollH);
   /* Oppsettet er ULIKT i de to bredene, med vilje: på bred skjerm står alle
-     fem på én linje, på smal deles gruppen i to rader. Delingen gjøres av
+     seks på én linje, på smal deles gruppen i to rader. Delingen gjøres av
      `wrap-reverse`, ikke av `order`: flex fyller den første linjen med de tre
      første i DOM-en, og `wrap-reverse` legger den SISTE linjen øverst. */
   const forventet = mobile
-    ? [['ideas-btn', 'account-btn'], ['notif-btn', 'events-btn', 'search-btn']]
-    : [['notif-btn', 'events-btn', 'search-btn', 'ideas-btn', 'account-btn']];
+    ? [['favorites-btn', 'ideas-btn', 'account-btn'], ['notif-btn', 'events-btn', 'search-btn']]
+    : [['notif-btn', 'events-btn', 'search-btn', 'favorites-btn', 'ideas-btn', 'account-btn']];
   log(label + ' 2b: knappene står i forventet rad-oppsett',
     JSON.stringify(rader0.map((rad) => rad.map((k) => k.id))) === JSON.stringify(forventet),
     JSON.stringify(rader0.map((rad) => rad.map((k) => k.id))));

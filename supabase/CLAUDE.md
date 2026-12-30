@@ -30,6 +30,9 @@ kjøre parallelt. Hele rekkefølgen, inkludert feil/retry/rollback:
 - **Autorisasjon hører hjemme her.** Vurder RLS-policyer, `BEFORE UPDATE`-vakter,
   capability-funksjonene og RPC-ene som ett hele. En ny `security definer`-
   funksjon omgår RLS og må selv sjekke rettighetene.
+- **En ny vei til endret LESETILGANG** (flytting, roller) må ende i
+  `favorites_sweep`, ellers overlever en favoritt tilgangen den bygger på
+  ([`docs/favoritter.md`](../docs/favoritter.md)).
 - **Speil regelendringer i `mock-backend.js`** i samme endring — nettlesertestene
   kjører mot den, ikke mot ekte Supabase.
 - **DDL kjører mot en levende database** som klientene poller hvert 5. sekund.

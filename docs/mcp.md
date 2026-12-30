@@ -109,6 +109,10 @@ samtykket og endret under Innstillinger → KI-assistenter:
 | `delete` | legge i søppelkassen og gjenopprette |
 | `shared` | se og røre innhold andre eier eller som er delt med andre |
 | `reminders` | lese og sette brukerens personlige påminnelser, og angre egne påminnelsesendringer |
+| `favorites` | lese, legge til, fjerne og sortere brukerens personlige favoritter, og angre egne favorittendringer |
+
+En ny fullmakt gis aldri til tilkoblinger som finnes fra før: `perms` er det
+brukeren har godkjent, og endres bare av brukeren.
 
 Avgrensningen er «hele Huskis» eller en liste av områder, mapper, bokhyller,
 notatbøker, kokebøker, kapitler og/eller idéene. `mcp_scope_clean` avviser alt
@@ -145,6 +149,8 @@ fortsatt avgjør alt annet (låste områder, roller, tapt medlemskap).
 | `manage_links` | koblinger mellom notater og lister |
 | `get_reminders` | påminnelser (alle eller for ett objekt) med neste varsel, om det ringer, og leveringsstatus |
 | `manage_reminders` | sett, endre, utsett og fjern påminnelser på lister, kategorier og listepunkter |
+| `get_favorites` | favorittene i brukerens rekkefølge, eller om bestemte objekter er favoritter |
+| `manage_favorites` | legg til, fjern (ønsket tilstand, ikke av/på-bryter) og flytt favoritter |
 | `undo_agent_action` | angre en logget handling |
 | `update_preferences` | standardplasseringer (handleliste, gjøremålsliste, mappe, bokhylle, notatbok, kokebok, kapittel, idékategori) og tidssone |
 
@@ -262,6 +268,15 @@ veiledningen.
   vekkes ikke av en angring (`already_fired`). Klokkeslett går fra 00:00 til
   23:59; 24:00 avvises. Angring
   av påminnelser krever «påminnelser», ikke «redigere».
+- **Favoritter** (`lib/tools/favorites.ts`, [`favoritter.md`](favoritter.md))
+  skriver de samme radene som appen; databasens vakt avgjør hva som kan være
+  favoritt. En favoritt på noe tilkoblingen ikke ser, finnes ikke for den:
+  verken navn, plass eller antall røpes, og nummereringen har ingen hull.
+  Flyttes en favoritt, er den innbyrdes rekkefølgen mellom alle de andre
+  uendret, også dem utenfor avgrensningen. Må rekken telles opp på nytt fordi
+  det ikke er plass mellom to naboer, føres de usynlige radene som `aux` i
+  angredataene: de settes tilbake ved angring, men nevnes aldri i et svar.
+  Angring følger stempelregelen og krever «favoritter», ikke «redigere».
 - **Ingen skjulte kopier:** når noe slettes for godt (`mcp_forget_object`),
   forsvinner navnet og angredataene som nevner det. Det eneste innholdet
   angredataene kan holde, er en oppskrifts strukturerte innhold fra før en

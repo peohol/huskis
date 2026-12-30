@@ -1,7 +1,7 @@
 # Menyer: nestede menyer, objektmenyen, toppmenyen, navigasjonsmodalen, innstillingsmenyen
 
 Les denne når oppgaven berører objektmenyen, toppmenyen, toppkontrollene i
-hjørnet (søk, idéer, innstillinger), navigasjonsknappen/-modalen (områder og mapper)
+hjørnet (varsler, kalender, søk, favoritter, idéer, innstillinger), navigasjonsknappen/-modalen (områder og mapper)
 eller innstillingsmenyen — eller når du lager en ny undermeny. Selve søket og
 navigeringen til et objekt ligger i `docs/sok-og-navigering.md`.
 
@@ -146,13 +146,14 @@ knappene brukte, og feiler LUKKET — se `docs/rettigheter-og-deling.md`.
 | # | Rad | Gjelder | Gate |
 |---|---|---|---|
 | 1 | **Endre navn** | alle | `editContent` / `!frozen` |
-| 2 | **Ansvarlig** ▸ | liste, listepunkt, kategori i DELT mappe | mappen er delt |
-| 3 | **Tidsplan** ▸ | liste, listepunkt, kategori | — (feltene låses av `timeController`) |
-| 4 | **Flytt** ▸ | alle som kan omrokkeres | `canReorderObj` |
-| 5 | **Deling og medlemmer** | område, mappe | — (medlemslisten er åpen for alle med tilgang) |
-| 6 | **Lås / Åpne** (eller **Gjør/Fjern unntak**) | delt område, delt mappe | `manageLock` / `lockException` |
-| 7 | **Forlat …** | delt område, delt mappe | `leave` |
-| 8 | **Slett …** / **Løs opp …** | alle man kan fjerne | `delete` / `!frozen` |
+| 2 | **Legg til i favoritter** / **Fjern fra favoritter** | de ni typene i [`favoritter.md`](favoritter.md) | — (lesetilgang er nok) |
+| 3 | **Ansvarlig** ▸ | liste, listepunkt, kategori i DELT mappe | mappen er delt |
+| 4 | **Tidsplan** ▸ | liste, listepunkt, kategori | — (feltene låses av `timeController`) |
+| 5 | **Flytt** ▸ | alle som kan omrokkeres | `canReorderObj` |
+| 6 | **Deling og medlemmer** | område, mappe | — (medlemslisten er åpen for alle med tilgang) |
+| 7 | **Lås / Åpne** (eller **Gjør/Fjern unntak**) | delt område, delt mappe | `manageLock` / `lockException` |
+| 8 | **Forlat …** | delt område, delt mappe | `leave` |
+| 9 | **Slett …** / **Løs opp …** | alle man kan fjerne | `delete` / `!frozen` |
 
 **Hver rad er skilt fra naboen over seg med en hårfin linje** (`::before`, flat i
 endene selv om radene er avrundet). Det gjelder både handlinger og rader som
@@ -375,10 +376,11 @@ det finnes ingen `right:`-kjede å regne om:
 | 1 | **Varsler** (`.notif-btn`, `#notif-btn`) | varselmodalen — `docs/varsler.md` |
 | 2 | **Kalender** (`.events-btn`, `#events-btn`) | «Kommende hendelser» — `docs/kommende-hendelser.md` |
 | 3 | **Søk** (`.search-btn`, `#search-btn`) | søkemodalen — `docs/sok-og-navigering.md` |
-| 4 | **Idéer** (`.ideas-btn`, `#ideas-btn`) | idémodalen — `docs/ideer.md` |
-| 5 | **Innstillinger** (`.account-btn`, `#account-btn`, tannhjulet) | innstillingsmenyen |
+| 4 | **Favoritter** (`.favorites-btn`, `#favorites-btn`) | favorittvinduet — `docs/favoritter.md` |
+| 5 | **Idéer** (`.ideas-btn`, `#ideas-btn`) | idémodalen — `docs/ideer.md` |
+| 6 | **Innstillinger** (`.account-btn`, `#account-btn`, tannhjulet) | innstillingsmenyen |
 
-Alle fem bærer `.corner-btn`: samme flate-mønster som søppelkassene
+Alle seks bærer `.corner-btn`: samme flate-mønster som søppelkassene
 (halvgjennomsiktig hvit → hvit ved hover), samme høyde/radius som resten av
 kontrollene, samme fokusring. To av dem har en rød badge (`.menu-badge`):
 innstillingsknappen teller ventende invitasjoner (`#account-badge`), bjellen uleste
@@ -390,13 +392,12 @@ av innloggingsskjermens egen knapp (`#auth-theme-toggle-btn`, samme
 `.corner-btn`-flate og samme maling — bare inline i språkraden i stedet for
 fast i hjørnet).
 
-**Under 560 px deles gruppen i to rader:** idéer og innstillinger øverst, de tre
-øvrige (varsler, kalender, søk) under. Delingen gjøres av
+**Under 560 px deles gruppen i to rader à tre:** favoritter, idéer og
+innstillinger øverst, varsler, kalender og søk under. Delingen gjøres av
 `flex-wrap: wrap-reverse`, ikke av `order`: flex fyller den første linjen med de
 tre første i DOM-rekkefølgen, og `wrap-reverse` legger den SISTE linjen øverst.
-Regelen «en ny knapp legges FØRST i gruppen» holder dermed fortsatt, og gruppen
-er nøyaktig to rader enten den har fire, fem eller seks knapper — en ny knapp
-koster ikke board-et høyde. Et usynlig bruddelement ville kostet en ekstra flex-linje,
+Innstillingene står da i hjørnet i begge formatene. Begge radene er fulle: en
+sjuende knapp gir en tredje rad og koster board-et høyde. Et usynlig bruddelement ville kostet en ekstra flex-linje,
 altså nettopp den høyden.
 
 Gruppen bryter til **flere rader** mot høyre kant når raden ikke rekker
@@ -500,9 +501,9 @@ av). Én knapp til høyre: objektmenyen.
 
 ### Type-ikon og delt-merke foran navnet
 
-Både områdekortet og mapperaden innleder med **[type-ikon]([delt-ikon])Navn** —
+Både områdekortet og mapperaden innleder med **[type-ikon]([delt-ikon])([favorittstjerne])Navn** —
 `.kind-icon` (`ICONS.globe` / `ICONS.folder`) først, så `.share-badge` når
-objektet er delt, så navnet. Rekkefølgen ligger i malene; byggerne fyller bare
+objektet er delt, `.fav-mark` når det er favoritt, så navnet. Rekkefølgen ligger i malene; byggerne fyller bare
 ikonet. Breadcrumben i toppmenyen viser derimot bare navnene, uten ikoner
 (`docs/rettigheter-og-deling.md`).
 

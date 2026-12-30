@@ -756,6 +756,64 @@ create index if not exists object_links_card_idx     on public.object_links (car
 alter table public.object_links enable row level security;
 
 -- ------------------------------------------------------------
+-- 2d. FAVORITTER — public.favorites (docs/favoritter.md)
+--
+--    Brukerens egne snarveier: område, mappe, liste, bokhylle/kokebok,
+--    notatbok/kapittel og notat/oppskrift. Raden er en REFERANSE — den bærer
+--    verken navn, plassering eller innhold, og gir aldri tilgang i seg selv.
+--
+--    Som for koblingene er hver måltype sin egen fremmednøkkel (nøyaktig én er
+--    satt), så en permanent sletting av objektet tar favoritten i samme
+--    øyeblikk. `id` er AVLEDET av målet (`<type>:<uuid>`, håndhevet av
+--    sjekken) og nøkkelen er (user_id, id): to enheter som merker det samme
+--    objektet uten nett, skriver den SAMME raden. Dubletter kan ikke finnes.
+--
+--    Å FJERNE en favoritt er `active = false`, ikke en sletting: av/på er da
+--    et vanlig LWW-register (`ts`/`org`) som en gammel enhet ikke kan
+--    gjenopplive forbi, og rekkefølgen (`pos`/`pos_ts`/`pos_org`) er et EGET
+--    register, så en sortering og en fjerning på to enheter ikke spiser
+--    hverandre. Klienten har derfor ingen DELETE-rett.
+-- ------------------------------------------------------------
+
+create table if not exists public.favorites (
+  user_id         uuid not null references public.profiles (id) on delete cascade,
+  id              text not null,
+  universe_id     uuid references public.universes (id)     on delete cascade,
+  group_id        uuid references public.groups (id)        on delete cascade,
+  card_id         uuid references public.cards (id)         on delete cascade,
+  note_project_id uuid references public.note_projects (id) on delete cascade,
+  note_folder_id  uuid references public.note_folders (id)  on delete cascade,
+  note_id         uuid references public.notes (id)         on delete cascade,
+  active     boolean not null default true,
+  ts         bigint not null default 0,
+  org        text   not null default '',
+  pos        double precision not null default 0,
+  pos_ts     bigint not null default 0,
+  pos_org    text   not null default '',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  primary key (user_id, id),
+  constraint favorites_one_target check (
+    num_nonnulls(universe_id, group_id, card_id, note_project_id, note_folder_id, note_id) = 1),
+  constraint favorites_id_matches check (id = case
+    when universe_id is not null     then 'universe:' || universe_id::text
+    when group_id is not null        then 'group:' || group_id::text
+    when card_id is not null         then 'card:' || card_id::text
+    when note_project_id is not null then 'noteProject:' || note_project_id::text
+    when note_folder_id is not null  then 'noteFolder:' || note_folder_id::text
+    else 'note:' || note_id::text end)
+);
+
+create index if not exists favorites_universe_idx on public.favorites (universe_id) where universe_id is not null;
+create index if not exists favorites_group_idx    on public.favorites (group_id) where group_id is not null;
+create index if not exists favorites_card_idx     on public.favorites (card_id) where card_id is not null;
+create index if not exists favorites_np_idx       on public.favorites (note_project_id) where note_project_id is not null;
+create index if not exists favorites_nf_idx       on public.favorites (note_folder_id) where note_folder_id is not null;
+create index if not exists favorites_note_idx     on public.favorites (note_id) where note_id is not null;
+
+alter table public.favorites enable row level security;
+
+-- ------------------------------------------------------------
 -- 3. ROLLER/MEDLEMSKAP og INVITASJONER
 -- ------------------------------------------------------------
 
@@ -1635,6 +1693,9 @@ drop policy if exists note_versions_select on public.note_versions;
 drop policy if exists object_links_select on public.object_links;
 drop policy if exists object_links_insert on public.object_links;
 drop policy if exists object_links_delete on public.object_links;
+drop policy if exists favorites_select on public.favorites;
+drop policy if exists favorites_insert on public.favorites;
+drop policy if exists favorites_update on public.favorites;
 drop policy if exists memberships_select on public.memberships;
 drop policy if exists memberships_update on public.memberships;
 drop policy if exists memberships_delete on public.memberships;
@@ -3641,6 +3702,15 @@ create policy object_links_insert on public.object_links
 create policy object_links_delete on public.object_links
   for delete using (owner_id = (select auth.uid()));
 
+-- favorites: bare mine, i alle retninger. At målet er lesbart når raden slås
+-- PÅ, håndheves av skrivevakten (`favorites_before_write`), som også tar LWW-en.
+create policy favorites_select on public.favorites
+  for select using (user_id = (select auth.uid()));
+create policy favorites_insert on public.favorites
+  for insert with check (user_id = (select auth.uid()));
+create policy favorites_update on public.favorites
+  for update using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+
 -- memberships: egen rad (personlig posisjon, forlate) + eiere som administrerer
 -- medlemslisten. Opprettelse skjer KUN via SECURITY DEFINER-veiene (aksept av
 -- invitasjon, opprettelses-triggerne) — INSERT er ikke gitt til authenticated.
@@ -4966,6 +5036,8 @@ begin
   -- — de som står uten eier etter meg er allerede slettet i steg 2b, og resten
   -- overlever med en arvet oppretter (steg 3).
   delete from public.object_links where owner_id = uid;
+  -- Favorittene er like personlige som koblingene.
+  delete from public.favorites where user_id = uid;
   -- Varselhistorikken og preferansene er mine alene. Kaskaden fra auth.users
   -- ville tatt dem uansett; de står her fordi ryddingen skal være lesbar.
   delete from public.notifications where user_id = uid;
@@ -7719,6 +7791,19 @@ begin
   -- den. Fremmednøklene garanterer at målet ikke er SLETTET.
   my_links as (
     select l.* from public.object_links l where l.owner_id = uid
+  ),
+  -- Favorittene mine (docs/favoritter.md) — bare der målet er LESBART nå, så
+  -- en rad aldri røper et objekt jeg har mistet. Avslåtte rader er med: de
+  -- forteller de andre enhetene mine at favoritten er fjernet.
+  my_favorites as (
+    select f.* from public.favorites f
+     where f.user_id = uid
+       and (f.universe_id in (select id from my_universes)
+         or f.group_id in (select id from my_groups where not is_cat)
+         or f.card_id in (select id from my_cards)
+         or f.note_project_id in (select id from my_note_projects)
+         or f.note_folder_id in (select id from my_note_folders)
+         or f.note_id in (select id from my_notes))
   )
   select jsonb_build_object(
     -- `trash_retention`: kontoens frist for søppelkassene (seksjon 9g). Den
@@ -7834,6 +7919,9 @@ begin
                          else 'card' end,
         'listId', coalesce(l.universe_id, l.group_id, l.card_id),
         'ts', l.ts, 'org', l.org)) from my_links l), '[]'::jsonb),
+    'favorites', coalesce((select jsonb_agg(jsonb_build_object(
+        'id', f.id, 'active', f.active, 'ts', f.ts, 'org', f.org,
+        'pos', f.pos, 'posTs', f.pos_ts, 'posOrg', f.pos_org)) from my_favorites f), '[]'::jsonb),
     'invites_in', coalesce((select jsonb_agg(jsonb_build_object(
         'id', s.id,
         'type', public.invite_type(s),
@@ -8041,6 +8129,11 @@ begin
 
   -- ---- Ulikt eierskapsdomene: kopier-og-slett ----
   mode := 'copy';
+  -- Favorittlåsen eksklusivt fra starten (se favorites_before_write), etter at
+  -- radene som skal slettes er låst: ingen favoritt kan slås på i det gamle
+  -- treet mens det kopieres, og tilgangen til det nye står stille.
+  perform 1 from public.cards where group_id = p_group order by id for update;
+  perform public.favorites_access_lock(true);
   new_gid := gen_random_uuid();
   mapping := mapping || jsonb_build_object(p_group::text, new_gid::text);
 
@@ -8085,6 +8178,22 @@ begin
             src_item.start_at, src_item.due_at,
             now_ms, 'server', src_item.pos, now_ms, 'server');
   end loop;
+
+  -- Favorittene følger objektet over til den nye id-en, på samme plass, for
+  -- hver bruker som kan lese det der det nå ligger.
+  perform set_config('huskis.privileged_op', '1', true);
+  insert into public.favorites (user_id, id, group_id, active, ts, org, pos, pos_ts, pos_org)
+  select f.user_id, 'group:' || new_gid::text, new_gid, true,
+         greatest(now_ms, f.ts + 1), 'server', f.pos, f.pos_ts, f.pos_org
+    from public.favorites f
+   where f.active and f.group_id = p_group and public.can_read('group', new_gid, f.user_id);
+  insert into public.favorites (user_id, id, card_id, active, ts, org, pos, pos_ts, pos_org)
+  select f.user_id, 'card:' || (mapping ->> f.card_id::text), (mapping ->> f.card_id::text)::uuid, true,
+         greatest(now_ms, f.ts + 1), 'server', f.pos, f.pos_ts, f.pos_org
+    from public.favorites f
+    join public.cards c on c.id = f.card_id and c.group_id = p_group
+   where f.active and public.can_read('group', new_gid, f.user_id);
+  perform set_config('huskis.privileged_op', '', true);
 
   -- Det gamle treet slettes PERMANENT: kaskaden fjerner lister, listepunkter,
   -- roller og ventende invitasjoner, og AFTER DELETE-triggerne skriver gravstein
@@ -8891,6 +9000,201 @@ create trigger notes_recipe_links after update of project_id, folder_id on publi
   execute function public.recipe_links_after_move();
 
 -- ------------------------------------------------------------
+-- 9f-2. FAVORITTER — skrivevakt og tapt tilgang (docs/favoritter.md)
+--
+--    To regler, og begge gjelder uansett hvem som skriver (app, assistent, SQL):
+--      * en favoritt kan bare slås PÅ når målet er lesbart for brukeren og er
+--        et objekt man kan navigere til (en mappekategori er det ikke);
+--      * mister brukeren lesetilgangen — også fordi en FORELDER er flyttet
+--        eller en rolle er fjernet lenger opp — slås favoritten AV for godt.
+--        Ny tilgang senere gir ikke favoritten tilbake.
+--
+--    KAPPLØPET mellom dem avgjøres av én rådgivende lås: den som slår på holder
+--    den delt, den som rydder etter tapt tilgang tar den eksklusivt helt sist i
+--    transaksjonen. Rekkefølgen er alltid «målraden, favorittlåsen, favoritt-
+--    raden». Den som alt HOLDER en favorittrad, venter derfor aldri på de to
+--    andre: å slå på en rad som finnes, prøver låsen og sier fra (40001) i
+--    stedet, og er målet slettet, har oppryddingen ingenting å vente for.
+-- ------------------------------------------------------------
+
+create or replace function public.favorites_access_lock(p_exclusive boolean)
+returns void language plpgsql set search_path = public as $$
+begin
+  if p_exclusive then
+    perform pg_advisory_xact_lock(hashtextextended('huskis:favorites-access', 0));
+  else
+    perform pg_advisory_xact_lock_shared(hashtextextended('huskis:favorites-access', 0));
+  end if;
+end;
+$$;
+
+-- Kan brukeren ha dette som favoritt nå? (Typene er `can_read` sine.)
+create or replace function public.can_favorite(p_type text, p_id uuid, p_uid uuid)
+returns boolean language sql stable security definer set search_path = public as $$
+  select p_type in ('universe', 'group', 'card', 'note_project', 'note_folder', 'note')
+     and public.can_read(p_type, p_id, p_uid)
+     and not (p_type = 'group' and exists (select 1 from public.groups g where g.id = p_id and g.is_cat));
+$$;
+
+create or replace function public.favorite_target_type(f public.favorites)
+returns text language sql immutable set search_path = public as $$
+  select case when f.universe_id is not null then 'universe'
+              when f.group_id is not null then 'group'
+              when f.card_id is not null then 'card'
+              when f.note_project_id is not null then 'note_project'
+              when f.note_folder_id is not null then 'note_folder'
+              else 'note' end;
+$$;
+create or replace function public.favorite_target_id(f public.favorites)
+returns uuid language sql immutable set search_path = public as $$
+  select coalesce(f.universe_id, f.group_id, f.card_id, f.note_project_id, f.note_folder_id, f.note_id);
+$$;
+
+create or replace function public.favorites_before_write()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare v_id uuid := public.favorite_target_id(new);
+begin
+  if tg_op = 'UPDATE' then
+    if new.user_id is distinct from old.user_id or new.id is distinct from old.id
+       or v_id is distinct from public.favorite_target_id(old) then
+      raise exception 'en favoritt kan ikke peke på noe annet';
+    end if;
+    if not public.reg_newer(new.ts, new.org, old.ts, old.org) then
+      new.active := old.active; new.ts := old.ts; new.org := old.org;
+    end if;
+    if not public.reg_newer(new.pos_ts, new.pos_org, old.pos_ts, old.pos_org) then
+      new.pos := old.pos; new.pos_ts := old.pos_ts; new.pos_org := old.pos_org;
+    end if;
+    new.updated_at := now();
+    -- Å slå AV, eller å flytte en som alt er på, krever ingen ny kontroll.
+    if old.active or not new.active then return new; end if;
+  end if;
+  if public.in_privileged_op() then return new; end if;
+  if tg_op = 'UPDATE' then
+    -- Raden er låst alt: vent ikke på noe (se over). Målraden trengs ikke — en
+    -- sletting av målet må uansett forbi denne raden.
+    if not pg_try_advisory_xact_lock_shared(hashtextextended('huskis:favorites-access', 0)) then
+      raise exception 'tilgangen endres akkurat nå — prøv igjen' using errcode = '40001';
+    end if;
+  else
+    case public.favorite_target_type(new)
+      when 'universe'     then perform 1 from public.universes     where id = v_id for key share;
+      when 'group'        then perform 1 from public.groups        where id = v_id for key share;
+      when 'card'         then perform 1 from public.cards         where id = v_id for key share;
+      when 'note_project' then perform 1 from public.note_projects where id = v_id for key share;
+      when 'note_folder'  then perform 1 from public.note_folders  where id = v_id for key share;
+      else                     perform 1 from public.notes         where id = v_id for key share;
+    end case;
+    perform public.favorites_access_lock(false);
+  end if;
+  -- Ett svar for «finnes ikke», «ikke din» og «feil type»: ingen av dem røpes.
+  if not public.can_favorite(public.favorite_target_type(new), v_id, new.user_id) then
+    raise exception 'objektet kan ikke være en favoritt' using errcode = '42501';
+  end if;
+  return new;
+end;
+$$;
+drop trigger if exists favorites_guard on public.favorites;
+create trigger favorites_guard before insert or update on public.favorites
+  for each row execute function public.favorites_before_write();
+
+-- Slå av favorittene i undertreet til ett objekt der brukeren ikke lenger kan
+-- lese målet. `p_user` null = alle brukere (objektet er flyttet).
+create or replace function public.favorites_sweep(p_type text, p_id uuid, p_user uuid default null)
+returns void language plpgsql security definer set search_path = public as $$
+declare now_ms bigint := (extract(epoch from clock_timestamp()) * 1000)::bigint;
+begin
+  -- Er objektet eller brukeren slettet, har kaskaden tatt favorittene. Unntaket
+  -- er en notatbok: notatene lever videre, og LWW-vakten kan la dem peke på den
+  -- slettede boken — da løser ingen flytting ut oppryddingen for dem.
+  if (not case p_type
+       when 'universe'     then exists (select 1 from public.universes     where id = p_id)
+       when 'group'        then exists (select 1 from public.groups        where id = p_id)
+       when 'card'         then exists (select 1 from public.cards         where id = p_id)
+       when 'note_project' then exists (select 1 from public.note_projects where id = p_id)
+       when 'note_folder'  then exists (select 1 from public.note_folders  where id = p_id)
+                             or exists (select 1 from public.notes         where folder_id = p_id)
+       when 'note'         then exists (select 1 from public.notes         where id = p_id)
+       else false end
+     or (p_user is not null and not exists (select 1 from public.profiles where id = p_user))) then
+    return;
+  end if;
+  perform public.favorites_access_lock(true);
+  update public.favorites f
+     set active = false, ts = greatest(now_ms, f.ts + 1), org = 'server'
+   where f.active
+     and (p_user is null or f.user_id = p_user)
+     and case p_type
+       when 'universe' then f.universe_id = p_id
+         or f.group_id in (select g.id from public.groups g where g.universe_id = p_id)
+         or f.card_id in (select c.id from public.cards c join public.groups g on g.id = c.group_id
+                           where g.universe_id = p_id)
+       when 'group' then f.group_id = p_id
+         or f.card_id in (select c.id from public.cards c where c.group_id = p_id)
+       when 'card' then f.card_id = p_id
+       when 'note_project' then f.note_project_id = p_id
+         or f.note_folder_id in (select n.id from public.note_folders n where n.project_id = p_id)
+         or f.note_id in (select n.id from public.notes n where n.project_id = p_id)
+       when 'note_folder' then f.note_folder_id = p_id
+         or f.note_id in (select n.id from public.notes n where n.folder_id = p_id)
+       when 'note' then f.note_id = p_id
+       else false end
+     and not public.can_favorite(public.favorite_target_type(f), public.favorite_target_id(f), f.user_id);
+end;
+$$;
+
+-- Triggerne er UTSATT til slutten av transaksjonen: en operasjon som fjerner og
+-- gir tilbake den samme tilgangen (en rolle som byttes, et bibliotek som
+-- avsluttes) skal ikke koste noen en favoritt.
+create or replace function public.favorites_after_membership()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  perform public.favorites_sweep(
+    case when old.universe_id is not null then 'universe' when old.group_id is not null then 'group'
+         when old.note_project_id is not null then 'note_project'
+         when old.note_folder_id is not null then 'note_folder' else 'note' end,
+    coalesce(old.universe_id, old.group_id, old.note_project_id, old.note_folder_id, old.note_id),
+    old.user_id);
+  return null;
+end;
+$$;
+drop trigger if exists memberships_favorites on public.memberships;
+create constraint trigger memberships_favorites after delete on public.memberships
+  deferrable initially deferred for each row execute function public.favorites_after_membership();
+
+-- Objektet (tg_argv[0]) har fått en ny forelder, eller en mappe er blitt en
+-- mappekategori: tilgangen kan være en annen for alle under det.
+create or replace function public.favorites_after_move()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  perform public.favorites_sweep(tg_argv[0], new.id);
+  return null;
+end;
+$$;
+drop trigger if exists groups_favorites on public.groups;
+create constraint trigger groups_favorites after update of universe_id, is_cat on public.groups
+  deferrable initially deferred for each row
+  when (old.universe_id is distinct from new.universe_id or old.is_cat is distinct from new.is_cat)
+  execute function public.favorites_after_move('group');
+drop trigger if exists cards_favorites on public.cards;
+create constraint trigger cards_favorites after update of group_id on public.cards
+  deferrable initially deferred for each row when (old.group_id is distinct from new.group_id)
+  execute function public.favorites_after_move('card');
+drop trigger if exists note_folders_favorites on public.note_folders;
+create constraint trigger note_folders_favorites after update of project_id on public.note_folders
+  deferrable initially deferred for each row when (old.project_id is distinct from new.project_id)
+  execute function public.favorites_after_move('note_folder');
+drop trigger if exists notes_favorites on public.notes;
+create constraint trigger notes_favorites after update of project_id, folder_id on public.notes
+  deferrable initially deferred for each row
+  when (old.project_id is distinct from new.project_id or old.folder_id is distinct from new.folder_id)
+  execute function public.favorites_after_move('note');
+
+revoke all on function public.favorites_access_lock(boolean) from public, anon, authenticated;
+revoke all on function public.can_favorite(text, uuid, uuid) from public, anon, authenticated;
+revoke all on function public.favorites_sweep(text, uuid, uuid) from public, anon, authenticated;
+
+-- ------------------------------------------------------------
 -- 9g. AUTOMATISK TØMMING AV SØPPELKASSENE (docs/trash.md)
 --
 --    Alt som ligger i en søppelkasse — på alle åtte radtypene, og dermed også
@@ -9693,11 +9997,13 @@ create table if not exists public.mcp_grants (
   rate_start   timestamptz,                -- takt: vinduets start
   rate_count   integer not null default 0
 );
-do $$ begin
-  alter table public.mcp_grants add constraint mcp_grants_perms_chk
-    check (perms <@ array['read','create','edit','delete','shared','reminders']::text[]
-           and 'read' = any (perms));
-exception when duplicate_object then null; end $$;
+-- `drop … add`, så en ny fullmakt også slipper til på en eksisterende database.
+-- Å legge til en fullmakt her gir den ALDRI til tilkoblinger som finnes: `perms`
+-- er det brukeren har godkjent, og endres bare av brukeren.
+alter table public.mcp_grants drop constraint if exists mcp_grants_perms_chk;
+alter table public.mcp_grants add constraint mcp_grants_perms_chk
+  check (perms <@ array['read','create','edit','delete','shared','reminders','favorites']::text[]
+         and 'read' = any (perms));
 do $$ begin
   alter table public.mcp_grants add constraint mcp_grants_scope_chk
     check (jsonb_typeof(scope) = 'array');
@@ -9842,7 +10148,7 @@ $$;
 create or replace function public.mcp_perms_valid(p_perms text[])
 returns boolean language sql immutable as $$
   select p_perms is not null
-     and p_perms <@ array['read','create','edit','delete','shared','reminders']::text[]
+     and p_perms <@ array['read','create','edit','delete','shared','reminders','favorites']::text[]
      and 'read' = any (p_perms);
 $$;
 
@@ -10530,7 +10836,7 @@ on conflict do nothing;
 revoke all on public.profiles, public.universes, public.groups, public.cards,
               public.items, public.ideas, public.note_projects, public.note_folders,
               public.notes, public.note_updates, public.note_versions,
-              public.object_links, public.memberships, public.share_invites,
+              public.object_links, public.favorites, public.memberships, public.share_invites,
               public.tombstones, public.notifications,
               public.notification_prefs, public.push_subscriptions,
               public.device_sessions, public.native_notif_devices,
@@ -10553,6 +10859,10 @@ grant select, insert, update, delete on public.universes, public.groups,
 -- innerste.
 grant select, insert, delete on public.object_links to authenticated;
 revoke update on public.object_links from authenticated;
+-- favorites: å fjerne en favoritt er `active = false` (seksjon 2d), så klienten
+-- har ingen DELETE. En sletting ville latt en gammel enhet gjenopplive den.
+revoke all on public.favorites from authenticated;
+grant select, insert, update on public.favorites to authenticated;
 /* note_updates: samskrivingsloggen. Klienten skal kunne VITE at et notat hun
    leser har endret seg — det er alt realtime trenger — men aldri lese
    innholdet eller forfatteren rett fra tabellen. Grant-en er derfor
@@ -10597,6 +10907,8 @@ revoke all on public.note_versions from authenticated;
 --                  |   |   |   |   |  skrives med note_version_save/_pin.
 --   object_links   | ✓ | ✓ | – | ✓ | en kobling finnes eller finnes ikke;
 --                  |   |   |   |   |  den har ingen felter å oppdatere
+--   favorites      | ✓ | ✓ | ✓ | – | fjerning er `active = false`; vakten
+--                  |   |   |   |   |  avviser mål brukeren ikke kan lese
 --   profiles       | ✓ | – | ✓*| – | *kun display_name/avatar; e-post speiles
 --                  |   |   |   |   |  fra auth.users av triggerne
 --   memberships    | ✓ | – | ✓*| – | *kun `pos` (personlig rekkefølge).
@@ -10918,6 +11230,8 @@ end $$;
 -- ------------------------------------------------------------
 -- 13. REALTIME — legg tabellene i supabase_realtime-publikasjonen.
 --     Hoppes over utenfor Supabase (ingen slik publikasjon).
+--     `favorites` skal ALDRI med: realtime kan ikke håndheve RLS på DELETE og
+--     sender primærnøkkelen (hvem og hva) til alle som lytter på tabellen.
 -- ------------------------------------------------------------
 
 do $$

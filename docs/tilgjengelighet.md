@@ -140,6 +140,7 @@ oppført under Innstillinger → Tips og veiledning (`.menu-keys`, se `docs/menu
 | Tast | Virkning |
 |---|---|
 | `Alt` + `↑` / `↓` (og `←` / `→`) | flytt objektet ett hakk — **sortering** |
+| `Alt` + `↑` / `↓` i favorittvinduet | flytt favoritten ett hakk (av mens lista er filtrert) |
 | `Alt` + `M` | «Flytt til …» — ny forelder (for en idé: hvilken idékategori, [`ideer.md`](ideer.md)) |
 | `F2` | endre navn — på ALLE nivåer (klikk på navnet omdøper nå bare listepunkter, idéer og kategorier) |
 | `Enter` / `Mellomrom` | på et korthode: kollaps/utvid. På en mapperad: naviger. På et listepunkt eller en idé: endre navn. **På et notatkort: åpne editoren** |
@@ -228,12 +229,16 @@ tegnet «µ».
 
 ## Lister man velger i (søkeresultatene)
 
-Søkemodalens felt er en **combobox over en listbox**: `role="combobox"` +
-`aria-controls`/`aria-expanded` på feltet, `role="listbox"` på lista,
-`role="option"` + `aria-selected` på radene, og `aria-activedescendant` på
+Søkemodalens felt er en **combobox over et rutenett**: `role="combobox"` +
+`aria-controls`/`aria-expanded` på feltet, `role="grid"` på lista, `role="row"` +
+`aria-selected` på radene (en `listbox` når radene bare har ÉN handling), og `aria-activedescendant` på
 feltet som peker på det aktive treffet. Da flytter piltastene valget uten at
 fokus forlater feltet — man kan skrive videre uten å tabbe tilbake, og
 skjermleseren sier fram raden av seg selv.
+
+En knapp i raden (favorittstjernen) er en celle med rullende `tabindex`: bare
+den aktive radens stjerne er i Tab-rekken. Den er en bryter med `aria-pressed`
+og et navn som ikke endrer seg.
 
 To ting som er lette å glemme i et slikt mønster, og som gjelder alle framtidige
 valglister: **antallet treff** må leses opp et sted (et visuelt skjult

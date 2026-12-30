@@ -13,7 +13,7 @@
      samme lys ovenfra som de nedoverforskjøvne skyggene forutsetter.
    • Delte klasser: .panel-head/.panel-title/.panel-actions (menyoverskrift +
      knapperad), .btn-add (grønn ＋), .trashcan (hvit søppelkasse),
-     .corner-controls/.corner-btn (toppkontrollgruppen: varsler, kalender, søk, idéer, innstillinger),
+     .corner-controls/.corner-btn (toppkontrollgruppen: varsler, kalender, søk, favoritter, idéer, innstillinger),
      .crumb-btn (navigasjonsknappen), delte sletteknapp-, placeholder- og
      håndtak-regler.
    • Flate-mønster: halvgjennomsiktig hvit (--control-bg) som hviletilstand,
@@ -1164,20 +1164,17 @@ body {
 }
 
 /* Telefon i portrett (samme grense som resten av appen): gruppen deles i TO
-   rader — idéer og innstillinger øverst, de tre innholdsknappene (varsler, kalender,
-   søk) under. Gruppen er dermed to rader uansett om den har fire, fem eller seks
-   knapper, og board-ets klaring står stille når en ny kommer til. Panelet er
-   også to rader så smalt, så den andre gruppe-raden legger seg ved siden av
-   listefunksjonene i stedet for å skyve panelet nedover — se
-   `--corner-btns-overflow` ved `.topbar`.
+   rader à tre — favoritter, idéer og innstillinger øverst, varsler, kalender og
+   søk under. Panelet er også to rader så smalt, så den andre gruppe-raden legger
+   seg ved siden av listefunksjonene i stedet for å skyve panelet nedover — se
+   `--corner-btns-overflow` ved `.topbar`. En sjuende knapp ville gitt en tredje
+   rad.
 
    DELINGEN GJØRES AV `wrap-reverse`, ikke av `order`. DOM-rekkefølgen er
-   fortsatt den brede (varsler → kalender → søk → idéer → innstillinger): flex fyller
-   den første linjen med de tre første, den andre med idéer og innstillinger — og
+   fortsatt den brede (varsler → kalender → søk → favoritter → idéer →
+   innstillinger): flex fyller den første linjen med de tre første, og
    `wrap-reverse` legger den SISTE linjen øverst. Da havner innstillingene i
-   hjørnet, innholdsknappene på raden under, og regelen «en ny knapp legges
-   FØRST i gruppen» holder fortsatt uten en eneste ny utregning. Et usynlig
-   bruddelement ville kostet en ekstra flex-linje — altså høyde. */
+   hjørnet, ytterst i begge formatene. */
 @media (max-width: 560px) {
   .corner-controls {
     max-width: calc(var(--control-h) * 3 + var(--topbar-gap) * 2);
@@ -1185,7 +1182,7 @@ body {
   }
 }
 
-/* Felles flate for hjørneknappene (varsler, kalender, søk, idéer, innstillinger): flate-mønsteret —
+/* Felles flate for hjørneknappene (varsler, kalender, søk, favoritter, idéer, innstillinger): flate-mønsteret —
    halvgjennomsiktig hvit → hvit ved hover, samme høyde/radius som resten av
    kontrollene. Innloggingsskjermens draktknapp bruker den samme klassen inline
    i språkraden. */
@@ -3773,11 +3770,10 @@ body.tour-demo .trash-row button:not(.tour-live) { opacity: 0.35; }
        må IKKE flyttes uten at utregningen flyttes med — flagget her er kun
        CSS-sidens kopi av det samme svaret.
      • Toppmenyens grense er ren plass på ÉN linje, og den avhenger av hvor
-       bred hjørnegruppen er. Med seks knapper tok breadcrumben, listefunksjonene
-       og gruppen mer enn 560 px til sammen: breadcrumben krympet til null og
-       listefunksjonene la seg OPPÅ den. Gruppen har nå fem (`docs/menus.md`),
-       og grensen er beholdt: den ekstra plassen går til navnene. En knapp til
-       krever en ny måling.
+       bred hjørnegruppen er. Med gruppens seks knapper (`docs/menus.md`) er
+       det ikke plass på 560 px: breadcrumben krymper til null og
+       listefunksjonene legger seg OPPÅ den. Ved 621 px har breadcrumben
+       målt ca. 145 px. En knapp til krever en ny måling.
 
    Under grensen legges listefunksjonene på raden under. Panelet blir én
    kontrollhøyde høyere — det er byttet mot at navnene ikke kappes bort.
@@ -4727,6 +4723,43 @@ body.no-auth .corner-controls { display: none; }
 }
 .search-result.is-active .search-result-cue { visibility: visible; }
 
+/* ---------------- Favoritter (docs/favoritter.md) ----------------
+   Søkeradene med en stjerneknapp til høyre. I favorittvinduet er hele raden
+   utenom stjernen både lenken og dra-sonen, så luften ligger INNE i den. */
+.fav-row { padding: 0 var(--list-row-pad-x) 0 0; }
+.fav-open {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: var(--list-row-pad-y) 0 var(--list-row-pad-y) var(--list-row-pad-x);
+  border-radius: var(--radius-sm);
+}
+.fav-star { flex: 0 0 auto; }
+.fav-star .icon { font-size: 26px; }
+.fav-filter { position: relative; flex: 0 0 auto; }
+.fav-filter[hidden] { display: none; }
+.fav-filter .search-input { width: 100%; min-width: 0; padding-right: 48px; }
+.fav-filter .icon-btn {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.fav-empty {
+  margin: auto;
+  max-width: 34ch;
+  padding: 12px 0 28px;
+  text-align: center;
+  color: var(--ink-soft);
+  font-weight: 500;
+}
+.fav-empty[hidden] { display: none; }
+.fav-empty p { margin: 10px 0 0; }
+.fav-empty-icon { display: inline-flex; line-height: 1; }
+.fav-empty-icon .icon { font-size: 72px; }
+
 /* ---------------- «Kommende hendelser» ----------------
    Samme modalskall som søket, med den samme delingen: hodet står i ro og
    INNHOLDET ruller. To seksjoner (frister, starter), hver med opptil tre
@@ -5341,6 +5374,14 @@ body.no-auth .corner-controls { display: none; }
   line-height: 1;
 }
 .share-badge[hidden] { display: none; }
+/* Favorittstjernen ved navnet: bare på det som er favoritt. */
+.fav-mark {
+  flex: 0 0 auto;
+  display: inline-flex;
+  font-size: var(--fs-base);
+  line-height: 1;
+}
+.fav-mark[hidden] { display: none; }
 /* Knappeflaten i et KORTHODE (`.card-cog`): egen svakt markert flate som
    lysner ved hover (samme idé som flate-mønsteret, på farget bakgrunn).
    Områdekort og listekort bruker den samme flaten til objektmenyknappen. */

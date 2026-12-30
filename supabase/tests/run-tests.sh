@@ -31,6 +31,7 @@ $PSQL --no-psqlrc --echo-errors -f tests/test-ideas.sql
 $PSQL --no-psqlrc --echo-errors -f tests/test-notes.sql
 $PSQL --no-psqlrc --echo-errors -f tests/test-note-sharing.sql
 $PSQL --no-psqlrc --echo-errors -f tests/test-note-links.sql
+$PSQL --no-psqlrc --echo-errors -f tests/test-favorites.sql
 $PSQL --no-psqlrc --echo-errors -f tests/test-note-collab.sql
 $PSQL --no-psqlrc --echo-errors -f tests/test-note-versions.sql
 $PSQL --no-psqlrc --echo-errors -f tests/test-recipes.sql
@@ -70,6 +71,10 @@ tests/test-recipe-library-race.sh
 # slettet etterpå — kandidatene låses mellom valget og slettingen.
 tests/test-trash-race.sh
 
+# Favorittene: en favoritt som er på, peker alltid på noe brukeren kan lese —
+# også når tilgangen forsvinner i samme øyeblikk som den merkes.
+tests/test-favorites-race.sh
+
 # Smoke-testen som produksjonsdeployen henger på (release.yml) må bevises her:
 # den skal være GRØNN mot et ferdig migrert skjema. Er den det ikke lokalt,
 # blokkerer den deployen i produksjon uten at noe faktisk er galt.
@@ -93,7 +98,14 @@ tests/test-drift-stempel.sh
 fresh_schema
 $PSQL -f tests/legacy-share-fixture.sql
 $PSQL -f users-and-sharing.sql
+# En tilkobling brukeren alt har godkjent, får aldri en fullmakt av en migrering.
+$PSQL -c "insert into auth.users (id, email) values ('fa1c0000-0000-0000-0000-0000000000cc', 'gammel-ki@example.com');
+          insert into public.mcp_clients (id, kind, name, redirect_uris) values ('gammel-klient', 'dcr', 'Gammel', array['https://x.test/cb']);
+          insert into public.mcp_grants (user_id, client_id, label, perms) values ('fa1c0000-0000-0000-0000-0000000000cc', 'gammel-klient', 'Gammel', array['read','edit','shared'])"
 $PSQL -f users-and-sharing.sql   # idempotens også på migreringen av gamle data
+[ "$($PSQL -t -A -c "select perms from public.mcp_grants where client_id = 'gammel-klient'")" = '{read,edit,shared}' ] \
+  || { echo "FAIL: migreringen endret fullmaktene til en eksisterende tilkobling" >&2; exit 1; }
+echo "PASS: en eksisterende tilkobling beholder nøyaktig fullmaktene sine"
 $PSQL --no-psqlrc --echo-errors -f tests/test-list-share-migration.sql
 $PSQL --no-psqlrc --echo-errors -f tests/test-password-migration.sql
 # Også en oppgradert gammel database må tilfredsstille deploy-kontrakten.
@@ -114,7 +126,7 @@ $PSQL --no-psqlrc --echo-errors -f tests/test-password-migration.sql
 $PSQL --no-psqlrc --echo-errors -f smoke-test.sql
 
 echo "✅ Alle SQL-tester grønne (roller, capabilities, mappeflytting, e-postvarsel,"
-echo "   gravsteiner, automatisk tømming av søppelkassene, idéer, notater, arkiv, koblinger, notatdeling, samskriving og
+echo "   gravsteiner, automatisk tømming av søppelkassene, idéer, notater, arkiv, koblinger, favoritter (òg samtidighet), notatdeling, samskriving og
    notathistorikk (òg samtidighet), oppskrifter, offentlige lenker og kokebokbiblioteket (òg samtidighet),
    kontosletting, varsler,"
 echo "   web push (òg samtidighet), økter,"

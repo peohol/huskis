@@ -172,13 +172,14 @@ async function run(label, viewport, mobile) {
     expanded: document.getElementById('search-input').getAttribute('aria-expanded'),
     rolle: document.querySelector('#search-modal .modal').getAttribute('role'),
     modal: document.querySelector('#search-modal .modal').getAttribute('aria-modal'),
-    listbox: document.getElementById('search-results').getAttribute('role'),
+    treffliste: document.getElementById('search-results').getAttribute('role'),
   }));
   log(label + ' 2a: fokus lander i søkefeltet', åpen.focus === 'search-input', åpen.focus);
   log(label + ' 2b: feltet er tomt og hintet vises', åpen.verdi === '' && åpen.hint, JSON.stringify(åpen));
   log(label + ' 2c: tom søketekst gir ingen resultatdump', åpen.treff === 0, String(åpen.treff));
-  log(label + ' 2d: dialog- og listbox-semantikken er på plass',
-    åpen.rolle === 'dialog' && åpen.modal === 'true' && åpen.listbox === 'listbox' && åpen.expanded === 'false',
+  // Et rutenett, ikke en listbox: et treff har to handlinger (åpne og favoritt).
+  log(label + ' 2d: dialog- og grid-semantikken er på plass',
+    åpen.rolle === 'dialog' && åpen.modal === 'true' && åpen.treffliste === 'grid' && åpen.expanded === 'false',
     JSON.stringify(åpen));
 
   /* ---------- 3) Kontekststi skiller like navn ---------- */

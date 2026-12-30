@@ -483,6 +483,7 @@
       notes: [],
       // Koblinger Lister <-> Notater, flatt (docs/notater-plan.md).
       links: [],
+      favorites: [],    // kontoens favoritter, flatt — også de avslåtte (docs/favoritter.md)
       activeProject: null,  // aktiv posisjon i Notater (per enhet, som activeUniverse)
       activeFolder: null,   // null = prosjektets frie notater
       activeFolders: {},    // projectId → sist aktive mappe der (per enhet)
@@ -898,6 +899,7 @@
     if (!Array.isArray(s.noteProjects)) s.noteProjects = [];
     if (!Array.isArray(s.notes)) s.notes = [];
     if (!Array.isArray(s.links)) s.links = [];
+    if (!Array.isArray(s.favorites)) s.favorites = [];
     if (!s._tomb || typeof s._tomb !== 'object') s._tomb = emptyTomb();
     // Én bøtte per radtype: en buffer skrevet av en eldre versjon mangler de
     // nyeste, og synken leser dem hver runde.
@@ -1184,7 +1186,7 @@
   // men den kan ikke nås.
   function focusablesIn(root) {
     return [].slice.call(root.querySelectorAll(FOCUSABLE))
-      .filter((el) => !el.closest('[hidden], [inert]') && el.offsetParent !== null);
+      .filter((el) => el.tabIndex >= 0 && !el.closest('[hidden], [inert]') && el.offsetParent !== null);
   }
   // Tegnes elementet? (`offsetParent` er alltid null for `position: fixed`.)
   const isRendered = (el) => el.getClientRects().length > 0;
@@ -1269,6 +1271,15 @@
     if (demoRunning) return; // demoen styrer selv hva som kan nås
     const top = overlayStack[overlayStack.length - 1];
     const f = focusablesIn(top);
+    /* Meldingen nederst står utenfor dialogen, men handlingen i den («Angre»)
+       gjelder det man nettopp gjorde der. Den er siste stopp i runden. */
+    const act = document.querySelector('#toast.show .toast-action');
+    if (act && f.length) {
+      f.push(act);
+      const i = f.indexOf(document.activeElement);
+      const to = ev.shiftKey ? (i <= 0 ? f.length - 1 : i - 1) : (i + 1) % f.length;
+      if (f[to] === act || f[i] === act) { ev.preventDefault(); f[to].focus(); return; }
+    }
     if (!f.length) { ev.preventDefault(); return; }
     const first = f[0], last = f[f.length - 1];
     const cur = document.activeElement;
@@ -2115,6 +2126,7 @@
     refreshRecipesNav();
     refreshRecipeView();   // står en oppskrift åpen, skal den følge synken
     refreshIdeasModal();   // står idémodalen åpen, skal den følge synken
+    paintFavorites();      // … og favorittvinduet, merkene og stjernene i søket
     // Nav-modalen kan være lukket (renderNav() returnerer da tidlig), og board-et
     // kan ha vært tomt — siste sjanse til å innfri ønsket før det forkastes.
     applyFocusIntent();
@@ -2239,6 +2251,7 @@
     crumbGroupName.textContent = group ? group.name : tr('kind.group');
   }
 
+  // Merkene ved navnet: delings-/låse-status og favorittstjernen.
   // Delings-/låse-status (kontomodus): toggler .is-shared og fyller .share-badge
   // (lås hvis frosset av andre, ellers «people»-ikon). Returnerer {shared, canEdit}
   // som byggerne gjenbruker — canEdit gater redigering; kort-byggerne toggler
@@ -2255,6 +2268,7 @@
       badge.innerHTML = !canEdit ? ICONS.lock : ICONS.people;
       badge.title = tr(obj._role === 'owner' ? 'share.withOthers' : 'share.withYou');
     }
+    favMark(el, obj._type, obj.id);
     return { shared, canEdit };
   }
 
@@ -2385,6 +2399,7 @@
       recipesNavSyncBoards();
       boardSyncBoards();
       ideaSyncBoard();
+      favSyncBoard();
       if (syncOwed) { requestAnimationFrame(tick); return; }
       syncPumping = false;
     };
@@ -2954,6 +2969,7 @@
       shareBadge.innerHTML = !canEdit ? ICONS.lock : ICONS.people;
       shareBadge.title = tr(grp._role === 'owner' ? 'share.groupWithOthers' : 'share.groupWithYou');
     }
+    favMark(el, 'card', cardData.id);
 
     // Indikator-chips (delt/ansvarlig/start/frist) under tittelen.
     fillMetaRow(el.querySelector('.card-meta'),
@@ -6236,6 +6252,10 @@
         });
       });
     }));
+    state.favorites.forEach((f) => {
+      const { type, id } = favTarget(f.id);
+      if (mapping[id]) f.id = favIdOf(type, mapping[id]);
+    });
     if (state.activeGroup && mapping[state.activeGroup]) state.activeGroup = mapping[state.activeGroup];
     render();
     save();
@@ -9668,6 +9688,7 @@
     const eventsEl = document.getElementById('events-modal');
     const notifEl = document.getElementById('notif-modal');
     const ideasEl = document.getElementById('ideas-modal');
+    const favEl = document.getElementById('favorites-modal');
     const aiGrantEl = document.getElementById('ai-grant-modal');
     document.body.classList.toggle('modal-open',
       (aiGrantEl && !aiGrantEl.hidden) ||
@@ -9675,7 +9696,7 @@
       !accountModal.hidden || (searchEl && !searchEl.hidden) ||
       (linksEl && !linksEl.hidden) || (histEl && !histEl.hidden) ||
       (eventsEl && !eventsEl.hidden) || (notifEl && !notifEl.hidden) ||
-      (ideasEl && !ideasEl.hidden) ||
+      (ideasEl && !ideasEl.hidden) || (favEl && !favEl.hidden) ||
       (share && !share.hidden) || (place && !place.hidden) ||
       (confirmEl && !confirmEl.hidden) || (objMenu && !objMenu.hidden) ||
       (timeSw && !timeSw.hidden) || (snoozeSw && !snoozeSw.hidden) ||
@@ -10300,6 +10321,8 @@
     if (objMenuCtx) { if (whole || !objMenuNav.back()) closeObjMenu(); return true; }
     const searchEl = document.getElementById('search-modal');
     if (searchEl && !searchEl.hidden) { closeSearchModal(); return true; }
+    const favEl = document.getElementById('favorites-modal');
+    if (favEl && !favEl.hidden) { closeFavoritesModal(); return true; }
     // Koblingsmodalen ligger på samme nivå som søket — den åpnes fra en
     // objektmeny og lukkes før modalen den eventuelt står oppå.
     if (linksModal && !linksModal.hidden) { closeLinksModal(); return true; }
@@ -11053,7 +11076,10 @@
      navnet normalisert og forfedrene som en sti. Bygges fra `state`, altså det
      samme treet UI-et tegner — det som ligger i papirkurven (`trashed` eller
      `_pendingDelete`) er allerede ute, fordi `live()` er den samme vakten. */
-  function buildSearchIndex() {
+  function buildSearchIndex(opts) {
+    // `body: false` hopper over notat- og oppskriftsteksten: den koster mest, og
+    // favorittvinduet trenger bare navn og sti.
+    const textOf = opts && opts.body === false ? () => '' : (fn) => fn();
     const out = [];
     const add = (type, obj, name, path, loc) => {
       out.push(Object.assign({
@@ -11116,7 +11142,7 @@
       if (!p || !noteVisible(p)) return;
       const f = n.folder ? findNoteFolder(n.folder) : null;
       if (n.folder && (!f || !noteVisible(f))) return;
-      const body = noteDocText(n.doc);
+      const body = textOf(() => noteDocText(n.doc));
       add('note', n, noteDisplayTitle(n), [p.name, f ? f.name : tr('notes.freeNotes')],
         { body, bodyNorm: searchNorm(body) });
     });
@@ -11127,7 +11153,7 @@
       liveChapters(b).forEach((c) => add('recipeChapter', c, c.name, [b.name]));
       [null].concat(liveChapters(b)).forEach((c) => {
         recipesIn(b.id, c ? c.id : null).forEach((n) => {
-          const body = RECIPE.recipeText(n.recipe, recipeDec());
+          const body = textOf(() => RECIPE.recipeText(n.recipe, recipeDec()));
           add('recipe', n, recipeTitle(n), c ? [b.name, c.name] : [b.name],
             { body, bodyNorm: searchNorm(body) });
         });
@@ -11336,7 +11362,9 @@
 
      `target` = { type, id }. `opts.announce !== false` leser opp hvor man
      havnet (aria-live) — det er den eneste tilbakemeldingen en skjermleser får
-     av en rulling og en ring.
+     av en rulling og en ring. `opts.shortcut` er en snarvei (favorittene): en
+     sammenfoldet liste foldes ut, og en bokhylle eller kokebok pekes ut uten at
+     den aktive plassen flyttes.
 
      Returnerer true når navigeringen faktisk skjedde. */
   function navigateToObject(target, opts) {
@@ -11388,7 +11416,7 @@
       return true;
     }
 
-    if (type !== 'card') expandForTarget(type, loc);
+    if (type !== 'card' || o.shortcut) expandForTarget(type, loc);
     render();
     revealTarget(handleSelector(type, target.id));
     say();
@@ -11438,7 +11466,8 @@
     };
     if (activeMainTab !== 'notes') setMainTab('notes');
     if (kind === 'noteProject') {
-      setActiveProject(obj.id);
+      if (unfold(obj, obj)) save();   // en lukket hylle viser ingen notatbøker
+      if (!o.shortcut) setActiveProject(obj.id);
       openNotesNav();
       revealTarget(handleSelector('noteProject', obj.id));
       say();
@@ -11475,7 +11504,8 @@
     }
     if (kind === 'recipeBook') {
       if (activeMainTab !== 'recipes') setMainTab('recipes');
-      setRecipePlace(obj.id, null);
+      if (unfold(obj, obj)) save();
+      if (!o.shortcut) setRecipePlace(obj.id, null);
       openRecipesNav();
       revealTarget(handleSelector('recipeBook', obj.id));
       return true;
@@ -11487,9 +11517,12 @@
   }
 
   /* ---------------- Søkemodalen ----------------
-     Feltet er en combobox over resultatlisten: piltastene flytter det AKTIVE
+     Feltet er en combobox over resultatlisten, som er et RUTENETT: hver rad har
+     en celle for treffet og én for stjernen (en `listbox` kan ikke ha knapper i
+     radene). Piltastene flytter det AKTIVE
      treffet (`aria-activedescendant`) uten at fokus forlater feltet, så man
-     kan skrive videre uten å tabbe tilbake. Enter åpner det aktive treffet,
+     kan skrive videre uten å tabbe tilbake; Tab går til det aktive treffets
+     stjerne. Enter åpner det aktive treffet,
      Escape lukker (den felles stigen, `closeTopLayer`), og fokus går tilbake
      til søkeknappen (den felles fokusfellen, `overlayOpened`/`overlayClosed`). */
   const searchBtn = document.getElementById('search-btn');
@@ -11682,11 +11715,78 @@
     const li = document.createElement('li');
     li.className = 'search-result';
     li.id = 'search-opt-' + i;
-    li.setAttribute('role', 'option');
+    li.setAttribute('role', 'row');
     li.setAttribute('aria-selected', 'false');
     li.dataset.type = hit.type;
     li.dataset.id = hit.id;
 
+    const [icon, main] = objectRowParts(hit);
+    main.setAttribute('role', 'gridcell');
+    // Treff i selve notatteksten: vis SETNINGEN. Uten den vet man ikke hvorfor
+    // notatet står i lista — tittelen inneholder jo ikke søkeordet.
+    const snip = searchSnippet(hit, searchInput.value);
+    if (snip) {
+      const sn = document.createElement('span');
+      sn.className = 'search-result-snippet';
+      sn.textContent = quoted(snip);
+      main.appendChild(sn);
+    }
+
+    // Aktiv rad bæres av mer enn farge (docs/tilgjengelighet.md).
+    const cue = document.createElement('span');
+    cue.className = 'search-result-cue';
+    cue.setAttribute('aria-hidden', 'true');
+    cue.textContent = CRUMB_SEP;
+
+    li.append(icon, main, cue);
+    if (FAV_TYPE[hit.type]) li.appendChild(searchStar(hit));
+    li.addEventListener('click', () => openSearchHit(i));
+    return li;
+  }
+  /* Stjernen på et treff: merker objektet uten å forlate søket. Musetrykket får
+     ikke ta fokus fra feltet — på en telefon ville tastaturet lukket seg og lista
+     hoppet for hver stjerne. */
+  function searchStar(hit) {
+    const cell = document.createElement('span');
+    cell.className = 'search-result-fav';
+    cell.setAttribute('role', 'gridcell');
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'icon-btn fav-star';
+    b.tabIndex = -1;            // rullende: den aktive radens stjerne er i Tab-rekken
+    b.dataset.favId = favIdOf(hit.type, hit.id);
+    b.setAttribute('aria-label', tr('fav.toggleNamed', { name: quoted(hit.name || tr('common.noName')) }));
+    paintSearchStar(b);
+    b.addEventListener('mousedown', (ev) => ev.preventDefault());
+    b.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const on = !isFavorite(b.dataset.favId);
+      setFavorite(b.dataset.favId, on);
+      // Har stjernen fokus, leser skjermleseren selv den nye tilstanden.
+      if (document.activeElement !== b) announce(tr(on ? 'fav.added' : 'fav.removed'));
+    });
+    b.addEventListener('keydown', (ev) => {
+      if (ev.altKey || ev.ctrlKey || ev.metaKey) return;
+      const step = ev.key === 'ArrowDown' ? 1 : ev.key === 'ArrowUp' ? -1 : 0;
+      if (!step) return;
+      ev.preventDefault();
+      moveSearchActive(step);
+      const next = searchResultsEl.children[searchActive].querySelector('.fav-star');
+      (next || searchInput).focus();
+    });
+    cell.appendChild(b);
+    return cell;
+  }
+  function paintSearchStar(b) {
+    const on = isFavorite(b.dataset.favId);
+    b.innerHTML = favIcon(on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    b.title = tr(on ? 'fav.remove' : 'fav.add');
+  }
+
+  /* Det en rad sier om et objekt: typeikonet, navnet og den dempede stien.
+     Deles av søket og favorittvinduet. */
+  function objectRowParts(hit) {
     const icon = document.createElement('span');
     icon.className = 'search-result-icon';
     icon.setAttribute('aria-hidden', 'true');
@@ -11712,25 +11812,7 @@
     meta.appendChild(kindEl);
     if (hit.path.length) meta.appendChild(document.createTextNode(hit.path.join(SEARCH_PATH_SEP)));
     main.append(nameEl, meta);
-    // Treff i selve notatteksten: vis SETNINGEN. Uten den vet man ikke hvorfor
-    // notatet står i lista — tittelen inneholder jo ikke søkeordet.
-    const snip = searchSnippet(hit, searchInput.value);
-    if (snip) {
-      const sn = document.createElement('span');
-      sn.className = 'search-result-snippet';
-      sn.textContent = quoted(snip);
-      main.appendChild(sn);
-    }
-
-    // Aktiv rad bæres av mer enn farge (docs/tilgjengelighet.md).
-    const cue = document.createElement('span');
-    cue.className = 'search-result-cue';
-    cue.setAttribute('aria-hidden', 'true');
-    cue.textContent = CRUMB_SEP;
-
-    li.append(icon, main, cue);
-    li.addEventListener('click', () => openSearchHit(i));
-    return li;
+    return [icon, main];
   }
 
   function paintSearchActive(scroll) {
@@ -11739,6 +11821,8 @@
       const on = i === searchActive;
       rows[i].classList.toggle('is-active', on);
       rows[i].setAttribute('aria-selected', on ? 'true' : 'false');
+      const star = rows[i].querySelector('.fav-star');
+      if (star) star.tabIndex = on ? 0 : -1;
     }
     const cur = searchActive >= 0 ? rows[searchActive] : null;
     if (cur) searchInput.setAttribute('aria-activedescendant', cur.id);
@@ -11819,6 +11903,321 @@
     if (ev.key === 'ArrowUp') { ev.preventDefault(); moveSearchActive(-1); return; }
     if (ev.key === 'Enter') { ev.preventDefault(); openSearchHit(searchActive); }
     // Escape håndteres av den felles stigen (closeTopLayer).
+  });
+
+  /* ============================================================
+     FAVORITTER
+     ------------------------------------------------------------
+     Kontoens egen samling snarveier til objekter av ni typer. En favoritt er en
+     REFERANSE: navn og plassering leses av `state` hver gang noe tegnes, og en
+     rad hvis mål ikke kan vises nå (arkivert, i søppelkassen, eller ikke hentet
+     ennå) skjules uten å miste plassen sin. Bare serveren fjerner en favoritt
+     for godt.
+
+     Autoritativt: docs/favoritter.md.
+     ============================================================ */
+
+  /* Hvilke objektslag som kan merkes, og hvilken type favoritten lagres som.
+     Oppskriftene bor i notattabellene, så de deler type med notatene. Det som
+     ikke står her — kategorier, listepunkter, idéer — kan ikke merkes. */
+  const FAV_TYPE = {
+    universe: 'universe', group: 'group', card: 'card',
+    noteProject: 'noteProject', noteFolder: 'noteFolder', note: 'note',
+    recipeBook: 'noteProject', recipeChapter: 'noteFolder', recipe: 'note',
+  };
+  const FAV_FILTER_FROM = 10;   // flere enn dette → filterfeltet vises
+  function favIdOf(kind, id) { return FAV_TYPE[kind] ? FAV_TYPE[kind] + ':' + id : null; }
+  function favTarget(favId) {
+    const at = favId.indexOf(':');
+    return { type: favId.slice(0, at), id: favId.slice(at + 1) };
+  }
+  const favRow = (favId) => state.favorites.find((f) => f.id === favId);
+  const isFavorite = (favId) => { const f = favRow(favId); return !!(f && f.active); };
+  const favIcon = (on) => (on ? ICONS.star : ICONS.starOutline);
+  const activeFavorites = () => state.favorites.filter((f) => f.active).sort(posCmp);
+
+  /* Favorittene som kan vises NÅ, i brukerens rekkefølge, med navnet og stien
+     fra den samme indeksen som søket. */
+  function shownFavorites() {
+    const byId = new Map(buildSearchIndex({ body: false })
+      .filter((o) => FAV_TYPE[o.type]).map((o) => [favIdOf(o.type, o.id), o]));
+    return activeFavorites().filter((f) => byId.has(f.id))
+      .map((f) => Object.assign({ favId: f.id }, byId.get(f.id)));
+  }
+
+  /* Slå en favoritt av eller på. En ny favoritt havner sist; `keepPlace` lar
+     «Angre» sette den tilbake der den sto. */
+  function setFavorite(favId, on, opts) {
+    let f = favRow(favId);
+    if (!favId || !!(f && f.active) === !!on) return;
+    if (!f) {
+      f = cleanFavorite({ id: favId });
+      state.favorites.push(f);
+    }
+    if (on && !(opts && opts.keepPlace)) {
+      f.pos = maxPos(state.favorites.filter((x) => x !== f)) + 1;
+      stampPos(f);
+    }
+    f.active = !!on;
+    stampContent(f);
+    save();
+    paintFavorites();
+  }
+  // Meldingen etter at en favoritt er fjernet, med «Angre».
+  function favoriteRemovedToast(favId) {
+    showToast(tr('fav.removed'), { label: tr('common.undo'), fn: () => {
+      hideToast();
+      if (favoritesOpen()) keepFocus(favSel(favId, '.fav-open'));
+      setFavorite(favId, true, { keepPlace: true });
+      applyFocusIntent();
+      announce(tr('fav.restored'));
+    } });
+  }
+  // Objektmenyens rad.
+  function toggleFavoriteFromMenu(favId) {
+    const on = !isFavorite(favId);
+    setFavorite(favId, on);
+    if (on) showToast(tr('fav.added'));
+    else favoriteRemovedToast(favId);
+  }
+
+  /* Ny plass mellom to rader som VISES. Bare den flyttede raden får ny posisjon,
+     så en sortering her aldri overkjører en annen enhets endring av en annen
+     rad — og favoritter som er skjult nå, beholder plassen sin: raden legges
+     inntil den synlige naboen, ikke oppå de skjulte ved siden av. */
+  function moveFavorite(favId, prevId, nextId) {
+    const f = favRow(favId);
+    if (!f) return;
+    const rows = activeFavorites().filter((x) => x !== f);
+    const at = (id) => rows.findIndex((x) => x.id === id);
+    const i = prevId ? at(prevId) + 1 : nextId ? Math.max(0, at(nextId)) : rows.length;
+    const before = rows[i - 1], after = rows[i];
+    const pos = between(before ? before.pos : null, after ? after.pos : null);
+    if ((!before || pos > before.pos) && (!after || pos < after.pos)) {
+      f.pos = pos;
+      stampPos(f);
+    } else {
+      // Naboene står likt, eller det er ikke flere tall mellom dem: tell opp på nytt.
+      rows.splice(i, 0, f);
+      rows.forEach((x, n) => { if (x === f || x.pos !== n + 1) { x.pos = n + 1; stampPos(x); } });
+    }
+    save();
+  }
+
+  /* ---------- Merket ved navnet ----------
+     En liten stjerne på det som ER favoritt, og ingenting på resten. Merket er
+     pynt for skjermleseren; tilstanden står som beskrivelse på det elementet som
+     tar fokus. */
+  function favMark(el, kind, id) {
+    const favId = favIdOf(kind, id);
+    const badge = favId && el.querySelector('.share-badge');
+    if (!badge) return;
+    let mark = badge.nextElementSibling;
+    if (!mark || !mark.classList.contains('fav-mark')) {
+      mark = document.createElement('span');
+      mark.className = 'fav-mark';
+      mark.setAttribute('aria-hidden', 'true');
+      mark.innerHTML = ICONS.star;
+      badge.after(mark);
+    }
+    mark.dataset.favId = favId;
+    paintFavMark(mark);
+  }
+  function paintFavMark(mark) {
+    const on = isFavorite(mark.dataset.favId);
+    mark.hidden = !on;
+    const host = mark.closest('.note-card, .card-head, .cat-head, .item');
+    if (!host) return;
+    if (on) host.setAttribute('aria-description', tr('fav.isFavorite'));
+    else host.removeAttribute('aria-description');
+  }
+  // Alt som viser om noe er favoritt, tegnet på nytt der det står.
+  function paintFavorites() {
+    document.querySelectorAll('.fav-mark').forEach(paintFavMark);
+    searchResultsEl.querySelectorAll('.fav-star').forEach(paintSearchStar);
+    refreshFavoritesModal();
+  }
+
+  /* ---------- Vinduet ---------- */
+  const favoritesBtn = document.getElementById('favorites-btn');
+  const favoritesModal = document.getElementById('favorites-modal');
+  const favoritesCloseBtn = document.getElementById('favorites-close');
+  const favFilterWrap = document.getElementById('fav-filter-wrap');
+  const favFilter = document.getElementById('fav-filter');
+  const favFilterClear = document.getElementById('fav-filter-clear');
+  const favList = document.getElementById('fav-list');
+  const favEmptyEl = document.getElementById('fav-empty');
+  const favEmptyText = favEmptyEl.querySelector('p');
+  const favNoHitsEl = document.getElementById('fav-no-hits');
+  const favCountEl = document.getElementById('fav-count');
+  const favoritesOpen = () => !favoritesModal.hidden;
+  const favSel = (favId, cls) => '#fav-list > [data-id="' + favId + '"] ' + cls;
+  document.getElementById('fav-empty-icon').innerHTML = ICONS.star;
+
+  function openFavoritesModal() {
+    favFilter.value = '';
+    favoritesModal.hidden = false;
+    renderFavorites();
+    updateModalOpenClass();
+  }
+  function closeFavoritesModal() {
+    if (!favoritesOpen()) return;
+    favoritesModal.hidden = true;
+    favFilter.value = '';
+    favList.innerHTML = '';     // navnene skal ikke bli liggende etter utlogging
+    updateModalOpenClass();
+  }
+  // Synken og angringen bygger lista på nytt. Aldri midt i et drag.
+  function refreshFavoritesModal() {
+    if (favoritesOpen() && !drag.active) renderFavorites();
+  }
+
+  function renderFavorites() {
+    beforeTeardown(favList);
+    const all = shownFavorites();
+    const q = searchNorm(favFilter.value);
+    const rows = q
+      ? all.filter((r) => r.norm.includes(q) || searchNorm(r.path.join(SEARCH_PATH_SEP)).includes(q))
+      : all;
+    // Feltet blir stående så lenge det er i bruk, også om lista krymper under det.
+    favFilterWrap.hidden = !(all.length > FAV_FILTER_FROM || favFilter.value
+      || document.activeElement === favFilter);
+    favFilterClear.hidden = !favFilter.value;
+    favList.textContent = '';
+    rows.forEach((r) => favList.appendChild(favoriteRow(r, !q)));
+    favList.hidden = !rows.length;
+    favEmptyEl.hidden = !!all.length;
+    // «Ingen» er ikke sant før serveren har svart (en ny enhet).
+    favEmptyText.textContent = tr(!lastMy && syncStatus.snapshot().state !== 'offline' ? 'fav.loading' : 'fav.empty');
+    favNoHitsEl.hidden = !(all.length && !rows.length);
+    if (!favNoHitsEl.hidden) favNoHitsEl.textContent = tr('search.noHits', { q: quoted(favFilter.value.trim()) });
+    applyFocusIntent();
+    ensureFavBoard();
+    favSyncBoard();
+  }
+
+  function favoriteRow(r, sortable) {
+    const li = document.createElement('li');
+    li.className = 'search-result fav-row';
+    li.dataset.id = r.favId;
+    // Raden er bare en rad: uten disse gjør dra-motoren den til en egen knapp.
+    li.tabIndex = -1;
+    li.setAttribute('role', 'listitem');
+    li.setAttribute('aria-roledescription', '');
+    li.setAttribute('aria-describedby', '');
+    // I et filtrert utsnitt betyr «mellom disse to» ikke noe bestemt.
+    if (!sortable) li.dataset.dndIgnore = '';
+    const open = document.createElement('div');
+    open.className = 'fav-open';
+    open.setAttribute('role', 'button');
+    open.tabIndex = 0;
+    open.append(...objectRowParts(r));
+    const go = () => {
+      closeFavoritesModal();
+      navigateToObject({ type: r.type, id: r.id }, { shortcut: true });
+    };
+    open.addEventListener('click', go);
+    if (sortable) open.setAttribute('aria-keyshortcuts', 'Alt+ArrowUp Alt+ArrowDown');
+    open.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); go(); return; }
+      const step = !sortable || !ev.altKey || ev.ctrlKey || ev.metaKey ? 0
+        : ev.key === 'ArrowUp' ? -1 : ev.key === 'ArrowDown' ? 1 : 0;
+      if (step) { ev.preventDefault(); stepFavorite(r, step); }
+    });
+    const star = document.createElement('button');
+    star.type = 'button';
+    star.className = 'icon-btn fav-star';
+    star.innerHTML = favIcon(true);
+    labelBtn(star, tr('fav.removeNamed', { name: quoted(r.name || tr('common.noName')) }), tr('fav.remove'));
+    star.addEventListener('click', () => removeFavoriteRow(li));
+    li.append(open, star);
+    return li;
+  }
+  function removeFavoriteRow(li) {
+    const next = li.nextElementSibling || li.previousElementSibling;
+    keepFocus(next ? favSel(next.dataset.id, '.fav-star') : '#favorites-close');
+    const favId = li.dataset.id;
+    setFavorite(favId, false);
+    favoriteRemovedToast(favId);
+  }
+  function stepFavorite(r, step) {
+    const ids = shownFavorites().map((x) => x.favId);
+    const i = ids.indexOf(r.favId), to = i + step;
+    const name = quoted(r.name || tr('common.noName'));
+    if (to < 0 || to >= ids.length) {
+      announce(tr(step < 0 ? 'a11y.alreadyFirst' : 'a11y.alreadyLast', { name }));
+      return;
+    }
+    if (step < 0) moveFavorite(r.favId, ids[to - 1], ids[to]);
+    else moveFavorite(r.favId, ids[to], ids[to + 1]);
+    renderFavorites();
+    const row = favList.querySelector('[data-id="' + r.favId + '"]');
+    if (row) row.scrollIntoView({ block: 'nearest' });
+    announce(tr(step < 0 ? 'a11y.movedUp' : 'a11y.movedDown', { name, pos: to + 1, total: ids.length }));
+  }
+
+  /* ---------- Rekkefølgen, med dra-og-slipp ----------
+     ÉN kolonne og ingenting ved siden av den å slippe på: raden dras bare opp og
+     ned. Resten er den delte politikken (docs/drag-and-drop.md). */
+  let favBoard = null;
+  const favScope = {
+    key: 'favorites',
+    singleColumn: true,
+    strictAxis: true,
+    get root() { return favList; },
+  };
+  function ensureFavBoard() {
+    if (favBoard || typeof Smett === 'undefined' || !Smett.SortableBoard) return;
+    favBoard = new Smett.SortableBoard({
+      root: favoritesModal,
+      itemSelector: '#fav-list > .fav-row',
+      containerSelector: '#fav-list',
+      handleSelector: '.fav-open',
+      idAttribute: 'data-id',
+      axis: 'vertical',
+      keyboard: false,
+      safeInsets: safeInsets,
+      describeItem: (el) => el.querySelector('.search-result-name').textContent,
+      phrases: notesPhrases(),
+      onCommit: favCommit,
+      onError: (err) => { if (window.console) console.error('[huskis] favorites-dnd', err); },
+    });
+    recipeWire(favBoard, (b) => {
+      const el = recipeDragBegin(b, favScope, 'item');
+      if (!el) return;
+      dndNoteLiftedBox(el);
+      dndLockAxis(b);
+    }, (event) => {
+      if (recipeDragEnd(event)) dndAfterCloneGone(favList, refreshFavoritesModal);
+    });
+    dndInstallClickGuard();
+  }
+  function favSyncBoard() {
+    if (!favBoard || !favoritesOpen()) return;
+    if (favBoard.manager.dragOperation.status.idle) favBoard.sync();
+    else noteSyncOwed();
+  }
+  function favCommit() {
+    const el = drag.el;
+    if (!el || !el.isConnected) return;
+    const id = (dir) => { const n = dndRowSibling(el, dir); return n ? n.dataset.id : null; };
+    moveFavorite(el.dataset.id, id(-1), id(1));
+  }
+
+  favoritesBtn.addEventListener('click', openFavoritesModal);
+  favoritesCloseBtn.addEventListener('click', closeFavoritesModal);
+  favoritesModal.addEventListener('click', (ev) => { if (ev.target === favoritesModal) closeFavoritesModal(); });
+  favFilter.addEventListener('input', () => {
+    renderFavorites();
+    const n = favList.children.length;
+    favCountEl.textContent = !searchNorm(favFilter.value) ? ''
+      : n ? tr(n === 1 ? 'search.hits.one' : 'search.hits.other', { n }) : favNoHitsEl.textContent;
+  });
+  favFilterClear.addEventListener('click', () => {
+    favFilter.value = '';
+    favCountEl.textContent = '';
+    favFilter.focus();
+    renderFavorites();
   });
 
   /* ============================================================
@@ -16255,6 +16654,15 @@
     if (spec.rename) {
       add('rename', ICONS.pencil, tr('menu.rename'),
         act((s) => s.renameFn || (() => renameFromObjMenu(s))));
+    }
+
+    /* Favoritten står rett under navnet: en personlig handling som er lov på
+       alt man kan se, også det som er låst. */
+    const favId = favIdOf(kind, spec.id);
+    if (favId && !obj.isCat && !obj._virtual) {
+      const on = isFavorite(favId);
+      add('favorite', favIcon(on), tr(on ? 'fav.remove' : 'fav.add'),
+        () => closeObjMenuThen(() => toggleFavoriteFromMenu(favId)));
     }
 
     // 2) Undermenyene: Ansvarlig, Tidsplan og Flytt.
@@ -26044,6 +26452,17 @@
       ts: l.ts || 0, org: l.org || '',
     };
   }
+  /* En favoritt er en REFERANSE (docs/favoritter.md): `id` er
+     `<type>:<objekt-id>`, så det samme objektet aldri kan få to rader. To
+     registre — av/på i innholdet, rekkefølgen i posisjonen — så en sortering på
+     én enhet aldri kan slå på noe en annen enhet slo av. */
+  function cleanFavorite(f) {
+    return {
+      id: f.id, active: !!f.active,
+      ts: f.ts || 0, org: f.org || '',
+      pos: f.pos || 0, posTs: f.posTs || 0, posOrg: f.posOrg || '',
+    };
+  }
   const linkUsable = (l) => !!(l && l.noteType && l.noteId && l.listType && l.listId);
 
   function cleanCard(c) {
@@ -26100,6 +26519,7 @@
     const noteRows = (s.notes || []).map((n) => rowFn(n, 'note', null));
     // Koblingene er flate og har ingen forelder — som idéene.
     const linkRows = (s.links || []).filter(linkUsable).map((l) => rowFn(l, 'object_link', null));
+    const favoriteRows = (s.favorites || []).map((f) => rowFn(f, 'favorite', null));
     (s.universes || []).forEach((u) => {
       // «Mapper delt med meg» er en VIRTUELL beholder — den finnes ikke i
       // databasen og skal aldri pushes. Mappene i den skrives som vanlig
@@ -26115,7 +26535,7 @@
     });
     return { universes, groups, cards, items, ideas,
              noteProjects: noteProjectRows, noteFolders: noteFolderRows, notes: noteRows,
-             links: linkRows };
+             links: linkRows, favorites: favoriteRows };
   }
   function cleanRow(o, type, parent) {
     if (type === 'universe') return cleanUniverse(o);
@@ -26126,6 +26546,7 @@
     if (type === 'note_folder') return cleanNoteFolder(o, parent && parent.id);
     if (type === 'note') return cleanNote(o);
     if (type === 'object_link') return cleanLink(o);
+    if (type === 'favorite') return cleanFavorite(o);
     return cleanItem(o, o.home || parent.id);
   }
   /* ---------- Felt-nivå LWW-fletting (per register) ----------
@@ -26239,6 +26660,14 @@
      `canonical(m) === canonical(R)` og reconcile skriver aldri en update —
      tabellen har heller ingen UPDATE-grant. */
   function mergeLink(a, b) { return cleanLink(b || a); }
+  function mergeFavorite(a, b) {
+    const content = newer(a.ts, a.org, b.ts, b.org) ? a : b;
+    const posw = newer(a.posTs, a.posOrg, b.posTs, b.posOrg) ? a : b;
+    return cleanFavorite({
+      id: a.id, active: content.active, ts: content.ts, org: content.org,
+      pos: posw.pos, posTs: posw.posTs, posOrg: posw.posOrg,
+    });
+  }
   function mergeCardScalar(a, b) {
     const content = newer(a.ts, a.org, b.ts, b.org) ? a : b;
     const labw = newer(a.labTs, a.labOrg, b.labTs, b.labOrg) ? a : b; // merkelapper (k/p) flettes for seg
@@ -26744,20 +27173,21 @@
      Angringen går gjennom MCP-funksjonen (`mcp/api/undo`), ikke en RPC:
      et notat angres gjennom CRDT-en, og den logikken bor der.
      ============================================================ */
-  const AI_PERMS = ['create', 'edit', 'delete', 'shared', 'reminders'];   // «read» er alltid med
+  const AI_PERMS = ['create', 'edit', 'delete', 'shared', 'reminders', 'favorites'];   // «read» er alltid med
   // Hele strenger (ikke 'ai.perm.' + p): tests/i18n.test.js finner bare
   // nøkler som står skrevet ut.
   const AI_PERM_LABEL = {
     create: 'ai.perm.create', edit: 'ai.perm.edit', delete: 'ai.perm.delete',
-    shared: 'ai.perm.shared', reminders: 'ai.perm.reminders',
+    shared: 'ai.perm.shared', reminders: 'ai.perm.reminders', favorites: 'ai.perm.favorites',
   };
   const AI_PERM_HINT = {
     create: 'ai.permHint.create', edit: 'ai.permHint.edit', delete: 'ai.permHint.delete',
-    shared: 'ai.permHint.shared', reminders: 'ai.permHint.reminders',
+    shared: 'ai.permHint.shared', reminders: 'ai.permHint.reminders', favorites: 'ai.permHint.favorites',
   };
   const AI_PERM_SHORT = {
     read: 'ai.permShort.read', create: 'ai.permShort.create', edit: 'ai.permShort.edit',
     delete: 'ai.permShort.delete', shared: 'ai.permShort.shared', reminders: 'ai.permShort.reminders',
+    favorites: 'ai.permShort.favorites',
   };
   // Standardplasseringene — de samme som assistenten selv kan sette
   // (update_preferences). `tz` er tidssonen for frister uten tidssone.
@@ -26992,6 +27422,7 @@
       manage_ideas: 'ai.act.ideas', create_note: 'ai.act.createNote', edit_note: 'ai.act.editNote',
       restore_note_version: 'ai.act.restoreVersion', create_recipe: 'ai.act.createRecipe',
       edit_recipe: 'ai.act.editRecipe', manage_reminders: 'ai.act.reminders',
+      manage_favorites: 'ai.act.favorites',
     }[a.tool] || 'ai.act.other';
     return tr(key, { n });
   }
@@ -27498,7 +27929,7 @@
         label: (ex && ex.label) || (data.client && data.client.name) || '',
         existing: !!ex,
         // Standard for en ny tilkobling: lese, opprette og endre i hele Huskis.
-        // Sletting, delt innhold og påminnelser er brukerens eget valg.
+        // Sletting, delt innhold, påminnelser og favoritter er brukerens eget valg.
         perms: new Set(ex ? ex.perms : ['read', 'create', 'edit']),
         scope: ex ? (ex.scope || []).slice() : [],
         scopeMode: ex && (ex.scope || []).length ? 'some' : 'all',
@@ -28653,8 +29084,11 @@
     // Koblingene: eierens egne rader, uten register å bumpe utover `ts`.
     const links = (my.links || []).map((l) => { const r = cleanLink(l); bump(r); return r; })
       .filter(linkUsable);
+    // Mangler nøkkelen, kjenner serveren ikke favoritter ennå — det er noe annet
+    // enn at kontoen ingen har (se `reconcile`).
+    const favorites = my.favorites && my.favorites.map((f) => { const r = cleanFavorite(f); bump(r); return r; });
     return { universes, groups, cards, items, ideas, noteProjects, noteFolders, notes, links,
-             hlc: maxTs };
+             favorites, hlc: maxTs };
   }
   function metaFromMy(my) {
     const meta = new Map();
@@ -28822,6 +29256,7 @@
       return r;
     }
     if (type === 'object_link') return cleanLink(o);
+    if (type === 'favorite') return cleanFavorite(o);
     return cleanItem(o, o.home);
   }
   function docFromMyState() {
@@ -28869,7 +29304,7 @@
   const CLEAN_DOC = {
     universes: cleanUniverse, groups: cleanGroup, cards: cleanCard, items: (x) => cleanItem(x, x.home),
     ideas: cleanIdea, noteProjects: cleanNoteProject, noteFolders: (x) => cleanNoteFolder(x),
-    notes: cleanNote, links: cleanLink,
+    notes: cleanNote, links: cleanLink, favorites: cleanFavorite,
   };
   /* En post fra en eldre versjon kan bære de virtuelle beholderne og den
      personlige rekkefølgen som ekte rader (`restorePlaces` hindrer det nå).
@@ -29019,7 +29454,7 @@
   const NO_IDS = new Set();
   function emptyDoc() {
     return { universes: [], groups: [], cards: [], items: [], ideas: [],
-             noteProjects: [], noteFolders: [], notes: [], links: [] };
+             noteProjects: [], noteFolders: [], notes: [], links: [], favorites: [] };
   }
   function reconcile(base, local, remote, opts) {
     opts = opts || {};
@@ -29040,8 +29475,12 @@
       { key: 'noteFolders', t: 'note_folder', merge: mergeNoteFolder },
       { key: 'notes', t: 'note', merge: mergeNote },
       { key: 'links', t: 'object_link', merge: mergeLink },
+      // `keep`: en favoritt slås AV, den slettes aldri fra en klient. Mangler
+      // raden her, er det klienten som ikke har den ennå.
+      { key: 'favorites', t: 'favorite', merge: mergeFavorite, keep: true },
     ];
-    TYPES.forEach(({ key, t, merge }) => {
+    TYPES.forEach(({ key, t, merge, keep }) => {
+      if (keep && !remote[key]) { merged[key] = local[key] || []; return; }
       const bMap = new Map((base[key] || []).map((r) => [r.id, r]));
       const lMap = new Map((local[key] || []).map((r) => [r.id, r]));
       const rMap = new Map((remote[key] || []).map((r) => [r.id, r]));
@@ -29066,11 +29505,11 @@
         } else if (L && !R) {
           if (B) return;                 // fjern-slettet → dropp (ingen op)
           if (foreign.has(id)) return;   // andres rad, borte fra serveren → aldri gjenskap som vår
-          if (!unknown.has(id)) { merged[key].push(L); ops.push({ op: 'insert', t, row: L, local: true }); return; }
+          if (keep || !unknown.has(id)) { merged[key].push(L); ops.push({ op: 'insert', t, row: L, local: true }); return; }
           merged[key].push(L);           // ukjent historikk: behold synlig, men ikke skriv
           unverified.push({ t, id });
         } else if (!L && R) {
-          if (B) ops.push({ op: 'delete', t, id });
+          if (B && !keep) ops.push({ op: 'delete', t, id });
           else merged[key].push(R);
         }
       });
@@ -29352,6 +29791,8 @@
       state.noteProjects = noteProjectList;
       state.notes = noteList;
       state.links = linkList;
+      // En rad hvis mål ikke finnes her blir stående: den skjules bare (`favoriteRows`).
+      state.favorites = (doc.favorites || []).map(cleanFavorite);
       state._hlc = doc.hlc || state._hlc || 0;
       observeTs(doc.hlc);
       const lostGroup = hadGroup && state.activeGroup && !findGroupAnywhere(state.activeGroup);
@@ -29423,7 +29864,7 @@
   /* ---------------- Push: rad-CRUD mot tabellene ---------------- */
   const TABLE = { universe: 'universes', group: 'groups', card: 'cards', item: 'items', idea: 'ideas',
     note_project: 'note_projects', note_folder: 'note_folders', note: 'notes',
-    object_link: 'object_links' };
+    object_link: 'object_links', favorite: 'favorites' };
   // Én kolonne per koblingsbar type (docs/notater-plan.md): databasen holder
   // ekte fremmednøkler, så et koblingsmål som slettes tar koblingen med seg.
   const LINK_NOTE_COL = { noteProject: 'note_project_id', noteFolder: 'note_folder_id', note: 'note_id' };
@@ -29434,7 +29875,18 @@
     p[LINK_LIST_COL[row.listType]] = row.listId;
     return p;
   }
+  const FAV_COL = { universe: 'universe_id', group: 'group_id', card: 'card_id',
+    noteProject: 'note_project_id', noteFolder: 'note_folder_id', note: 'note_id' };
+  function favoritePayload(row) {
+    return { active: !!row.active, ts: row.ts || 0, org: row.org || '',
+      pos: row.pos || 0, pos_ts: row.posTs || 0, pos_org: row.posOrg || '' };
+  }
   function insertPayload(t, row, uid) {
+    if (t === 'object_link') return linkPayload(row, uid);
+    if (t === 'favorite') {
+      const { type, id } = favTarget(row.id);
+      return Object.assign(favoritePayload(row), { id: row.id, user_id: uid, [FAV_COL[type]]: id });
+    }
     const base = { id: row.id, owner_id: uid, trashed: !!row.trashed,
       ts: row.ts || 0, org: row.org || '', pos: row.pos || 0, pos_ts: row.posTs || 0, pos_org: row.posOrg || '' };
     if (t === 'universe') return Object.assign(base, { name: row.name || '', collapsed: !!row.collapsed });
@@ -29492,6 +29944,7 @@
     persistBase(cloudBase);
   }
   function updatePayload(t, row, from) {
+    if (t === 'favorite') return favoritePayload(row);
     const base = { trashed: !!row.trashed, ts: row.ts || 0, org: row.org || '',
       pos: row.pos || 0, pos_ts: row.posTs || 0, pos_org: row.posOrg || '' };
     if (t === 'universe') return Object.assign(base, { name: row.name || '', collapsed: !!row.collapsed });
@@ -29676,6 +30129,16 @@
     });
     return doc;
   }
+  /* Serveren nekter en favoritt på et objekt som er slettet eller ikke lenger
+     er lesbart. Finnes målet heller ikke her, er svaret endelig og raden går.
+     Finnes det (det er kanskje ikke skrevet ennå), prøver neste runde igjen. */
+  function dropDeadFavorite(favId, error) {
+    if (!error || !/^(42501|23503|23514)$/.test(String(error.code || ''))) return false;
+    if (allStateIds(state).has(favTarget(favId).id)) return false;
+    state.favorites = state.favorites.filter((f) => f.id !== favId);
+    saveLocal();
+    return true;
+  }
   /* Returnerer `{ rejected, netFailed }`: hvor mange ops som ikke landet, og om
      minst én av dem feilet fordi kallet ALDRI kom fram. De to må skilles av
      runden som kaller: en avvist skriving betyr at vi er tilkoblet, en skriving
@@ -29689,7 +30152,7 @@
     // Ovenfra-ned: en rad kan ikke skrives før forelderen finnes (FK).
     // Koblingene SIST: de har fremmednøkler til begge sider, så begge må finnes.
     const order = { universe: 0, group: 1, card: 2, item: 3, idea: 4,
-      note_project: 5, note_folder: 6, note: 7, object_link: 8 };
+      note_project: 5, note_folder: 6, note: 7, object_link: 8, favorite: 9 };
     // Ovenfra-ned (foreldre først) på type, og INNEN en type: kategorier før
     // medlemmene sine. Kategorier nøstes aldri, så ett nivå er nok.
     const byParentFirst = (a, b) => (order[a.t] - order[b.t]) ||
@@ -29704,8 +30167,12 @@
     const noteThrow = (e) => { failed++; if (isNetworkError(e)) netFailed = true; };
     for (const o of ins) {
       try {
-        const res = await client.from(TABLE[o.t]).insert(
-          o.t === 'object_link' ? linkPayload(o.row, uid) : insertPayload(o.t, o.row, uid));
+        const payload = insertPayload(o.t, o.row, uid);
+        // Favoritten kan alt stå på serveren (slått på fra en annen enhet, eller
+        // avslått uten at vi fikk se raden): da er dette en vanlig LWW-skriving.
+        const res = o.t === 'favorite'
+          ? await client.from(TABLE[o.t]).upsert(payload, { onConflict: 'user_id,id' })
+          : await client.from(TABLE[o.t]).insert(payload);
         // Avvist fordi id-en er gravlagt: serveren har rett, og saken er
         // avgjort. Gravlegg den lokalt også (raden forsvinner fra fletteren og
         // dermed fra visningen ved neste applyMyDoc) og regn IKKE dette som en
@@ -29726,6 +30193,7 @@
           tombed = true;
           continue;
         }
+        if (o.t === 'favorite' && dropDeadFavorite(o.row.id, res && res.error)) continue;
         if (!reportWriteResult(o.t, res, o.row.id)) failed++;
         else ackRecipeWrite(o, res);
       } catch (e) { noteThrow(e); /* nettverk – poll/realtime prøver igjen */ }
@@ -29733,9 +30201,15 @@
     if (tombed) saveLocal();
     for (const o of upd) {
       try {
-        let q = client.from(TABLE[o.t]).update(updatePayload(o.t, o.row, o.base)).eq('id', o.row.id);
+        // En favoritt som slås PÅ, skrives som en ny: da tar serveren låsene i
+        // riktig rekkefølge (favorites_before_write). Ellers er id-en bare unik per konto.
+        let q = o.t === 'favorite' && o.row.active && !(o.base && o.base.active)
+          ? client.from(TABLE[o.t]).upsert(insertPayload(o.t, o.row, uid), { onConflict: 'user_id,id' })
+          : client.from(TABLE[o.t]).update(updatePayload(o.t, o.row, o.base)).eq('id', o.row.id);
+        if (o.t === 'favorite' && q.eq) q = q.eq('user_id', uid);
         if (o.ack) q = q.select('ts,org');   // hvilken versjon står nå? (ackRecipeWrite)
         const res = await q;
+        if (o.t === 'favorite' && dropDeadFavorite(o.row.id, res && res.error)) continue;
         if (!reportWriteResult(o.t, res, o.row.id)) failed++;
         else ackRecipeWrite(o, res);
       } catch (e) { noteThrow(e); /* nettverk */ }
@@ -29867,6 +30341,7 @@
       const key = s === 'rejected' && cacheOnly() ? 'rejectedCache' : s;
       if (key === painted) return;
       painted = key;
+      if (!lastMy) refreshFavoritesModal();   // «Henter …» gjelder ikke uten nett
       clearTimeout(quietTimer);
       el.classList.remove('is-quiet');
       if (s === 'idle') { el.hidden = true; return; }
@@ -30394,7 +30869,9 @@
          Vakten på toppen fanger bare runder som ikke har begynt; denne fanger
          den som allerede var i gang. Runden tas igjen når demoen er ferdig. */
       if (demoActive) return;
+      const first = !lastMy;
       lastMy = my;
+      if (first) refreshFavoritesModal();   // «Henter …» er ikke sant lenger
       // Et navnefelt som har mistet fokus uten å bli avsluttet, stopper ikke
       // ombyggingen under (`isBusyEditing`). Teksten må inn i `state` først.
       if (!isBusyEditing()) settleEdit();
@@ -30583,6 +31060,8 @@
     if (!client || !authUser) return;
     if (cloudChan) { try { client.removeChannel(cloudChan); } catch (e) {} cloudChan = null; }
     cloudChan = client.channel('hk-user-' + authUser.id);
+    // Favorittene står IKKE her: en slettehendelse ville røpet dem for andre
+    // (docs/favoritter.md). De kommer med pollet.
     ['universes', 'groups', 'cards', 'items', 'ideas',
      'note_projects', 'note_folders', 'notes', 'object_links',
      'memberships', 'share_invites'].forEach((t) => {
@@ -32801,6 +33280,7 @@
     state.noteProjects = [];
     state.notes = [];
     state.links = [];
+    state.favorites = [];
     state.activeProject = null;
     state.activeFolder = null;
     state.activeFolders = {};
@@ -32855,6 +33335,7 @@
       state.noteProjects = s.noteProjects;
       state.notes = s.notes;
       state.links = s.links;
+      state.favorites = s.favorites;
       state.activeProject = s.activeProject || null;
       state.activeFolder = s.activeFolder || null;
       state.activeFolders = s.activeFolders || {};
@@ -33642,6 +34123,7 @@
     demoSaved = {
       universes: state.universes,
       ideas: state.ideas,
+      favorites: state.favorites,
       activeUniverse: state.activeUniverse,
       activeGroup: state.activeGroup,
       activeGroups: state.activeGroups,
@@ -33650,11 +34132,13 @@
     demoActive = true;
     state.universes = [];
     state.ideas = [];
+    state.favorites = [];
     state.activeUniverse = null;
     state.activeGroup = null;
     state.activeGroups = {};
     state._tomb = emptyTomb();
     closeIdeasModal();
+    closeFavoritesModal();
     closeTrash();
     closeNavModal();
     closeAccount();
@@ -33667,6 +34151,7 @@
     demoDropDeleteBuffer(); // buffrede slettinger av kulisser skal ikke committes
     state.universes = demoSaved.universes;
     state.ideas = demoSaved.ideas;
+    state.favorites = demoSaved.favorites;
     state.activeUniverse = demoSaved.activeUniverse;
     state.activeGroup = demoSaved.activeGroup;
     state.activeGroups = demoSaved.activeGroups;
@@ -34883,6 +35368,8 @@
     addLink, removeLink, linksFor, linkCount, tombLinksTo, openLinksModal, closeLinksModal,
     commitAllPending,
     get searchScope() { return searchScope; }, setSearchScope,
+    setFavorite, moveFavorite, shownFavorites, favIdOf, dropDeadFavorite,
+    get favBoard() { return favBoard; },
     get notesCardBoard() { return notesCardBoard; },
     get notesNavCardBoard() { return notesNavCardBoard; },
     get notesNavRowBoard() { return notesNavRowBoard; },

@@ -595,6 +595,13 @@ window.ICONS = {
   minus: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
     '<path d="M4.5 12h15"></path></svg>',
 
+  // Favoritter (docs/favoritter.md).
+  star: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<path d="M12 3.4 14.6 8.9 20.6 9.7 16.2 13.9 17.3 19.9 12 17 6.7 19.9 7.8 13.9 3.4 9.7 9.4 8.9Z" fill="#f2b52c"></path></svg>',
+  // Ikke merket ennå: den samme stjernen, bare omrisset.
+  starOutline: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<path d="M12 3.4 14.6 8.9 20.6 9.7 16.2 13.9 17.3 19.9 12 17 6.7 19.9 7.8 13.9 3.4 9.7 9.4 8.9Z"></path></svg>',
+
   // Grep: dra-håndtaket på linjene og underinndelingene i redigeringsmodus.
   grip: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
     '<circle cx="9" cy="7" r="0.9" fill="#111" stroke="none"></circle><circle cx="15" cy="7" r="0.9" fill="#111" stroke="none"></circle>' +

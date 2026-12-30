@@ -64,6 +64,7 @@ const MAANE = '#9db3d9';        // himmelblå
 const MAPPE = '#c9a06a';        // manila-tan
 const BLYANT = '#e8bd3e';       // blyantgul
 const LYSPAERE = '#f0d772';     // bleik glødegul
+const STJERNE = '#f2b52c';      // favorittstjernen, gyllengul
 const SPRAK = '#4a94a3';        // språkvelgerens klode, blågrønn-teal
 const LAAST = '#c15c56';        // hengelås, låst
 const APEN = '#5da172';         // hengelås, åpen
@@ -73,7 +74,7 @@ const KONTO_BLAGRONN = '#85adad'; // kontoikon/kamera-linse/hånd-opp — palett
 
 const LOVLIGE = new Set([
   ...PALETTE,
-  BJELLE, KALENDER_ROD, SOKELINSE, SOL, MAANE, MAPPE, BLYANT, LYSPAERE,
+  BJELLE, KALENDER_ROD, SOKELINSE, SOL, MAANE, MAPPE, BLYANT, LYSPAERE, STJERNE,
   SPRAK, LAAST, APEN, TELEFON, HYLLETRE,
   '#ffffff', '#c0c4c9', '#111', '#111111', 'none',
 ]);

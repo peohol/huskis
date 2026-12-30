@@ -67,10 +67,11 @@ check('fant TABLE-mappingen i app.js', !!tableMatch);
 const tabeller = tableMatch
   ? [...tableMatch[1].matchAll(/:\s*'([a-z_]+)'/g)].map((m) => m[1])
   : [];
-// Ni radtyper: de fire hierarkinivåene, idéene (docs/ideer.md), de tre
-// notatnivåene og koblingene mellom de to hoveddelene (docs/notater-plan.md).
+// Ti radtyper: de fire hierarkinivåene, idéene (docs/ideer.md), de tre
+// notatnivåene og koblingene mellom de to hoveddelene (docs/notater-plan.md),
+// og favorittene (docs/favoritter.md).
 // Alt annet enn hierarkinivåene henger på kontoen, ikke i treet.
-check('TABLE-mappingen har ni radtyper', tabeller.length === 9, tabeller.join(', '));
+check('TABLE-mappingen har ti radtyper', tabeller.length === 10, tabeller.join(', '));
 for (const t of tabeller) {
   check("smoke-testen sjekker tabellen «" + t + "»",
     new RegExp("'" + t + "'").test(smoke));
@@ -81,6 +82,12 @@ const rtMatch = app.match(/\[([^\]]*)\]\.forEach\(\(t\) => \{\s*cloudChan\.on\('
 check('fant realtime-tabellisten i app.js', !!rtMatch);
 const rtTabeller = rtMatch ? [...rtMatch[1].matchAll(/'([a-z_]+)'/g)].map((m) => m[1]) : [];
 check('realtime-listen har elleve tabeller', rtTabeller.length === 11, rtTabeller.join(', '));
+/* Realtime håndhever ikke RLS på DELETE og sender primærnøkkelen til alle som
+   lytter. Favorittens nøkkel er (bruker, objekt), så den skal verken abonneres
+   på eller publiseres (docs/favoritter.md). */
+const publisert = (sql.match(/pubname = 'supabase_realtime'\) then\s*foreach t in array array\[([^\]]*)\]/) || [])[1] || '';
+check('favorittene er utenfor realtime, i klienten og i publikasjonen',
+  /'note_updates'/.test(publisert) && !/'favorites'/.test(publisert) && !rtTabeller.includes('favorites'), publisert.replace(/\s+/g, ' '));
 
 const rtSeksjon = smoke.slice(smoke.indexOf('8. Realtime-publikasjon'),
                               smoke.indexOf('9. Virker det?'));
@@ -133,6 +140,13 @@ for (const fn of ['insertPayload', 'updatePayload']) {
     if (objekt) nøkler(objekt).forEach((k) => kontrakt[tabell].add(k));
   }
 }
+
+// Favorittene bygger sin egen rad (nøkkelen er kontoen + målet, ikke en ULID).
+const favorittMål = balansert(app, app.indexOf('const FAV_COL'));
+const favorittRad = balansert(app, app.indexOf('return', app.indexOf('function favoritePayload(')));
+check('fant favoritePayload() i app.js', !!favorittRad);
+kontrakt.favorites = new Set(['user_id', 'id', ...(favorittRad ? nøkler(favorittRad) : []),
+  ...[...(favorittMål || '').matchAll(/'([a-z_]+)'/g)].map((m) => m[1])]);
 
 const kolonneSeksjon = smoke.slice(smoke.indexOf('2. Kolonner klienten skriver'),
                                    smoke.indexOf('3. RLS er på'));

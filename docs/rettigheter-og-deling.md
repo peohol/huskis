@@ -937,6 +937,14 @@ for alle som deler notatet.
 * Permanent sletting av et objekt tar koblingene med (`on delete cascade`) og
   gravlegger dem.
 
+### Favoritter
+
+En favoritt er like personlig som en kobling: bare brukeren selv ser den, den
+krever lesetilgang i det øyeblikket den slås på, og den gir aldri tilgang.
+**Mister man lesetilgangen, også fordi noe høyere opp flyttes eller en rolle
+fjernes, slås favoritten av for godt** og kommer ikke tilbake med ny tilgang.
+Autoritativt: [`favoritter.md`](favoritter.md).
+
 ### Kontosletting
 
 Samme regel som ellers: **det som blir stående uten eier når jeg er borte, er

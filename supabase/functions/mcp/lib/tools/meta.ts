@@ -31,14 +31,16 @@ const undo: ToolDef = {
     }
     // Tilkoblingens fullmakter og avgrensning slik de er NÅ — ikke da handlingen ble gjort.
     // Uten «redigere» kan bare en handling som KUN endret påminnelser angres,
-    // og da kreves «påminnelser». Avgjøres FØR angringen, så verken
+    // og da kreves «påminnelser» — og likedan for favorittene. Avgjøres FØR angringen, så verken
     // avgrensningen, delvis angring eller søppelkassevakten rekker å røre
     // noe annet eller markere handlingen som angret.
     if (!ctx.grant.perms.includes('edit')) {
       const r: Row[] = await ctx.system(() => ctx.t`select undo from public.mcp_activity
         where id = ${id} and grant_id = ${ctx.grant.id}`);
       const entries: Row[] = r[0]?.undo?.entries || [];
-      ctx.need(entries.length && entries.every((e) => e.op === 'reminder') ? 'reminders' : 'edit');
+      const PERSONAL: Record<string, string> = { reminder: 'reminders', favorite: 'favorites' };
+      if (!entries.length) ctx.need('edit');
+      for (const e of entries) ctx.need(PERSONAL[e.op] || 'edit');
     }
     const m = await ctx.model();
     const guard = {
