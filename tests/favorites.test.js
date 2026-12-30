@@ -304,7 +304,15 @@ async function hoved(label, opts, touch) {
   await p.evaluate(() => { document.getElementById('search-results').scrollTop = 40; });
   await p.locator(sr).scrollIntoViewIfNeeded();
   const rull = await p.$eval('#search-results', (e) => e.scrollTop);
-  await p.click(sr);
+  // Trykk på et PUNKT når stjernen ligger øverst der: `p.click` ruller selv lista
+  // hvis noe dekker målet et øyeblikk, og da måles verktøyet, ikke appen.
+  const punkt = await (await p.waitForFunction((sel) => {
+    const el = document.querySelector(sel), r = el.getBoundingClientRect();
+    const x = r.x + r.width / 2, y = r.y + r.height / 2;
+    return el.contains(document.elementFromPoint(x, y)) && { x, y };
+  }, sr)).jsonValue();
+  await (touch ? p.touchscreen.tap(punkt.x, punkt.y) : p.mouse.click(punkt.x, punkt.y));
+  await p.waitForFunction((sel) => document.querySelector(sel).getAttribute('aria-pressed') === 'true', sr);
   const s1 = await p.evaluate(({ sr }) => ({ åpen: !document.getElementById('search-modal').hidden, q: document.getElementById('search-input').value,
     fokus: document.activeElement.id, trykt: document.querySelector(sr).getAttribute('aria-pressed'), rull: document.getElementById('search-results').scrollTop }), { sr });
   L('trykk på stjernen merker uten å lukke, tømme, rulle eller ta fokus', s1.åpen && s1.q === 'e' && s1.fokus === 'search-input' && s1.trykt === 'true' && s1.rull === rull, JSON.stringify([s1, rull]));
