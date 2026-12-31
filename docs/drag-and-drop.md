@@ -431,6 +431,14 @@ fem nivåene. Den er **ren punktbasert** (`insertByPoint`): hverken 20 %-terskel
 eller reverseringslåsen gjelder der — slipp-punktet ER brukerens tydelige
 sluttintensjon, og et raskt slipp skal lande der, ikke ett hakk unna.
 
+**Naboer med LIK posisjon** (to enheter la til hver sin rad samtidig) har ikke
+noe tall mellom seg. `dndDropPos` gir da det slupne plassen etter naboen over og
+skyver bare så mange av radene under som trengs. Kan en av dem ikke flyttes av
+meg, røres ingen. Alle slipp i rekkene, av rader og kort, regner `pos` der.
+**Svaret på «hvilken kategori?» regnes om der fingeren slapp**
+(`dndSettleAtRelease`): politikken kan være én bevegelse gammel. Begge vaktes av
+`dnd-drop-position`.
+
 ### Politikken regnes om på BÅDE `dragmove` og `dragover`
 
 dnd-kit oppdaterer sin egen posisjon og kjører sin egen kollisjonsrunde uten
