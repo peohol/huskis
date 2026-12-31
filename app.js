@@ -4992,6 +4992,7 @@
   }
 
   function finishDrag() {
+    dndSkiftet = false;
     /* Et VELLYKKET slipp, i motsetning til et tilbakerullet drag. Demoen har
        steg som skal kvitteres ut av selve slippet — også når objektet lander på
        samme plass, der verken pos eller rekkefølge endrer seg og en
@@ -6456,6 +6457,8 @@
     dndPeekPending = null;
     dndRowTargetCont = dndPickRowContainer(dragOverCard());
     dndRefreshRowAccepts();
+    dndPreviewKategoriskifte(activeRowBoard());
+    dndKategoriskifteVedRo(activeRowBoard());
   }
   // Sett/oppdater ett peek-lag: start 200 ms-timer på nytt mål, riv ned forrige.
   function setPeekLayer(slot, kind, target) {
@@ -7435,6 +7438,68 @@
     else return;                            // tom container: Smett gjør det selv
     b.registry.sync();
   }
+  /* ------- HULLET FØLGER PEKEREN INN I OG UT AV KATEGORIER (listetavla, idéene) -------
+     Slippet lander i containeren pekeren står i, men dnd-kit flytter hullet dit
+     først når raden overlapper en RAD der. Over et kategorihode, eller i
+     mellomrommet mellom to kategorier, ble det stående i kategorien raden kom
+     fra. Her legges det inn der slippet ville lagt det (samme `insertByPoint`),
+     én gang per skifte; inne i containeren sorterer dnd-kit videre. UT på nivå
+     1 først når pekeren står i ro (`etter`): på vei mot en lukket kategori går
+     den gjennom mellomrommet, og et hull der skjøv målet unna fingeren.
+     I nav-modalene gjør `dndPreviewKantHull` jobben. */
+  const dndErHylle = (c) => !!c && !!c.classList && c.classList.contains('cat-items');
+  function dndPreviewKategoriskifte(b, etter) {
+    if (drag.kind !== 'item' || !drag.el || !b || !b.registry || dndEdgeRules()) return;
+    const cont = dndRowTargetCont, fra = drag.el.parentNode;
+    if (!cont || (!etter && (cont === fra || !dndErHylle(cont)))) return;
+    if (dndPeekPending || dndInCollapsedTarget(cont) || !b.registry.accepts(drag.el, cont)) return;
+    const kl = document.body.classList;
+    if (kl.contains('is-extracting') || kl.contains('is-over-trash')) return;
+    Smett.insertByPoint(drag.el, cont, b.opts.itemSelector, 'y', { x: drag.lastX, y: drag.lastY });
+    dndSkiftet = true;
+    b.registry.sync();
+  }
+  /* Hullet som flyttet seg, flyttet radene, og de glir på plass under en peker
+     som står stille. Slippet svarer for layouten slik den er DA, så når radene
+     har lagt seg, stilles spørsmålet på nytt. Et nytt svar flytter radene igjen,
+     derfor inntil to runder — aldri en løkke. Bare når hullet har skiftet
+     kategori siden sist; ellers er plassen dnd-kits. */
+  let dndRoTimer = 0;
+  let dndSkiftet = false;         // har hullet skiftet kategori siden sist ro?
+  function dndKategoriskifteVedRo(b, igjen = 2) {
+    clearTimeout(dndRoTimer);
+    if (drag.kind !== 'item' || dndEdgeRules()) return;
+    const el = drag.el, x = drag.lastX, y = drag.lastY;
+    dndRoTimer = setTimeout(() => {
+      if (!drag.active || drag.el !== el || drag.lastX !== x || drag.lastY !== y || drag.phMode === 'extract') return;
+      const over = dragOverCard();
+      if (!over || dndPeekTarget(over)) return;
+      const før = [el.parentNode, el.nextElementSibling];
+      const cont = dndPickRowContainer(over);
+      dndSetRowTarget(cont);
+      const ut = cont !== el.parentNode && (dndErHylle(cont) || dndErHylle(el.parentNode));
+      if (!dndSkiftet && !ut) return;
+      dndPreviewKategoriskifte(b, true);
+      dndSkiftet = false;
+      if (igjen > 1 && (el.parentNode !== før[0] || el.nextElementSibling !== før[1])) {
+        dndSkiftet = true;
+        dndKategoriskifteVedRo(b, igjen - 1);
+      }
+    }, FLIP_MS + 50);
+  }
+  // Etterslepsrunden (`dndRowPolicyCatchUp`) for listetavla og idéene: bare
+  // spørsmålet «hvilken kategori?» stilles på nytt. Hele politikken der endret
+  // sorteringen mellom vanlige rader (`dnd-separators-preview`).
+  function dndKategoriskifteCatchUp(b) {
+    if (!drag.active || drag.kind !== 'item' || dndRowPolicyBusy || drag.phMode === 'extract') return;
+    dndSyncIntent(b.manager.dragOperation);
+    dndKategoriskifteVedRo(b);
+    if (drag.lastX === dndPolicyX && drag.lastY === dndPolicyY) return;
+    const over = dragOverCard();
+    if (!over || dndPeekTarget(over)) return;
+    dndSetRowTarget(dndPickRowContainer(over));
+    dndPreviewKategoriskifte(b);
+  }
   /* ------- Et KOLLAPSET mål må stå stille til peek har åpnet det -------
      Flyttes raden inn med én gang, krymper kilden med en radhøyde og målet
      stikker vekk under pekeren — 200 ms-timeren rekker aldri ut, og peek åpner
@@ -7803,7 +7868,7 @@
   }
   /* SVARET PÅ «HVOR» REGNES OM DER FINGEREN SLAPP. Politikken henger på
      `dragmove`, som kommer FØR dnd-kit skriver posisjonen, så uten en
-     etterslepsrunde (`dndRowPolicyCatchUp`, bare nav-modalene) er den én
+     etterslepsrunde (`dndRowPolicyCatchUp`, i sin helhet bare i nav-modalene) er den én
      bevegelse gammel. Kom den siste bevegelsen inn over en kategori rett før
      slippet, landet raden utenfor den. Bare listepunkter: en kategori hører
      alltid til på nivå 1. */
@@ -9373,11 +9438,12 @@
     dndCatchUpOwed = true;
     queueMicrotask(() => queueMicrotask(() => {
       dndCatchUpOwed = false;
-      dndRowPolicy(b, update, true);
+      if (dndEdgeRules()) dndRowPolicy(b, update, true);
+      else dndKategoriskifteCatchUp(b);
     }));
   }
   function dndRowPolicy(b, update, catchUp) {
-    if (!catchUp && dndEdgeRules()) dndRowPolicyCatchUp(b, update);
+    if (!catchUp) dndRowPolicyCatchUp(b, update);
     /* ET DRAG SOM ER OVER HAR INGEN POLITIKK. dnd-kit kan levere et `dragmove`/
        `dragover` ETTER `dragend` — typisk når en avbrutt gest fortsatt har en
        retur-animasjon på vei — og en runde der ville malt ekstraheringsmodus på
@@ -9459,6 +9525,7 @@
       updatePeek(drag.lastX, drag.lastY);
       update();
       dndPreviewKantHull(b);
+      dndPreviewKategoriskifte(b);
     } finally {
       dndRowPolicyBusy = false;
       // Til slutt, når modusen er avgjort av `update()`: lukk hullet helt om det

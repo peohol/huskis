@@ -27,6 +27,7 @@
   "tests/dnd-drop-animation.test.js": 42,
   "tests/dnd-drop-colour.test.js": 24,
   "tests/dnd-drop-position.test.js": 20,
+  "tests/dnd-preview-category.test.js": 20,
   "tests/dnd-extract-thresholds.test.js": 114,
   "tests/dnd-layout-anchor.test.js": 197,
   "tests/dnd-layout-modes.test.js": 38,
