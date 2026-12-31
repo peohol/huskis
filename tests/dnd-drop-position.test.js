@@ -7,6 +7,10 @@
     2. DEN SISTE BEVEGELSEN går inn i en kategori rett før fingeren løftes.
        Appen svarte for forrige punkt, og raden landet utenfor kategorien.
 
+    3. EN RAD SOM BARE VIKER PLASS er ikke flyttet av brukeren. Rader med egen
+       plass skrives ikke, en låst nabo røres ikke, og flyttet en annen bruker
+       raden imens, vinner den flyttingen.
+
   Fasiten er skjermen: rekkefølgen etter en ny rendring skal være den hullet
   viste, og et punkt sluppet på en kategori skal ligge i den.
 
@@ -36,6 +40,7 @@ async function register(p) {
     null, { timeout: 20000, polling: 200 });
   await p.evaluate(() => window.__huskis.tour.skipAll());
   await p.waitForTimeout(150);
+  return email;
 }
 
 // Kategoriene A–D (B og C på SAMME posisjon), hver med ett punkt, og tre løse
@@ -45,8 +50,7 @@ async function seed(p, { lukketB = false, løse = true } = {}) {
     const H = window.__huskis, st = H.state;
     if (!st.universes.length) { H.addUniverse(); H.addGroup(); }
     if (document.activeElement) document.activeElement.blur();
-    const u = st.universes.find((x) => x.id === st.activeUniverse);
-    const g = u.groups.find((x) => x.id === st.activeGroup);
+    const g = st.universes.find((x) => x.id === st.activeUniverse).groups.find((x) => x.id === st.activeGroup);
     const stamp = { ts: 0, org: 't', posTs: 0, posOrg: 't' };
     const rad = (id, pos, extra) => Object.assign({ id, text: 'Rad ' + id, home: 'liste', cat: null, isCat: false,
       trashed: false, done: false, collapsed: false, pos }, stamp, extra);
@@ -74,6 +78,29 @@ async function seedNav(p) {
   });
   await p.waitForTimeout(500);
 }
+
+// Listene K1–K4 i én mappe (K2 og K3 likt), med ett punkt hver.
+async function seedLister(p) {
+  await p.evaluate(() => {
+    const H = window.__huskis, st = H.state;
+    const g = st.universes.find((x) => x.id === st.activeUniverse).groups.find((x) => x.id === st.activeGroup);
+    const stamp = { ts: 0, org: 't', posTs: 0, posOrg: 't', trashed: false };
+    g.cards = [['K1', 0], ['K2', 1], ['K3', 1], ['K4', 2]].map(([id, pos]) => Object.assign({ id, group: g.id,
+      title: 'Liste ' + id, k: true, p: true, labTs: 0, labOrg: 't', collapsed: false, pos,
+      items: [Object.assign({ id: id + 'x', text: 'Punkt', home: id, cat: null, isCat: false, done: false, pos: 0 }, stamp)] },
+    stamp));
+    H.render();
+  });
+  await p.waitForTimeout(400);
+}
+const lister = (p) => p.evaluate(() => {
+  const st = window.__huskis.state;
+  return st.universes.find((x) => x.id === st.activeUniverse).groups.find((x) => x.id === st.activeGroup)
+    .cards.filter((c) => !c.trashed).sort((a, b) => (a.pos - b.pos) || (a.id < b.id ? -1 : 1))
+    .map((c) => ({ id: /^K\d$/.test(c.id) ? c.id : 'NY', pos: c.pos }));
+});
+const posisjoner = (p) => p.evaluate(() => Object.fromEntries(window.__huskis.state.universes
+  .flatMap((u) => u.groups).flatMap((g) => g.cards || []).flatMap((c) => c.items).map((i) => [i.id, i.pos])));
 
 const punkt = (p, sel) => p.evaluate((sel) => {
   const r = document.querySelector(sel).getBoundingClientRect();
@@ -105,6 +132,128 @@ async function mellomLike(p, navn, touch, rot, id, over) {
     JSON.stringify({ lovet, etter }));
 }
 
+/* Lista K1 slippes mellom K2 og K3, som står likt. */
+async function listeMellomLike(p, navn, touch, låst) {
+  await seedLister(p);
+  // En låst liste har merket på hodet.
+  if (låst) await p.evaluate((h) => { document.querySelector(h).dataset.dndIgnore = ''; }, '#board .card[data-id="K3"] .card-head');
+  const hode = (id) => '#board .card[data-id="' + id + '"] .card-head';
+  await G.lift(p, await punkt(p, hode('K1')), touch);
+  const m = await punkt(p, '#board .card[data-id="K2"]');
+  await G.travel(p, { x: m.x, y: m.bunn - 3 }, touch);
+  await p.waitForTimeout(250);
+  const lovet = await p.evaluate(() => [...document.querySelectorAll('#board .card')]
+    .filter((e) => !e.hasAttribute('data-dnd-dragging')).map((e) => (e.hasAttribute('data-dnd-placeholder') ? 'K1' : e.dataset.id)).join(' '));
+  await G.drop(p, undefined, touch);
+  await p.waitForTimeout(500);
+  const etter = await lister(p), pos = Object.fromEntries(etter.map((c) => [c.id, c.pos]));
+  if (låst) {
+    log(navn + ', liste: en LÅST nabo røres ikke', lovet === 'K2 K1 K3 K4' && pos.K2 === 1 && pos.K3 === 1 && pos.K4 === 2,
+      JSON.stringify({ lovet, etter }));
+    return;
+  }
+  log(navn + ', liste: slipp mellom to like lister blir stående der, og resten er urørt',
+    lovet === 'K2 K1 K3 K4' && etter.map((c) => c.id).join(' ') === lovet && pos.K2 === 1 && pos.K4 === 2,
+    JSON.stringify({ lovet, etter }));
+}
+
+/* Punktet i K1 trekkes ut til en ny liste mellom K2 og K3, som står likt. */
+async function uttrekkMellomLike(p, navn, touch) {
+  await seedLister(p);
+  await G.lift(p, await punkt(p, '#board .item[data-id="K1x"]'), touch);
+  const stripe = () => p.evaluate(() => [...document.querySelectorAll('#board .card, #board .new-list-placeholder')]
+    .map((e) => (e.matches('.new-list-placeholder') ? 'NY' : e.dataset.id)).join(' '));
+  // Rundt underkanten av K2, målt på nytt hver gang: listene flytter seg når
+  // stripa kommer, og terskelen følger grepet.
+  for (const dy of [8, 0, -8, -16, -24, -32, 16, 24]) {
+    await G.travel(p, async () => {
+      const m = await punkt(p, '#board .card[data-id="K2"]');
+      return { x: m.x, y: m.bunn + dy };
+    }, touch);
+    if (await stripe() === 'K1 K2 NY K3 K4') break;
+  }
+  const lovet = await stripe();
+  await G.drop(p, undefined, touch);
+  await p.waitForTimeout(500);
+  const etter = (await lister(p)).map((c) => c.id).join(' ');
+  log(navn + ', uttrekk til ny liste mellom to like lister', lovet === 'K1 K2 NY K3 K4' && etter === lovet,
+    JSON.stringify({ lovet, etter }));
+}
+
+/* To brukere i samme liste. A er frakoblet og slipper X mellom C1 og C2 (likt),
+   mens B flytter C2 øverst og Z til en annen liste. Bs flyttinger skal stå. */
+const FL = { g: 'c1000000-0000-4000-8000-000000000001', l1: 'c1000000-0000-4000-8000-000000000002',
+  l2: 'c1000000-0000-4000-8000-000000000003', X: 'c1000000-0000-4000-8000-000000000010',
+  C1: 'c1000000-0000-4000-8000-000000000011', C2: 'c1000000-0000-4000-8000-000000000012',
+  Y: 'c1000000-0000-4000-8000-000000000013', Z: 'c1000000-0000-4000-8000-000000000014' };
+async function flerbruker() {
+  const browser = await chromium.launch();
+  const ctx = await browser.newContext({ viewport: { width: 600, height: 900 } });
+  const a = await ctx.newPage(); await register(a);
+  const b = await ctx.newPage(); const epost = await register(b);
+  const til = async (p, fn) => {
+    for (let i = 0; i < 40; i++) {
+      if (await p.evaluate(fn, FL)) return true;
+      await p.evaluate(() => window.__huskis.cloudCycle()); await p.waitForTimeout(250);
+    }
+    return false;
+  };
+  await a.evaluate((FL) => {
+    const H = window.__huskis, now = Date.now();
+    if (!H.state.universes.length) H.addUniverse();
+    const u = H.state.universes[0];
+    const mk = (o) => Object.assign({ ts: now, org: 't', pos: 0, posTs: now, posOrg: 't', trashed: false, _role: 'owner' }, o);
+    const liste = (id, pos) => mk({ id, group: FL.g, title: 'L' + pos, pos, collapsed: false, k: true, p: true, items: [] });
+    const l1 = liste(FL.l1, 0), l2 = liste(FL.l2, 1);
+    [['X', 0], ['C1', 1], ['C2', 1], ['Y', 2], ['Z', 3]].forEach(([n, pos]) =>
+      l1.items.push(mk({ id: FL[n], home: FL.l1, text: n, done: false, cat: null, isCat: false, pos })));
+    u.groups.push(mk({ id: FL.g, uni: u.id, name: 'Delt', cat: null, isCat: false, collapsed: false, cards: [l1, l2] }));
+    H.state.activeUniverse = u.id; H.state.activeGroup = FL.g; H.render();
+  }, FL);
+  await til(a, (FL) => (window.HK_MOCK._loadDB().items || []).filter((i) => i.card_id === FL.l1).length === 5);
+  const inv = await a.evaluate(async ([g, e]) => (await window.__huskis.client.rpc('create_share_invite',
+    { p_type: 'group', p_id: g, p_email: e })).data.id, [FL.g, epost]);
+  await b.evaluate((i) => window.__huskis.client.rpc('accept_share_invite', { p_invite: i }), inv);
+  const klar = await til(b, (FL) => window.__huskis.docFromMyState().items.filter((i) => i.home === FL.l1).length === 5);
+
+  await a.bringToFront();
+  await a.evaluate(() => { document.activeElement && document.activeElement.blur(); window.HK_MOCK.setOffline(true); });
+  await b.evaluate((FL) => {
+    const H = window.__huskis;
+    const cs = H.state.universes.flatMap((u) => u.groups).flatMap((g) => g.cards);
+    const l1 = cs.find((c) => c.id === FL.l1), l2 = cs.find((c) => c.id === FL.l2);
+    const finn = (id) => l1.items.find((i) => i.id === id);
+    const stemple = (i) => { i.posTs = Date.now(); i.posOrg = 'b'; };
+    const c2 = finn(FL.C2), z = finn(FL.Z);
+    c2.pos = -5; stemple(c2);
+    l1.items = l1.items.filter((i) => i !== z); l2.items.push(z); z.home = FL.l2; stemple(z);
+    H.render();
+  }, FL);
+  await til(b, (FL) => window.HK_MOCK._loadDB().items.some((i) => i.id === FL.Z && i.card_id === FL.l2));
+
+  const sel = (n) => '#board .item[data-id="' + FL[n] + '"]';
+  await G.lift(a, await punkt(a, sel('X')), false);
+  const m = await punkt(a, sel('C1'));
+  await G.travel(a, { x: m.x, y: m.y + 4 }, false);
+  await G.drop(a, undefined, false);
+  const lokalt = await a.evaluate((FL) => {
+    const d = window.__huskis.docFromMyState().items; const v = (n) => d.find((i) => i.id === FL[n]).pos;
+    return v('C1') < v('X') && v('X') < v('C2') && v('C2') < v('Y') && v('Y') === 2 && v('Z') === 3;
+  }, FL);
+  await a.evaluate(() => window.HK_MOCK.setOffline(false));
+  await til(a, (FL) => window.HK_MOCK._loadDB().items.find((i) => i.id === FL.X).pos > 1);
+  for (const p of [a, b, a, b]) { await p.evaluate(() => window.__huskis.cloudCycle()); await p.waitForTimeout(400); }
+  const se = (p) => p.evaluate((FL) => {
+    const d = window.__huskis.docFromMyState().items; const navn = (i) => Object.keys(FL).find((k) => FL[k] === i.id);
+    return [FL.l1, FL.l2].map((l) => d.filter((i) => i.home === l).sort((x, y) => x.pos - y.pos).map(navn).join(' ')).join(' | ');
+  }, FL);
+  const hosA = await se(a), hosB = await se(b);
+  log('to brukere: As slipp står riktig hos A mens A er frakoblet', klar && lokalt);
+  log('to brukere: Bs flyttinger står hos begge når A kobler til igjen',
+    hosA === 'C2 C1 X Y | Z' && hosB === hosA, JSON.stringify({ hosA, hosB }));
+  await browser.close();
+}
+
 /* Punktet A0 føres til like utenfor `mål`, og så inn i ÉN siste bevegelse. */
 async function sisteBevegelse(p, navn, touch, mål) {
   const flytt = (x, y) => (touch ? G.touchMove(p, x, y) : p.mouse.move(x, y));
@@ -133,7 +282,10 @@ async function kjør(touch) {
   const LISTE = '#board .items-container';
 
   await seed(p);
+  const før = await posisjoner(p);
   await mellomLike(p, navn + ', listepunkt', touch, LISTE, 'L1', 'L2');
+  const nå = await posisjoner(p), skrevet = Object.keys(før).filter((id) => før[id] !== nå[id]).join(' ');
+  log(navn + ', listepunkt: bare det flyttede og den like naboen er skrevet', skrevet === 'L1 L3', skrevet);
   await seed(p, { løse: false });
   await mellomLike(p, navn + ', kategori', touch, LISTE, 'A', 'B');
   await seed(p, { løse: false, lukketB: true });
@@ -143,12 +295,18 @@ async function kjør(touch) {
   await seedNav(p);
   await mellomLike(p, navn + ', mappekategori', touch, '#nav-board .items-container', 'A', 'B');
 
+  await p.evaluate(() => window.__huskis.closeNavModal && window.__huskis.closeNavModal());
+  if (!touch) await p.setViewportSize({ width: 600, height: 1000 }); // én kolonne
+  await listeMellomLike(p, navn, touch, false);
+  await listeMellomLike(p, navn, touch, true);
+  await uttrekkMellomLike(p, navn, touch);
+
   log(navn + ': ingen JS-feil', !errs.length, errs.slice(0, 3).join(' | '));
   await browser.close();
 }
 
 (async () => {
-  await Promise.all([kjør(false), kjør(true)]);
+  await Promise.all([kjør(false), kjør(true), flerbruker()]);
   const ok = results.filter(Boolean).length;
   console.log('\n==== ' + ok + '/' + results.length + ' PASS ====');
   process.exit(ok === results.length ? 0 : 1);

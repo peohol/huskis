@@ -6268,14 +6268,13 @@
     const el = drag.el;
     const moved = S.findRow(el.dataset.id);
     const srcCont = moved ? S.findContainer(S.rowParent(moved)) : null;
-    const np = extractionPos();
     const nc = moved && srcCont ? S.createContainer('') : null; // blank navn → fokuseres straks
     if (!nc) { // uventet (f.eks. ingen aktiv mappe) → rull tilbake
       restoreDraggedToOrigin();
       finishDrag();
       return;
     }
-    nc.pos = np; stampContent(nc); stampPos(nc);
+    nc.pos = extractionPos(); stampContent(nc); stampPos(nc);
 
     const fromCont = S.rowParent(moved);
     const srcRows = S.rowsOf(srcCont);
@@ -6838,19 +6837,12 @@
     const S = dragScope();
     const ph = drag.ph;
     // I nav-modalen blir det ekstraherte et NYTT OMRÅDE med bare meg som eier,
-    // altså «Mine områder» — og da gjelder seksjonsregelen i `navCardNeighbour`
+    // altså «Mine områder» — og da gjelder seksjonsregelen i `dndCardNeighbourEl`
     // (aldri det virtuelle kortets `Infinity`, aldri en pos fra en annen
     // seksjon). Board-et har verken seksjoner eller virtuelle kort.
-    if (S === navScope) {
-      const pPrevN = ph ? (navCardNeighbour(ph, -1, SECTION_OWNED) || {}).pos : null;
-      const pNextN = ph ? (navCardNeighbour(ph, 1, SECTION_OWNED) || {}).pos : null;
-      return between(pPrevN == null ? null : pPrevN, pNextN == null ? null : pNextN);
-    }
-    const prev = ph && boardRowSibling(ph, -1);
-    const next = ph && boardRowSibling(ph, 1);
-    const pPrev = prev && prev.classList.contains('card') ? (S.findContainer(prev.dataset.id) || {}).pos : null;
-    const pNext = next && next.classList.contains('card') ? (S.findContainer(next.dataset.id) || {}).pos : null;
-    return between(pPrev == null ? null : pPrev, pNext == null ? null : pNext);
+    const eier = S === navScope
+      ? (n, dir) => dndCardNeighbourEl(S, n, dir, (c) => sectionRank(c) === SECTION_OWNED) : undefined;
+    return ph ? dndDropCardPos(ph, (n) => S.findContainer(n.dataset.id), S.contKind, eier) : 0;
   }
 
   // Flytt en kategori (med alle medlemmene) fra kilde-lista til en annen liste på
@@ -6880,7 +6872,6 @@
     const srcCard = drag.card && S.findContainer(drag.card.dataset.id);
     const srcRows = srcCard ? S.rowsOf(srcCard) : null;
     const cat = srcRows && srcRows.find((x) => x.id === catId && x.isCat);
-    const np = extractionPos();
     const nc = cat ? S.createContainer(S.rowName(cat) || tr('common.noName')) : null;
     if (!nc) { // uventet → rull tilbake
       restoreDraggedToOrigin();
@@ -6888,7 +6879,7 @@
       finishDrag();
       return;
     }
-    nc.pos = np; stampContent(nc); stampPos(nc);
+    nc.pos = extractionPos(); stampContent(nc); stampPos(nc);
 
     // Flytt medlemmene inn i den nye containeren (ukategorisert). Aktive medlemmer
     // får pos 0..n i bevart rekkefølge; avkryssede/slettede løsnes bare fra kategorien.
@@ -8107,13 +8098,13 @@
 
      Står naboene LIKT — to enheter la til hver sin rad samtidig — finnes det
      ikke noe tall mellom dem, og et slipp der falt tilbake uten at noe sa fra.
-     Da får det slupne plassen etter naboen over, og bare så mange av radene
-     under som trengs, skyves videre. Kan en av dem ikke flyttes av meg
-     (`data-dnd-ignore`, samme gating som løftet), røres ingen: en skriving
-     serveren avviser, er verre enn en uavgjort rekkefølge.
+     Da deler det slupne og de like radene under det på rommet fram til neste
+     plass som er ledig. En rad med egen plass røres aldri. Kan en av de like
+     ikke flyttes av meg (`data-dnd-ignore`, samme gating som løftet), røres
+     ingen: en skriving serveren avviser, er verre enn en uavgjort rekkefølge.
 
      `sib` gir nabo-elementet, `obj` raden bak det, og `kind` slaget
-     (`commitPos` velger selv mellom delt og personlig rekkefølge). */
+     (`dndSkyvPlass` velger selv mellom delt og personlig rekkefølge). */
   const dndLåstPlass = (n) => n.matches('[data-dnd-ignore]')
     || !!n.querySelector(':scope > .cat-head[data-dnd-ignore], :scope > .card-head[data-dnd-ignore]');
   function dndDropPos(el, { sib, obj, kind }) {
@@ -8124,13 +8115,29 @@
     const np = between(a, b);
     if (a == null || b == null || a > b || (a < np && np < b)) return np;
     const flytt = [];
-    let sist = a + 1;
-    for (let n = under; n && posAv(n) <= sist; n = nabo(n, 1)) {
+    let n = under, steg;
+    for (;; n = nabo(n, 1)) {
+      let neste = posAv(n);
+      if (neste < a) neste = null; // en rad i utakt med rekkefølgen begrenser ikke
+      // Uten noen rad under er det fritt; ellers like store hull fram til den.
+      steg = neste == null ? 1 : (neste - a) / (flytt.length + 2);
+      const siste = a + steg * (flytt.length + 1);
+      if (a + steg > a && (neste == null || siste < neste)) break;
       if (dndLåstPlass(n)) return np;
-      flytt.push([n, ++sist]);
+      flytt.push(n);
     }
-    flytt.forEach(([n, pos]) => commitPos(obj(n), kind(n), pos));
-    return a + 1;
+    flytt.forEach((x, i) => dndSkyvPlass(obj(x), kind(x), a + steg * (i + 2)));
+    return a + steg;
+  }
+  /* En nabo som bare viker plass, er ikke flyttet av brukeren. Posisjonen reiser
+     sammen med forelderen, så et ferskt stempel ville latt mitt gamle bilde av
+     raden vinne over en flytting noen andre gjorde mens jeg var frakoblet.
+     Stempelet er derfor bare ett hakk nyere enn det raden alt hadde: nok til å
+     lagres, aldri nok til å slå en ekte flytting. */
+  function dndSkyvPlass(obj, kind, np) {
+    const ts = obj.posTs || 0;
+    commitPos(obj, kind, np);
+    if (!obj._canon) obj.posTs = ts + 1;
   }
   // Radene: listepunkter, mapper, idéer, notatbøker, kapitler og kategoriene.
   function dndDropRowPos(el, kind) {
@@ -8523,12 +8530,6 @@
     }
     return null;
   }
-  function dndCardNeighbour(S, from, dir, keep) {
-    const n = dndCardNeighbourEl(S, from, dir, keep);
-    return n && S.findContainer(n.dataset.id);
-  }
-  const navCardNeighbour = (from, dir, rank) =>
-    dndCardNeighbour(navScope, from, dir, (c) => sectionRank(c) === rank);
 
   // Områdene ordnes PERSONLIG: posisjonen ligger på min egen medlemskapsrad og
   // endrer aldri hva andre ser. Ny `pos` mellom naboene i leserekkefølge,
