@@ -121,6 +121,10 @@
      bruker: gaten feiler LUKKET om noe skulle gå galt underveis.
      Se docs/accounts.md, «Den låste oppstarten». -->
 <body class="locked no-auth">
+  <!-- Snarveiene ved ≡ når toppmenyen er skjult (Innstillinger → Utseende):
+       app.js kloner de valgte knappene fra toppkontrollene hit. Se docs/menus.md. -->
+  <div class="quick-btns" id="quick-btns"></div>
+
   <!-- ≡/✕: åpner og lukker toppmenyen når den skjules automatisk
        (Innstillinger → Utseende). Den er ÉN knapp på ETT sted i begge tilstander, så den som
        åpnet menyen har lukkeknappen under fingeren. Finnes ikke i layouten når
@@ -610,6 +614,19 @@
               </button>
             </div>
             <p class="device-lead" id="autohide-hint" data-i18n="display.autoHideHint">Åpne menyen med ≡ øverst til høyre.</p>
+            <div class="menu-setting">
+              <span class="menu-setting-label" id="quick-search-label" data-i18n="display.quick.search">Vis søkeknapp</span>
+              <button class="toggle-switch" type="button" role="switch" aria-checked="false" data-quick-toggle="search" aria-labelledby="quick-search-label" aria-describedby="quick-hint">
+                <span class="toggle-knob" aria-hidden="true"></span>
+              </button>
+            </div>
+            <div class="menu-setting">
+              <span class="menu-setting-label" id="quick-favorites-label" data-i18n="display.quick.favorites">Vis favorittknapp</span>
+              <button class="toggle-switch" type="button" role="switch" aria-checked="false" data-quick-toggle="favorites" aria-labelledby="quick-favorites-label" aria-describedby="quick-hint">
+                <span class="toggle-knob" aria-hidden="true"></span>
+              </button>
+            </div>
+            <p class="device-lead" id="quick-hint" data-i18n="display.quickHint">Står til venstre for ≡ når toppmenyen er skjult.</p>
           </div>
         </section>
 

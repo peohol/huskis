@@ -548,8 +548,8 @@ Størrelse/form kommer fra egne klasser: `.btn` (modaler), `.btn-small`,
 - `.stepper` + `.stepper-value`: trinnvelger (− verdi +) der verdien selv er knappen
   tilbake til standard. Knappen ved grensen er `disabled`. I bruk for
   visningsstørrelsen.
-- `.menu-toggle`: ≡/✕ for den skjulte toppmenyen — glassflate, minst 44 px på
-  skjermen ([`menus.md`](menus.md)).
+- `.menu-toggle` og `.quick-btns .corner-btn`: ≡/✕ for den skjulte toppmenyen, og de
+  valgfrie snarveiene ved siden av — glassflate, minst 44 px på skjermen ([`menus.md`](menus.md)).
 - `.toggle-switch` + `.toggle-knob`: av/på-bryteren (varseltypene, varselkanalen,
   e-postsamtykket i innstillingsmenyen). Den kan DRAS på nøyaktig samme vis som den
   segmenterte: grip knotten, før den, slipp — den snapper til nærmeste ende.

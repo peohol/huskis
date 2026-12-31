@@ -24,6 +24,10 @@
    10. ≡ er borte før innlogging, i notat-editoren og under demonstrasjonen,
        der menyen i stedet står fast.
    11. Den sikre sonen: ≡ og det første kortet går klar av den i 80 %.
+   12. Snarveiene ved ≡: søk og favoritter har hver sin bryter, som bare kan
+       brukes når menyen skjules. De står til venstre for ≡, åpner sitt vindu
+       og får fokus tilbake, viker for den åpne menyen, notat-editoren og
+       innloggingen, og huskes ved omlasting.
 
   Kjør:
     python3 -m http.server 8000
@@ -370,9 +374,78 @@ async function safeArea(b) {
   await p.context().close();
 }
 
+async function snarveier(b, mobil) {
+  const navn = mobil ? 'telefon' : 'desktop';
+  const p = await F.open(b, { viewport: mobil ? MOBILE : { width: 1200, height: 900 }, mobile: mobil });
+  const knapp = (n) => p.locator(`#quick-btns [data-quick="${n}"]`);
+  const bryter = (n) => p.locator(`[data-quick-toggle="${n}"]`);
+  const synlige = async () => (await Promise.all(['search', 'favorites'].map(async (n) => await knapp(n).isVisible() ? n : ''))).join('');
+  const L = (t, ok, x) => log(`12: ${navn}: ${t}`, ok, x);
+
+  await F.openAppearance(p);
+  L('bryterne er av og avskrudd når menyen står framme', await bryter('search').isDisabled() && await bryter('favorites').isDisabled());
+  await p.locator('#autohide-toggle').click();
+  await ro(p);
+  L('av er standard også når menyen skjules', await synlige() === '');
+  await bryter('favorites').click();
+  L('favorittbryteren viser bare favorittknappen', await synlige() === 'favorites' && await bryter('favorites').getAttribute('aria-checked') === 'true', await synlige());
+  await bryter('search').click();
+  await bryter('favorites').click();
+  L('søkebryteren viser bare søkeknappen', await synlige() === 'search', await synlige());
+  await bryter('favorites').click();
+  await p.locator('#autohide-toggle').click();
+  L('knappene er borte når menyen står framme', await synlige() === '');
+  await p.locator('#autohide-toggle').click();
+  L('… og valget er husket når den skjules igjen', await synlige() === 'searchfavorites');
+  await p.keyboard.press('Escape');
+  await p.keyboard.press('Escape');
+  await ro(p);
+
+  for (const [bredde, skala] of mobil ? [[390, 100], [320, 130], [320, 70]] : [[1200, 100]]) {
+    await p.setViewportSize({ width: bredde, height: 780 });
+    await p.evaluate((v) => HUSKIS_DISPLAY.setScale(v), skala);
+    await p.waitForTimeout(100);
+    const m = [];
+    for (const s of ['[data-quick="search"]', '[data-quick="favorites"]', '#menu-toggle', '#board .card']) m.push(await F.box(p, s));
+    const [s, f, t, k] = m;
+    L(`søk, favoritter og ≡ på rad, minst 44 px, over første kort (${bredde} px, ${skala} %)`,
+      s.x >= 0 && s.x + s.width < f.x && f.x + f.width < t.x && Math.abs(s.y - t.y) < 1 && Math.abs(f.y - t.y) < 1 &&
+      [s, f, t].every((r) => r.width >= 43.9 && r.height >= 43.9 && r.y + r.height < k.y), m);
+  }
+  await p.evaluate(() => HUSKIS_DISPLAY.setScale(100));
+  if (mobil) await p.setViewportSize(MOBILE);
+
+  for (const [n, modal, navnet] of [['search', '#search-modal', 'Søk'], ['favorites', '#favorites-modal', 'Åpne favorittene']]) {
+    L(`${n} har navnet sitt`, await knapp(n).getAttribute('aria-label') === navnet, await knapp(n).getAttribute('aria-label'));
+    await knapp(n).click();
+    L(`${n} åpner vinduet sitt uten menyen`, await p.locator(modal).isVisible() && !(await isOpen(p)));
+    await p.keyboard.press('Escape');
+    await p.waitForTimeout(100);
+    L(`${n} får fokus tilbake`, !(await p.locator(modal).isVisible()) &&
+      await p.evaluate(() => document.activeElement.dataset.quick || document.activeElement.id) === n);
+  }
+  await openMenu(p);
+  L('de viker for den åpne menyen', await synlige() === '' && await p.locator('#search-btn').isVisible());
+  await openMenu(p);
+  L('… og er tilbake når den lukkes', await synlige() === 'searchfavorites');
+  await p.evaluate(() => { document.getElementById('tab-notes').click(); __huskis.addNoteProject(); __huskis.addNote(); });
+  await p.locator('#note-editor').waitFor({ state: 'visible' });
+  L('borte over notat-editoren', await synlige() === '');
+  await p.evaluate(() => __huskis.closeNoteEditor());
+  await p.reload();
+  await p.waitForFunction(() => window.__huskis && __huskis.authUser && __huskis.lastMy, null, { polling: 100 });
+  L('huskes etter omlasting', await synlige() === 'searchfavorites');
+  await p.evaluate(() => __huskis.logout());
+  await p.waitForFunction(() => document.body.classList.contains('no-auth'), null, { polling: 100 });
+  L('borte på innloggingsskjermen', await synlige() === '');
+  log(`ingen JS-feil (snarveier, ${navn})`, p.errs.length === 0, p.errs);
+  await p.context().close();
+}
+
 (async () => {
   const b = await F.chromium.launch();
-  await Promise.all([basics(b), drag(b, true, 100), drag(b, true, 80), drag(b, false, 80), safeArea(b)]);
+  await Promise.all([basics(b), drag(b, true, 100), drag(b, true, 80), drag(b, false, 80), safeArea(b),
+    snarveier(b, true), snarveier(b, false)]);
   await b.close();
   F.finish();
 })().catch((e) => { console.error(e); process.exit(1); });

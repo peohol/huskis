@@ -1,8 +1,9 @@
 /* ============================================================
    Huskis — display.js
 
-   Utseendet på DENNE enheten: visningsstørrelsen (70–130 %) og om toppmenyen
-   skal skjules automatisk. Autoritativt: docs/visning.md.
+   Utseendet på DENNE enheten: visningsstørrelsen (70–130 %), om toppmenyen
+   skal skjules automatisk, og hvilke snarveier som da står igjen ved ≡.
+   Autoritativt: docs/visning.md.
 
    Søsteren til theme.js, og lastes i <head> av samme grunn: begge valgene
    avgjør layouten, så de må stå der før nettleseren maler første bilde.
@@ -26,6 +27,8 @@
   var DEFAULT_SCALE = 100;
   var SCALE_KEY = 'huskis-scale';
   var AUTOHIDE_KEY = 'huskis-autohide-menu';
+  // Snarveiene som kan stå ved ≡ når menyen er skjult (navn → lagringsnøkkel).
+  var QUICK_KEYS = { search: 'huskis-quick-search', favorites: 'huskis-quick-favorites' };
 
   var root = document.documentElement;
 
@@ -51,6 +54,8 @@
   var canScale = !!(window.CSS && CSS.supports && CSS.supports('zoom', '0.5'));
   var scale = canScale ? normalizeScale(read(SCALE_KEY)) : DEFAULT_SCALE;
   var autoHide = read(AUTOHIDE_KEY) === '1';
+  var quick = {};
+  Object.keys(QUICK_KEYS).forEach(function (name) { quick[name] = read(QUICK_KEYS[name]) === '1'; });
 
   /* ---------- Koordinatlaget ----------
      `z` er skalaen som gjelder nå, `rectZ` er skalaen `getBoundingClientRect`
@@ -257,6 +262,12 @@
     notify('autohide');
     return saved;
   }
+  function setQuick(name, on) {
+    quick[name] = !!on;
+    var saved = write(QUICK_KEYS[name], quick[name] ? '1' : '0');
+    notify('quick');
+    return saved;
+  }
 
   applyScale();
   applyAutoHide();
@@ -266,6 +277,7 @@
     DEFAULT_SCALE: DEFAULT_SCALE,
     SCALE_KEY: SCALE_KEY,
     AUTOHIDE_KEY: AUTOHIDE_KEY,
+    QUICK_KEYS: QUICK_KEYS,
     canScale: canScale,
     scale: function () { return scale; },
     setScale: setScale,
@@ -276,6 +288,8 @@
     },
     autoHide: function () { return autoHide; },
     setAutoHide: setAutoHide,
+    quick: function (name) { return quick[name]; },
+    setQuick: setQuick,
     suspendAutoHide: function (on) {
       suspended = !!on;
       applyAutoHide();

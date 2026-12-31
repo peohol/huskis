@@ -336,13 +336,20 @@ Valgfritt, per enhet, av som standard (Innstillinger → Utseende, [`visning.md`
 Står det på, er hele toppmenyen — panelet og toppkontrollene — skjult, innholdet
 begynner rett under ≡, og appen starter alltid med menyen lukket.
 
-**≡ (`#menu-toggle`) er det eneste som står igjen.** Den ligger øverst til høyre, er
+**≡ (`#menu-toggle`) er det som alltid står igjen.** Den ligger øverst til høyre, er
 minst 44 px på skjermen i alle visningsstørrelser, og er SAMME knapp på samme sted
 som ✕. Innholdet har luft øverst (`--board-pad-top`) så det første kortet begynner
 under den; luften ruller bort med resten, så ≡ holder ikke av noen fast stripe. En
 prikk (`.menu-toggle-dot`) sier at det ligger uleste varsler eller invitasjoner i menyen; den leser badgene selv.
 ≡ finnes ikke før innlogging eller over notat-/oppskriftsbildet, og ligger under alle
 modaler.
+
+**Snarveiene (`#quick-btns`)** er valgfrie: søk og favoritter, hver med sin bryter i
+Utseende, til venstre for ≡ i samme størrelse. De er kloner av knappene i
+toppkontrollene (samme ikon, navn og handling) og vises bare mens menyen er lukket —
+i den åpne menyen står originalene. Fokus går tilbake til snarveien når vinduet den
+åpnet, lukkes. En ny snarvei er én nøkkel i `QUICK_KEYS` (`display.js`), én linje i
+`quickControls` (`app.js`) og én bryter.
 
 **Menyen er den ordinære, foldet ut OVER innholdet** — ingen kopi. Klasser på
 `<html>`: `autohide-menu` (innstillingen) og `menu-open` (foldet ut nå). Board-ets
