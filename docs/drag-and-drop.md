@@ -317,8 +317,10 @@ normale — står Smetts egen 0,5.
 **EN NABO SOM ER FOR HØY TIL Å DEKKES, BYTTES PÅ MIDTEN** (`dndMidtBytte`).
 Ligger taket under FREMOVER-terskelen, er 20 % uoppnåelig også første vei: en
 sammenfoldet kategori kom ikke forbi en kategori med et par punkter i, og kunne
-ikke legges øverst. Da byttes det når midten av det løftede når naboens midte —
-samme mål som slippet bruker — litt før (`DND_MIDT_IVER`, 0,3 av det løftedes
+ikke legges øverst. Da byttes det når PEKEREN når naboens midte — nøyaktig det
+slippet avgjøres av (`insertByPoint`), så hullet står der raden lander. Midten av
+det løftede objektet duger ikke: i idévinduet ligger det et godt stykke unna
+pekeren. Byttet skjer litt før (`DND_MIDT_IVER`, 0,3 av det løftedes
 høyde), så en kategori ført nøyaktig tilbake til plassen sin havner der. Det
 trengs ingen lås: byttet flytter naboen en hel hullhøyde bort, som er mer enn
 iveren begge veier til sammen. To kategorier byttes ALLTID slik, også når naboen

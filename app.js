@@ -7582,6 +7582,8 @@
       ratio: dndOverlapRatio(a, o, 'y'),
       maks,
       høyde: a.height,
+      // Fra pekeren til målets midte: det slippet avgjøres av.
+      pekerDy: (o.top + o.height / 2) - op.position.current.y,
       // Tverraksen er Smetts egen: den minste av de to, som før.
       crossRatio: o.width > 0
         ? Math.max(0, Math.min(a.right, o.right) - Math.max(a.left, o.left))
@@ -7624,10 +7626,12 @@
   /* EN NABO SOM ER FOR HØY TIL Å DEKKES, BYTTES PÅ MIDTEN. Er taket (`maks`)
      under fremover-terskelen, kan ikke det sammenfoldede objektet dekke 20 % av
      naboen uansett hvor man drar: en kategori kom aldri forbi en kategori med
-     et par punkter i. Da gjelder midtpunktene i stedet, samme mål som slippet
-     (`insertByPoint`), så hullet viser der raden lander.
+     et par punkter i. Da gjelder det slippet selv bruker (`insertByPoint`):
+     PEKEREN mot naboens midte, så hullet viser der raden lander. Midten av det
+     løftede objektet duger ikke — i idévinduet ligger det et godt stykke unna
+     pekeren (modalen sentreres på nytt når kategorien foldes sammen).
 
-     Byttet skjer litt FØR midtene møtes (`DND_MIDT_IVER` av det løftedes høyde):
+     Byttet skjer litt FØR midten nås (`DND_MIDT_IVER` av det løftedes høyde):
      ellers ville en kategori ført nøyaktig tilbake til plassen sin stått på
      grensen. Regelen er likevel stabil av seg selv — byttet flytter naboen en
      hel hullhøyde BORT, og iveren begge veier er til sammen mindre enn det.
@@ -7638,29 +7642,40 @@
 
      Et listepunkt over en kategori har egne regler (pekeren velger mellom
      naboen og kategoriens innside). Svarer null når regelen ikke gjelder. */
+  // Objektets egen plass (hullet) er også et mål: den betyr «bli stående».
+  function dndErKilden(input) {
+    const kilde = input.dragOperation && input.dragOperation.source;
+    return !!kilde && kilde.id === input.droppable.id;
+  }
   const DND_MIDT_IVER = 0.3;      // må være under 0,5 (se over)
   function dndMidtBytte(input, tilstand) {
     const el = input.droppable.element;
-    if (!tilstand || !el || !drag.el || el === drag.el) return null;
+    if (!tilstand || !el || !drag.el || dndErKilden(input)) return null;
     const kategori = el.classList.contains('category');
     if (kategori && drag.kind === 'item') return null;
     const uoppnåelig = tilstand.maks * DND_REACH < DND_HYST.swapRatio;
     if (!uoppnåelig && !(kategori && drag.el.classList.contains('category'))) return null;
-    if (tilstand.crossRatio < DND_HYST.crossAxisRatio || !tilstand.ratio) return false;
+    if (tilstand.crossRatio < DND_HYST.crossAxisRatio) return false;
     // På vei inn fra en annen container finnes ingen side å komme fra ennå.
     if (el.parentNode !== drag.el.parentNode) {
       return tilstand.ratio >= Math.min(DND_HYST.swapRatio, tilstand.maks * DND_REACH);
     }
+    // Uten overlapp er naboen bare aktuell når slippet uansett lander her.
+    if (!tilstand.ratio && el.parentNode !== dndRowTargetCont) return false;
     const hullFørst = !!(drag.el.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
     const iver = tilstand.høyde * DND_MIDT_IVER;
-    return hullFørst ? tilstand.senter.dy < iver : tilstand.senter.dy > -iver;
+    return hullFørst ? tilstand.pekerDy < iver : tilstand.pekerDy > -iver;
   }
   function dndSortCollision(input) {
     if (dndRowInCatOffPointer(input)) return null;
     const tilstand = dndSortTilstand(input.droppable, input.dragOperation);
     const midt = dndMidtBytte(input, tilstand);
     if (!(midt === null ? dndSortAdmits(tilstand) : midt)) return null;
-    const d = Math.hypot(tilstand.senter.dx, tilstand.senter.dy);
+    // Nærmest vinner — målt fra det samme punktet som avgjorde byttet.
+    // Kategoriens egen plass måles likt, ellers er ikke avstandene sammenlignbare.
+    const fraPeker = midt !== null || (drag.kind === 'category' && dndErKilden(input));
+    const d = fraPeker ? Math.abs(tilstand.pekerDy)
+      : Math.hypot(tilstand.senter.dx, tilstand.senter.dy);
     return {
       id: input.droppable.id,
       value: d === 0 ? 1 : 1 / d,

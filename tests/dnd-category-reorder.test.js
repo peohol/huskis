@@ -7,12 +7,14 @@
   legges øverst. Hvilke kategorier som virket, avhang av hvor mange punkter de
   hadde.
 
-  Fasiten regnes av skjermen, ikke av appens egen terskel: når midten av det
-  løftede har passert midten av en høy nabo, skal hullet stå på den siden. Og
-  en jevn bevegelse én vei skal aldri flytte hullet den andre veien.
+  Fasiten regnes av skjermen, ikke av appens egen terskel. Slippet legger raden
+  før den første naboen med midten under pekeren, så i HVERT steg skal hullet stå
+  nettopp der: naboene over hullet har midten over pekeren, og de under har den
+  under. Og en jevn bevegelse én vei skal aldri flytte hullet den andre veien.
 
-  Kjøres for lister (nabo med 1–10 punkter, og en lukket) og for mappekategorier i
-  navigasjonen, med mus og finger.
+  Kjøres for lister (nabo med 0–10 punkter, og en lukket), fra én liste til en
+  annen, og for mappe- og idékategorier, med mus og finger. I idévinduet ligger
+  det løftede objektet et stykke unna pekeren, så der skilles de to målene.
 
   Kjør:
     python3 -m http.server 8000                       # fra repo-roten, i egen terminal
@@ -83,6 +85,62 @@ async function seedNav(p) {
   await p.waitForTimeout(500);
 }
 
+/* Tre idékategorier; A er tom og B har fire idéer. */
+async function seedIdeas(p) {
+  await p.evaluate(() => {
+    const H = window.__huskis, st = H.state;
+    const stamp = { ts: 0, org: 't', posTs: 0, posOrg: 't', trashed: false, collapsed: false };
+    const ny = (id, text, pos, extra) => Object.assign({ id, text, pos, cat: null, isCat: false }, stamp, extra);
+    st.ideas = [];
+    [['A', 0], ['B', 4], ['C', 1]].forEach(([navn, n], i) => {
+      st.ideas.push(ny(navn, 'Kategori ' + navn, i, { isCat: true }));
+      for (let k = 0; k < n; k++) st.ideas.push(ny(navn + k, 'Idé ' + navn + k, k, { cat: navn }));
+    });
+    H.render(); H.openIdeasModal();
+  });
+  await p.waitForTimeout(500);
+}
+
+/* Fra én liste til den under: hullet skal komme etter inn i den nye lista
+   allerede over den høye kategorien der, ikke først ved slippet. */
+async function mellomLister(p, navn) {
+  await seedList(p, 6);
+  await p.evaluate(() => {
+    const st = window.__huskis.state;
+    const g = st.universes.find((u) => u.id === st.activeUniverse).groups.find((x) => x.id === st.activeGroup);
+    const kilde = g.cards[0], a = kilde.items.find((i) => i.id === 'A');
+    const over = Object.assign({}, kilde, { id: 'over', title: 'Over', pos: -1,
+      items: [Object.assign({}, a, { id: 'X', text: 'Kategori X', home: 'over' })] });
+    g.cards[0].items = g.cards[0].items.filter((i) => (i.cat || i.id) === 'B');
+    g.cards = [over, g.cards[0]];
+    window.__huskis.render();
+  });
+  await p.waitForTimeout(300);
+  const midt = (sel) => p.evaluate((sel) => {
+    const r = document.querySelector(sel).getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  }, sel);
+  const rot = '.card[data-id="liste-6"] .items-container';
+  await G.lift(p, await midt('.category[data-id="X"] .cat-head'), true);
+  const forbi = async (px) => { const m = await midt('.category[data-id="B"]'); return { x: m.x, y: m.y + px }; };
+  await G.travel(p, () => forbi(-60), true);
+  await p.waitForTimeout(200);
+  const over = (await lesAv(p, rot)).rekke;
+  await G.travel(p, () => forbi(60), true);
+  await p.waitForTimeout(200);
+  const under = (await lesAv(p, rot)).rekke;
+  await G.drop(p, undefined, true);
+  await p.waitForTimeout(700);
+  const etter = await p.evaluate(() => {
+    const st = window.__huskis.state;
+    const g = st.universes.find((u) => u.id === st.activeUniverse).groups.find((x) => x.id === st.activeGroup);
+    return g.cards.find((c) => c.id === 'liste-6').items.filter((i) => i.isCat)
+      .sort((a, b) => a.pos - b.pos).map((i) => i.id).join('');
+  });
+  log(navn + ', til en annen liste: hullet følger med inn, på rett side, og slippet lander der',
+    over === '*B' && under === 'B*' && etter === 'BX', JSON.stringify({ over, under, etter }));
+}
+
 /* Rekkefølgen på skjermen (hullet = den løftede), og midtpunktene. */
 const lesAv = (p, rot) => p.evaluate((rot) => {
   const løftet = document.querySelector('[data-dnd-dragging]');
@@ -98,21 +156,26 @@ const lesAv = (p, rot) => p.evaluate((rot) => {
 }, rot);
 
 /* Én jevn bevegelse. Returnerer hullets plass for hvert steg, og stegene der
-   hullet står på feil side av en nabo hvis midte er passert med god margin. */
+   hullet lover en annen plass enn slippet på det punktet ville gitt. */
 async function gli(p, x, fra, til, touch, rot) {
   const steg = [], feil = [];
   const d = Math.sign(til - fra) * 12;
   for (let y = fra; d > 0 ? y <= til : y >= til; y += d) {
     await G.travel(p, { x, y }, touch, { steps: 1, settle: 16 });
-    const s = await lesAv(p, rot);
-    const hull = s.rekke.indexOf('*');
-    steg.push(hull);
-    for (const n of s.naboer) {
-      const forbi = d > 0 ? s.midt - n.midt : n.midt - s.midt;
-      const rett = d > 0 ? hull > s.rekke.indexOf(n.id) : hull < s.rekke.indexOf(n.id);
-      // Margin: ett steg pluss litt, så testen ikke måler på selve grensen.
-      if (forbi > 16 && !rett) feil.push(n.id + '@' + Math.round(y));
+    let s = await lesAv(p, rot);
+    // Hvor langt pekeren er på feil side av en nabo. Litt slark for avrunding.
+    const galt = () => s.naboer.filter((n) => {
+      const over = s.rekke.indexOf(n.id) < s.rekke.indexOf('*');
+      return (over ? n.midt - y : y - n.midt) > 3;
+    });
+    // dnd-kit kan ligge én bevegelse bak; en finger som hviler, henter det inn.
+    if (galt().length) {
+      await G.travel(p, { x, y: y + 1 }, touch, { steps: 1, settle: 60 });
+      await G.travel(p, { x, y }, touch, { steps: 1, settle: 60 });
+      s = await lesAv(p, rot);
     }
+    steg.push(s.rekke.indexOf('*'));
+    for (const n of galt()) feil.push(n.id + '@' + Math.round(y));
   }
   const tilbake = steg.some((h, i) => i && (d > 0 ? h < steg[i - 1] : h > steg[i - 1]));
   return { steg: steg.join(''), feil, tilbake };
@@ -159,39 +222,57 @@ async function prøv(p, navn, touch, rot, lagret) {
 
 const sorter = (rader) => rader.slice().sort((x, y) => x.pos - y.pos).map((x) => x.id).join('');
 
-(async () => {
-  const browser = await chromium.launch();
-  // Høy skjerm med vilje: siden skal ikke rulle av seg selv, så fasiten er ren
-  // geometri. Auto-rulling har egne tester (`dnd-mobile-autoscroll`).
-  for (const [navn, viewport, touch] of [
-    ['mobil', { width: 390, height: 1400 }, true],
-    ['desktop', { width: 1200, height: 1400 }, false],
-  ]) {
-    const ctx = await browser.newContext(Object.assign({ viewport }, touch ? { isMobile: true, hasTouch: true } : {}));
-    const p = await ctx.newPage();
-    const errs = []; p.on('pageerror', (e) => errs.push(e.message));
-    await register(p);
+const LISTE = '#board .items-container';
+const lagretListe = (p) => p.evaluate(() => {
+  const st = window.__huskis.state;
+  const g = st.universes.find((u) => u.id === st.activeUniverse).groups.find((x) => x.id === st.activeGroup);
+  return g.cards[0].items.filter((i) => i.isCat).map((i) => ({ id: i.id, pos: i.pos }));
+}).then(sorter);
 
-    for (const [antall, lukket] of (touch ? [[1], [4], [10], [4, true]] : [[4]])) {
-      await seedList(p, antall, !!lukket);
-      await prøv(p, navn + ', nabo med ' + antall + ' punkter' + (lukket ? ' (lukket)' : ''), touch, '#board .items-container',
-        async () => sorter(await p.evaluate(() => {
-          const st = window.__huskis.state;
-          const g = st.universes.find((u) => u.id === st.activeUniverse).groups.find((x) => x.id === st.activeGroup);
-          return g.cards[0].items.filter((i) => i.isCat).map((i) => ({ id: i.id, pos: i.pos }));
-        })));
-    }
-    await seedNav(p);
-    await prøv(p, navn + ', mappekategorier', touch, '#nav-board .items-container',
-      async () => sorter(await p.evaluate(() => {
-        const st = window.__huskis.state;
-        return st.universes.find((u) => u.id === st.activeUniverse).groups
-          .filter((x) => x.isCat).map((x) => ({ id: x.id, pos: x.pos }));
-      })));
-    log(navn + ': ingen JS-feil', !errs.length, errs.slice(0, 3).join(' | '));
-    await ctx.close();
-  }
+const liste = (antall, lukket) => async (p, navn, touch) => {
+  await seedList(p, antall, !!lukket);
+  await prøv(p, navn + ', nabo med ' + antall + ' punkter' + (lukket ? ' (lukket)' : ''), touch,
+    LISTE, () => lagretListe(p));
+};
+const mapper = async (p, navn, touch) => {
+  await seedList(p, 1);
+  await seedNav(p);
+  await prøv(p, navn + ', mappekategorier', touch, '#nav-board .items-container',
+    async () => sorter(await p.evaluate(() => {
+      const st = window.__huskis.state;
+      return st.universes.find((u) => u.id === st.activeUniverse).groups
+        .filter((x) => x.isCat).map((x) => ({ id: x.id, pos: x.pos }));
+    })));
+};
+const ideer = async (p, navn, touch) => {
+  await seedIdeas(p);
+  await prøv(p, navn + ', idékategorier', touch, '#ideas-body .items-container',
+    async () => sorter(await p.evaluate(() => window.__huskis.state.ideas
+      .filter((x) => x.isCat).map((x) => ({ id: x.id, pos: x.pos })))));
+};
+
+// Høy skjerm med vilje: siden skal ikke rulle av seg selv, så fasiten er ren
+// geometri. Auto-rulling har egne tester (`dnd-mobile-autoscroll`).
+async function kjør(touch, saker) {
+  const navn = touch ? 'mobil' : 'desktop';
+  // Egen nettleser: en side i bakgrunnen blir strupet, og da lyver tidene.
+  const browser = await chromium.launch();
+  const p = await (await browser.newContext(touch
+    ? { viewport: { width: 390, height: 1400 }, isMobile: true, hasTouch: true }
+    : { viewport: { width: 1200, height: 1400 } })).newPage();
+  const errs = []; p.on('pageerror', (e) => errs.push(e.message));
+  await register(p);
+  for (const sak of saker) await sak(p, navn, touch);
+  log(navn + ': ingen JS-feil', !errs.length, errs.slice(0, 3).join(' | '));
   await browser.close();
+}
+
+(async () => {
+  await Promise.all([
+    kjør(true, [liste(0), liste(4), liste(4, true), mapper]),
+    kjør(true, [liste(1), liste(10), (p, navn) => mellomLister(p, navn), ideer]),
+    kjør(false, [liste(0), liste(4), ideer, mapper]),
+  ]);
   const ok = results.filter(Boolean).length;
   console.log('\n==== ' + ok + '/' + results.length + ' PASS ====');
   process.exit(ok === results.length ? 0 : 1);
