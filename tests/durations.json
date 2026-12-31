@@ -21,6 +21,7 @@
   "tests/delete-all-done.test.js": 25,
   "tests/devices-sessions.test.js": 13,
   "tests/dnd-activation.test.js": 38,
+  "tests/dnd-category-reorder.test.js": 88,
   "tests/dnd-collapse-scroll.test.js": 10,
   "tests/dnd-compact-lift.test.js": 17,
   "tests/dnd-drop-animation.test.js": 42,
