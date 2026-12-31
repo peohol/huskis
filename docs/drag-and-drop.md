@@ -314,6 +314,18 @@ angre et bytte enn å gjøre det, og hysteresen sto på hodet. Fremover-terskele
 og tidslåsen er urørt i alle tilfeller, og ligger taket over terskelen — det
 normale — står Smetts egen 0,5.
 
+**EN NABO SOM ER FOR HØY TIL Å DEKKES, BYTTES PÅ MIDTEN** (`dndMidtBytte`).
+Ligger taket under FREMOVER-terskelen, er 20 % uoppnåelig også første vei: en
+sammenfoldet kategori kom ikke forbi en kategori med et par punkter i, og kunne
+ikke legges øverst. Da byttes det når midten av det løftede når naboens midte —
+samme mål som slippet bruker — litt før (`DND_MIDT_IVER`, 0,3 av det løftedes
+høyde), så en kategori ført nøyaktig tilbake til plassen sin havner der. Det
+trengs ingen lås: byttet flytter naboen en hel hullhøyde bort, som er mer enn
+iveren begge veier til sammen. To kategorier byttes ALLTID slik, også når naboen
+er lav eller lukket. Et listepunkt over en kategori følger sine egne regler (se
+«Politikken som måtte uttrykkes som kollisjonsdetektorer»). Vaktes av
+`dnd-category-reorder`.
+
 Å SKALERE ALLTID var galt, og det er målt: en kompakt kategori som ikke trengte
 hjelp fikk retur-terskelen senket fra 0,5 til 0,34, byttet forbi naboen og sprang
 rett tilbake igjen. Å DELE PÅ DEN MINSTE AV DE TO var også galt: det gjorde
@@ -599,7 +611,8 @@ skal stå der.
   siste rad. Begge vaktene over leser derfor pekeren i detektoren. Gjelder bare
   listepunkt-drag — en kategori kan ikke ligge i en kategori.
 
-- **En KOLLAPSET kategori er ingen nabo** — samme detektor, samme grunn. Se
+- **En KOLLAPSET kategori er ingen nabo for et LISTEPUNKT** (for en annen
+  kategori er den en nabo som andre) — samme detektor, samme grunn. Se
   stabilitets-vakten under [«Peek»](#peek-åpning-av-kollapsede-dra-mål-updatepeek-peek_ms--200-ms).
 
 - **Kolonnen er siste utvei.** Et slipp NEDENFOR alt innhold i en kolonne betyr
@@ -1025,7 +1038,7 @@ slippe, kollapses målet tilbake. Peek er ren forhåndsvisning: den rører IKKE
   **(a) en kollapset LISTE tar ikke imot** — `*RowAccept` svarer tomt for
   containere i et kollapset kort (`dndInCollapsedTarget`), og svaret leses på
   hver `sync()`, altså før draget begynner;
-  **(b) en kollapset KATEGORI er ingen NABO** — den ligger som en rad på nivå 1,
+  **(b) en kollapset KATEGORI er ingen NABO for et listepunkt** — den ligger som en rad på nivå 1,
   og hysteresen byttet plass med den, så kategorien flyktet oppover før pekeren
   nådde den. En vakt hengt på pekeren kommer for sent (kollisjonsrunden løper før
   våre `dragmove`-lyttere), så den sies i en kollisjonsdetektor:

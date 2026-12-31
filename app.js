@@ -7581,6 +7581,7 @@
     return {
       ratio: dndOverlapRatio(a, o, 'y'),
       maks,
+      høyde: a.height,
       // Tverraksen er Smetts egen: den minste av de to, som før.
       crossRatio: o.width > 0
         ? Math.max(0, Math.min(a.right, o.right) - Math.max(a.left, o.left))
@@ -7620,10 +7621,45 @@
   function dndSortAdmits(tilstand) {
     return !!tilstand && Smett.admitsSwap(tilstand, dndHyst(tilstand));
   }
+  /* EN NABO SOM ER FOR HØY TIL Å DEKKES, BYTTES PÅ MIDTEN. Er taket (`maks`)
+     under fremover-terskelen, kan ikke det sammenfoldede objektet dekke 20 % av
+     naboen uansett hvor man drar: en kategori kom aldri forbi en kategori med
+     et par punkter i. Da gjelder midtpunktene i stedet, samme mål som slippet
+     (`insertByPoint`), så hullet viser der raden lander.
+
+     Byttet skjer litt FØR midtene møtes (`DND_MIDT_IVER` av det løftedes høyde):
+     ellers ville en kategori ført nøyaktig tilbake til plassen sin stått på
+     grensen. Regelen er likevel stabil av seg selv — byttet flytter naboen en
+     hel hullhøyde BORT, og iveren begge veier er til sammen mindre enn det.
+
+     To kategorier byttes ALLTID slik, også når de er lave: nabokategorien går
+     ikke i hysterese-hukommelsen (`dndSwapRemember`), så 20 %-regelen hadde
+     ingen lås mot å sprette tilbake.
+
+     Et listepunkt over en kategori har egne regler (pekeren velger mellom
+     naboen og kategoriens innside). Svarer null når regelen ikke gjelder. */
+  const DND_MIDT_IVER = 0.3;      // må være under 0,5 (se over)
+  function dndMidtBytte(input, tilstand) {
+    const el = input.droppable.element;
+    if (!tilstand || !el || !drag.el || el === drag.el) return null;
+    const kategori = el.classList.contains('category');
+    if (kategori && drag.kind === 'item') return null;
+    const uoppnåelig = tilstand.maks * DND_REACH < DND_HYST.swapRatio;
+    if (!uoppnåelig && !(kategori && drag.el.classList.contains('category'))) return null;
+    if (tilstand.crossRatio < DND_HYST.crossAxisRatio || !tilstand.ratio) return false;
+    // På vei inn fra en annen container finnes ingen side å komme fra ennå.
+    if (el.parentNode !== drag.el.parentNode) {
+      return tilstand.ratio >= Math.min(DND_HYST.swapRatio, tilstand.maks * DND_REACH);
+    }
+    const hullFørst = !!(drag.el.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const iver = tilstand.høyde * DND_MIDT_IVER;
+    return hullFørst ? tilstand.senter.dy < iver : tilstand.senter.dy > -iver;
+  }
   function dndSortCollision(input) {
     if (dndRowInCatOffPointer(input)) return null;
     const tilstand = dndSortTilstand(input.droppable, input.dragOperation);
-    if (!dndSortAdmits(tilstand)) return null;
+    const midt = dndMidtBytte(input, tilstand);
+    if (!(midt === null ? dndSortAdmits(tilstand) : midt)) return null;
     const d = Math.hypot(tilstand.senter.dx, tilstand.senter.dy);
     return {
       id: input.droppable.id,
@@ -7691,7 +7727,9 @@
   function dndCategoryRowCollision(input) {
     const el = input.droppable.element;
     if (!el || !el.classList) return null;
-    if (el.classList.contains('collapsed')) return null;
+    // Lukket: ingen nabo for et LISTEPUNKT, som venter på at peek åpner den.
+    // En kategori kan ikke legges inni, så for den er den en nabo som andre.
+    if (drag.kind === 'item' && el.classList.contains('collapsed')) return null;
     // En RAD bytter bare plass med en kategori MOT pekeren: står hullet over
     // kategorien, bare når pekeren er under den, og omvendt. Står pekeren inne
     // i kategorien, er den målet, ikke en nabo. Et bytte den andre veien ville
