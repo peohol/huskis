@@ -431,6 +431,17 @@ fem nivåene. Den er **ren punktbasert** (`insertByPoint`): hverken 20 %-terskel
 eller reverseringslåsen gjelder der — slipp-punktet ER brukerens tydelige
 sluttintensjon, og et raskt slipp skal lande der, ikke ett hakk unna.
 
+**Naboer med LIK posisjon** (to enheter la til hver sin rad samtidig) har ikke
+noe tall mellom seg. `dndDropPos` lar da det slupne og de LIKE radene under dele
+rommet fram til neste ledige plass; en rad med egen plass skrives aldri. Radene
+som viker, stemples bare ett hakk nyere enn før (`dndSkyvPlass`): posisjonen
+reiser sammen med forelderen, og en ekte flytting fra en annen enhet skal alltid
+vinne. Kan en av dem ikke flyttes av meg, røres ingen. Alle slipp i rekkene, av
+rader og kort, og uttrekk til en ny liste eller et nytt område regner `pos` der.
+**Svaret på «hvilken kategori?» regnes om der fingeren slapp**
+(`dndSettleAtRelease`): politikken kan være én bevegelse gammel. Begge vaktes av
+`dnd-drop-position`.
+
 ### Politikken regnes om på BÅDE `dragmove` og `dragover`
 
 dnd-kit oppdaterer sin egen posisjon og kjører sin egen kollisjonsrunde uten
@@ -1312,8 +1323,8 @@ midt i det ene stedet slippet uansett blir avvist.
 
 ## `pos`-regnestykket ved slippet
 
-Ny `pos` regnes mellom naboene i leserekkefølge (`between`, `rowPos`,
-`navCardNeighbour`, `dndRowSibling`). Tre ting gjør regnestykket vanskeligere enn
+Ny `pos` regnes mellom naboene i leserekkefølge (`dndDropPos`,
+`dndCardNeighbourEl`, `dndRowSibling`). Tre ting gjør regnestykket vanskeligere enn
 det ser ut:
 
 **Klonen er ikke en nabo.** dnd-kit holder plassen med en KLONE av det løftede
@@ -1335,7 +1346,7 @@ en fremmed verdi inn i seksjonen og stokker om på resten. Det virtuelle «Mappe
 delt med meg»-kortet er dessuten aldri en nabo: det har `pos: Infinity`, og
 `between(Infinity, null)` er `Infinity`, en verdi som ikke overlever JSON —
 slippet ville lagret `pos: null` på medlemskapsraden og slettet brukerens egen
-rekkefølge. `navCardNeighbour` er regelen ett sted: den går utover i
+rekkefølge. `dndCardNeighbourEl` er regelen ett sted: den går utover i
 leserekkefølge og HOPPER OVER både det virtuelle kortet og kort i en annen
 seksjon. Både slippet og ekstraheringen bruker den, og tastaturet har alltid
 fulgt den samme regelen (`moveCtx`).

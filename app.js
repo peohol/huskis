@@ -6268,14 +6268,13 @@
     const el = drag.el;
     const moved = S.findRow(el.dataset.id);
     const srcCont = moved ? S.findContainer(S.rowParent(moved)) : null;
-    const np = extractionPos();
     const nc = moved && srcCont ? S.createContainer('') : null; // blank navn → fokuseres straks
     if (!nc) { // uventet (f.eks. ingen aktiv mappe) → rull tilbake
       restoreDraggedToOrigin();
       finishDrag();
       return;
     }
-    nc.pos = np; stampContent(nc); stampPos(nc);
+    nc.pos = extractionPos(); stampContent(nc); stampPos(nc);
 
     const fromCont = S.rowParent(moved);
     const srcRows = S.rowsOf(srcCont);
@@ -6838,26 +6837,19 @@
     const S = dragScope();
     const ph = drag.ph;
     // I nav-modalen blir det ekstraherte et NYTT OMRÅDE med bare meg som eier,
-    // altså «Mine områder» — og da gjelder seksjonsregelen i `navCardNeighbour`
+    // altså «Mine områder» — og da gjelder seksjonsregelen i `dndCardNeighbourEl`
     // (aldri det virtuelle kortets `Infinity`, aldri en pos fra en annen
     // seksjon). Board-et har verken seksjoner eller virtuelle kort.
-    if (S === navScope) {
-      const pPrevN = ph ? (navCardNeighbour(ph, -1, SECTION_OWNED) || {}).pos : null;
-      const pNextN = ph ? (navCardNeighbour(ph, 1, SECTION_OWNED) || {}).pos : null;
-      return between(pPrevN == null ? null : pPrevN, pNextN == null ? null : pNextN);
-    }
-    const prev = ph && boardRowSibling(ph, -1);
-    const next = ph && boardRowSibling(ph, 1);
-    const pPrev = prev && prev.classList.contains('card') ? (S.findContainer(prev.dataset.id) || {}).pos : null;
-    const pNext = next && next.classList.contains('card') ? (S.findContainer(next.dataset.id) || {}).pos : null;
-    return between(pPrev == null ? null : pPrev, pNext == null ? null : pNext);
+    const eier = S === navScope
+      ? (n, dir) => dndCardNeighbourEl(S, n, dir, (c) => sectionRank(c) === SECTION_OWNED) : undefined;
+    return ph ? dndDropCardPos(ph, (n) => S.findContainer(n.dataset.id), S.contKind, eier) : 0;
   }
 
   // Flytt en kategori (med alle medlemmene) fra kilde-lista til en annen liste på
   // nivå 1. Medlemmene beholder sin `cat`-peker; både kategori og medlemmer får ny
   // `home` (= mål-kortet) og stemples (home rir på posisjonsregisteret). Kategoriens
   // pos settes mellom slipp-naboene. Rebygges rent med render() etterpå.
-  function moveCategoryToCard(S, catId, sourceCardId, targetCardId, prevPos, nextPos) {
+  function moveCategoryToCard(S, catId, sourceCardId, targetCardId, np) {
     const srcCard = S.findContainer(sourceCardId);
     const tCard = S.findContainer(targetCardId);
     const srcRows = srcCard ? S.rowsOf(srcCard) : null;
@@ -6865,7 +6857,7 @@
     if (!srcCard || !tCard || !cat) return false;
     const members = srcRows.filter((r) => r.cat === catId && !r.isCat); // aktive + done + trashed
     const memberIds = new Set(members.map((r) => r.id));
-    S.setRowParent(cat, targetCardId); cat.pos = between(prevPos, nextPos); stampPos(cat);
+    S.setRowParent(cat, targetCardId); cat.pos = np; stampPos(cat);
     members.forEach((r) => { S.setRowParent(r, targetCardId); stampPos(r); });
     S.setRows(srcCard, srcRows.filter((r) => r.id !== catId && !memberIds.has(r.id)));
     S.rowsOf(tCard).push(cat, ...members);
@@ -6880,7 +6872,6 @@
     const srcCard = drag.card && S.findContainer(drag.card.dataset.id);
     const srcRows = srcCard ? S.rowsOf(srcCard) : null;
     const cat = srcRows && srcRows.find((x) => x.id === catId && x.isCat);
-    const np = extractionPos();
     const nc = cat ? S.createContainer(S.rowName(cat) || tr('common.noName')) : null;
     if (!nc) { // uventet → rull tilbake
       restoreDraggedToOrigin();
@@ -6888,7 +6879,7 @@
       finishDrag();
       return;
     }
-    nc.pos = np; stampContent(nc); stampPos(nc);
+    nc.pos = extractionPos(); stampContent(nc); stampPos(nc);
 
     // Flytt medlemmene inn i den nye containeren (ukategorisert). Aktive medlemmer
     // får pos 0..n i bevart rekkefølge; avkryssede/slettede løsnes bare fra kategorien.
@@ -7810,10 +7801,28 @@
     const b = activeRowBoard();
     if (b) b.manager.collisionObserver.forceUpdate();
   }
+  /* SVARET PÅ «HVOR» REGNES OM DER FINGEREN SLAPP. Politikken henger på
+     `dragmove`, som kommer FØR dnd-kit skriver posisjonen, så uten en
+     etterslepsrunde (`dndRowPolicyCatchUp`, bare nav-modalene) er den én
+     bevegelse gammel. Kom den siste bevegelsen inn over en kategori rett før
+     slippet, landet raden utenfor den. Bare listepunkter: en kategori hører
+     alltid til på nivå 1. */
+  function dndSettleAtRelease() {
+    const b = activeRowBoard();
+    if (drag.kind !== 'item' || !drag.el || !b) return;
+    dndSyncIntent(b.manager.dragOperation);
+    const over = dragOverCard();
+    dndPeekPending = dndPeekTarget(over);
+    const cont = dndPickRowContainer(over);
+    if (dndPeekPending || !cont || cont === drag.el.parentNode || dndInCollapsedTarget(cont)) return;
+    if (!b.registry.accepts(drag.el, cont)) return;
+    Smett.insertByPoint(drag.el, cont, b.opts.itemSelector, 'y', { x: drag.lastX, y: drag.lastY });
+  }
   /* Slippet i et mål peek ikke rakk å åpne: legg raden sist i det. Målet er
      kollapset, så det finnes ingen synlige rader å plassere seg mellom — «sist»
      er hele svaret. */
   function dndLandInPeekTarget() {
+    dndSettleAtRelease();
     const cont = dndPeekPending;
     if (!cont || !drag.el || !cont.isConnected || !dndInCollapsedTarget(cont)) return;
     appendToItemsEnd(cont, drag.el);
@@ -8084,6 +8093,65 @@
       n = dir < 0 ? n.previousElementSibling : n.nextElementSibling;
     }
     return n;
+  }
+  /* Den nye `pos` for det som ble sluppet: mellom naboene, slik de står i DOM-en.
+
+     Står naboene LIKT — to enheter la til hver sin rad samtidig — finnes det
+     ikke noe tall mellom dem, og et slipp der falt tilbake uten at noe sa fra.
+     Da deler det slupne og de like radene under det på rommet fram til neste
+     plass som er ledig. En rad med egen plass røres aldri. Kan en av de like
+     ikke flyttes av meg (`data-dnd-ignore`, samme gating som løftet), røres
+     ingen: en skriving serveren avviser, er verre enn en uavgjort rekkefølge.
+
+     `sib` gir nabo-elementet, `obj` raden bak det, og `kind` slaget
+     (`dndSkyvPlass` velger selv mellom delt og personlig rekkefølge). */
+  const dndLåstPlass = (n) => n.matches('[data-dnd-ignore]')
+    || !!n.querySelector(':scope > .cat-head[data-dnd-ignore], :scope > .card-head[data-dnd-ignore]');
+  function dndDropPos(el, { sib, obj, kind }) {
+    const nabo = (fra, dir) => { const n = sib(fra, dir); return n && obj(n) ? n : null; };
+    const posAv = (n) => (n ? obj(n).pos || 0 : null);
+    const over = nabo(el, -1), under = nabo(el, 1);
+    const a = posAv(over), b = posAv(under);
+    const np = between(a, b);
+    if (a == null || b == null || a > b || (a < np && np < b)) return np;
+    const flytt = [];
+    let n = under, steg;
+    for (;; n = nabo(n, 1)) {
+      let neste = posAv(n);
+      if (neste < a) neste = null; // en rad i utakt med rekkefølgen begrenser ikke
+      // Uten noen rad under er det fritt; ellers like store hull fram til den.
+      steg = neste == null ? 1 : (neste - a) / (flytt.length + 2);
+      const siste = a + steg * (flytt.length + 1);
+      if (a + steg > a && (neste == null || siste < neste)) break;
+      if (dndLåstPlass(n)) return np;
+      flytt.push(n);
+    }
+    flytt.forEach((x, i) => dndSkyvPlass(obj(x), kind(x), a + steg * (i + 2)));
+    return a + steg;
+  }
+  /* En nabo som bare viker plass, er ikke flyttet av brukeren. Posisjonen reiser
+     sammen med forelderen, så et ferskt stempel ville latt mitt gamle bilde av
+     raden vinne over en flytting noen andre gjorde mens jeg var frakoblet.
+     Stempelet er derfor bare ett hakk nyere enn det raden alt hadde: nok til å
+     lagres, aldri nok til å slå en ekte flytting. */
+  function dndSkyvPlass(obj, kind, np) {
+    const ts = obj.posTs || 0;
+    commitPos(obj, kind, np);
+    if (!obj._canon) obj.posTs = ts + 1;
+  }
+  // Radene: listepunkter, mapper, idéer, notatbøker, kapitler og kategoriene.
+  function dndDropRowPos(el, kind) {
+    const S = dragScope();
+    return dndDropPos(el, {
+      sib: dndRowSibling,
+      obj: (n) => (n.classList.contains('item') || n.classList.contains('category')
+        ? S.findRow(n.dataset.id) : null),
+      kind: kind || (() => S.rowKind),
+    });
+  }
+  // Kortene, i leserekkefølge på tvers av kolonnene.
+  function dndDropCardPos(el, obj, kind, sib) {
+    return dndDropPos(el, { sib: sib || boardRowSibling, obj, kind: () => kind });
   }
   /* ＋-knappen i en mappekategori skal bli stående sist i hylla.
 
@@ -8452,18 +8520,16 @@
 
      Et kort i en FREMMED seksjon hoppes over, ikke stoppes ved: slipper man
      nedenfor alt, er svaret «sist i min egen seksjon» — ikke «ingen naboer». */
-  function dndCardNeighbour(S, from, dir, keep) {
+  function dndCardNeighbourEl(S, from, dir, keep) {
     let n = from;
     while ((n = boardRowSibling(n, dir))) {
       if (!n.classList.contains('card')) continue;
       const c = S.findContainer(n.dataset.id);
       if (!c || c._virtual) continue;
-      if (keep(c)) return c;
+      if (keep(c)) return n;
     }
     return null;
   }
-  const navCardNeighbour = (from, dir, rank) =>
-    dndCardNeighbour(navScope, from, dir, (c) => sectionRank(c) === rank);
 
   // Områdene ordnes PERSONLIG: posisjonen ligger på min egen medlemskapsrad og
   // endrer aldri hva andre ser. Ny `pos` mellom naboene i leserekkefølge,
@@ -8475,12 +8541,9 @@
     const c = navScope.findContainer(el.dataset.id);
     if (c) {
       const rank = sectionRank(c);
-      const pPrev = (navCardNeighbour(el, -1, rank) || {}).pos;
-      const pNext = (navCardNeighbour(el, 1, rank) || {}).pos;
-      const np = between(pPrev == null ? null : pPrev, pNext == null ? null : pNext);
-      c.pos = np;
-      if (c._canon) cloudPersonalPos(navScope.contKind, c.id, np);
-      else stampPos(c);
+      commitPos(c, navScope.contKind, dndDropCardPos(el,
+        (n) => navScope.findContainer(n.dataset.id), navScope.contKind,
+        (n, dir) => dndCardNeighbourEl(navScope, n, dir, (x) => sectionRank(x) === rank)));
     }
     navScope.reindexColors();
     save();
@@ -8534,8 +8597,6 @@
 
     dndKeepCatAddLast();
     const catEl = el.closest('.category');
-    const prev = dndRowSibling(el, -1);
-    const next = dndRowSibling(el, 1);
 
     // Øyeblikksbilde FØR reconcile: ved overføring må mål-containeren finne den
     // flyttede raden selv om kilden reconciles først.
@@ -8546,7 +8607,7 @@
     const moved = S.findRow(el.dataset.id);
     let groupMove = null;
     if (moved) {
-      const np = between(rowPos(prev), rowPos(next));
+      const np = dndDropRowPos(el);
       const fromCont = S.rowParent(moved);
       if (targetCardId !== fromCont) {
         // En MAPPE som bytter område går gjennom move_group-RPC-en (databasen
@@ -8608,14 +8669,13 @@
       // Mål-området rebygges av render(), så peek-DOM-en forkastes: rydd
       // slotene uten re-kollaps, men behold et peek-åpnet mål vi landet i.
       const keepOpen = !!(drag.peekCard && drag.peekCard.expanded && drag.peekCard.el === targetCardEl);
-      const prevPos = rowPos(dndRowSibling(el, -1));
-      const nextPos = rowPos(dndRowSibling(el, 1));
+      const np = dndDropRowPos(el);
       clearAllPeeks(false);
       if (keepOpen) {
         const tc = S.findContainer(targetCardId);
         if (tc) { tc.collapsed = false; if (!frozen(tc)) stampContent(tc); }
       }
-      moveCategoryToCard(S, el.dataset.id, sourceCardId, targetCardId, prevPos, nextPos);
+      moveCategoryToCard(S, el.dataset.id, sourceCardId, targetCardId, np);
       finishDrag();     // rydder placeholder/skillelinjer før DOM-en bygges om
       S.render();
       save();
@@ -8626,7 +8686,7 @@
     resolvePeekOnDrop(targetCardEl, null);
     const cat = S.findRow(el.dataset.id);
     if (cat) {
-      cat.pos = between(rowPos(dndRowSibling(el, -1)), rowPos(dndRowSibling(el, 1)));
+      cat.pos = dndDropRowPos(el);
       stampPos(cat);
     }
     refreshAllCollapseCounts();
@@ -9044,13 +9104,7 @@
     if (!el || !el.isConnected) return;
     const c = boardScope.findContainer(el.dataset.id);
     if (c) {
-      const prev = boardRowSibling(el, -1);
-      const next = boardRowSibling(el, 1);
-      const pPrev = prev && prev.classList.contains('card')
-        ? (boardScope.findContainer(prev.dataset.id) || {}).pos : null;
-      const pNext = next && next.classList.contains('card')
-        ? (boardScope.findContainer(next.dataset.id) || {}).pos : null;
-      c.pos = between(pPrev == null ? null : pPrev, pNext == null ? null : pNext);
+      c.pos = dndDropCardPos(el, (n) => boardScope.findContainer(n.dataset.id), 'card');
       stampPos(c);
     }
     boardScope.reindexColors();
@@ -9590,8 +9644,6 @@
 
     dndKeepCatAddLast();
     const catEl = el.closest('.category');
-    const prev = dndRowSibling(el, -1);
-    const next = dndRowSibling(el, 1);
 
     // Øyeblikksbilde FØR reconcile: ved overføring må mål-lista finne den
     // flyttede raden selv om kilden reconciles først.
@@ -9605,7 +9657,7 @@
     if (moved) {
       S.setRowParent(moved, targetCardId);
       moved.cat = catEl ? catEl.dataset.id : null;
-      moved.pos = between(rowPos(prev), rowPos(next));
+      moved.pos = dndDropRowPos(el);
       stampPos(moved);
     }
     // Et slipp inn i en fortsatt kollapset liste/kategori (rask slipp uten peek)
@@ -9633,14 +9685,13 @@
       // Mål-lista rebygges av render(), så peek-DOM-en forkastes: rydd slotene
       // uten re-kollaps, men behold et peek-åpnet mål vi landet i.
       const keepOpen = !!(drag.peekCard && drag.peekCard.expanded && drag.peekCard.el === targetCardEl);
-      const prevPos = rowPos(dndRowSibling(el, -1));
-      const nextPos = rowPos(dndRowSibling(el, 1));
+      const np = dndDropRowPos(el);
       clearAllPeeks(false);
       if (keepOpen) {
         const tc = S.findContainer(targetCardId);
         if (tc) { tc.collapsed = false; if (!frozen(tc)) stampContent(tc); }
       }
-      moveCategoryToCard(S, el.dataset.id, sourceCardId, targetCardId, prevPos, nextPos);
+      moveCategoryToCard(S, el.dataset.id, sourceCardId, targetCardId, np);
       finishDrag();     // rydder placeholder/skillelinjer før DOM-en bygges om
       S.render();
       save();
@@ -9651,7 +9702,7 @@
     resolvePeekOnDrop(targetCardEl, null);
     const cat = S.findRow(el.dataset.id);
     if (cat) {
-      cat.pos = between(rowPos(dndRowSibling(el, -1)), rowPos(dndRowSibling(el, 1)));
+      cat.pos = dndDropRowPos(el);
       stampPos(cat);
     }
     refreshAllCollapseCounts();
@@ -18017,13 +18068,11 @@
     const catEl = drag.kind === 'category' ? null : el.closest('.category');
     resolvePeekOnDrop(ideasCardEl, catEl);
     dndKeepCatAddLast();
-    const prev = dndRowSibling(el, -1);
-    const next = dndRowSibling(el, 1);
     reconcileRows(S, IDEAS_CONT_ID, S.rowPool());
     const moved = S.findRow(el.dataset.id);
     if (moved) {
       moved.cat = catEl ? catEl.dataset.id : null;
-      moved.pos = between(rowPos(prev), rowPos(next));
+      moved.pos = dndDropRowPos(el);
       stampPos(moved);
     }
     S.reindexColors();       // kategorifargene følger posisjonen, ikke objektet
@@ -20514,16 +20563,10 @@
     if (!el || !el.isConnected) return;
     const n = findNoteById(el.dataset.id);
     if (n) {
-      const prev = boardRowSibling(el, -1);
-      const next = boardRowSibling(el, 1);
-      const pPrev = prev && prev.classList.contains('note-card')
-        ? (findNoteById(prev.dataset.id) || {}).pos : null;
-      const pNext = next && next.classList.contains('note-card')
-        ? (findNoteById(next.dataset.id) || {}).pos : null;
       // `commitPos` velger selv: et notat som er delt DIREKTE med meg står i
       // den virtuelle bokhyllen og har PERSONLIG rekkefølge; alle andre
       // stemples i synk-doc-et som før.
-      commitPos(n, 'note', between(pPrev == null ? null : pPrev, pNext == null ? null : pNext));
+      commitPos(n, 'note', dndDropCardPos(el, (x) => findNoteById(x.dataset.id), 'note'));
     }
     save();
     relayoutBoardNow(notesScope);
@@ -20679,11 +20722,9 @@
     if (!el || !el.isConnected) return;
     const p = findNoteProject(el.dataset.id);
     if (p) {
-      const prev = dndRowSibling(el, -1);
-      const next = dndRowSibling(el, 1);
-      const pPrev = prev && prev.classList.contains('card') ? (findNoteProject(prev.dataset.id) || {}).pos : null;
-      const pNext = next && next.classList.contains('card') ? (findNoteProject(next.dataset.id) || {}).pos : null;
-      const np = between(pPrev == null ? null : pPrev, pNext == null ? null : pNext);
+      const np = dndDropCardPos(el,
+        (n) => (n.classList.contains('card') ? findNoteProject(n.dataset.id) : null),
+        'noteProject', dndRowSibling);
       // Bokhyllenes rekkefølge er PERSONLIG, som områdenes: den ligger på min
       // egen medlemskapsrad og endrer aldri hva andre ser (commitPos).
       commitPos(p, 'noteProject', np);
@@ -20709,14 +20750,12 @@
     const reason = notesNavRejectTarget(targetId, sourceId);
     if (reason) { showToast(reason); throw new Error(reason); }
     clearAllDragSeparators();
-    const prev = dndRowSibling(el, -1);
-    const next = dndRowSibling(el, 1);
     const pool = S.rowPool();
     if (sourceId) reconcileRows(S, sourceId, pool);
     if (targetId !== sourceId) reconcileRows(S, targetId, pool);
     const moved = S.findRow(el.dataset.id);
     if (moved) {
-      const np = between(rowPos(prev), rowPos(next));
+      const np = dndDropRowPos(el);
       if (targetId === sourceId && moved._canon) {
         // En notatbok som er delt DIREKTE med meg står i den virtuelle
         // bokhyllen: rekkefølgen der er min egen, og den kanoniske
@@ -24997,11 +25036,7 @@
     if (!el || !el.isConnected) return;
     const n = findRecipe(el.dataset.id);
     if (!n) return;
-    const prev = boardRowSibling(el, -1);
-    const next = boardRowSibling(el, 1);
-    const posOf = (x) => (x && x.classList.contains('recipe-card') ? (findRecipe(x.dataset.id) || {}).pos : null);
-    const pPrev = posOf(prev), pNext = posOf(next);
-    commitPos(n, 'recipe', between(pPrev == null ? null : pPrev, pNext == null ? null : pNext));
+    commitPos(n, 'recipe', dndDropCardPos(el, (x) => findRecipe(x.dataset.id), 'recipe'));
     save();
     relayoutBoardNow(recipesScope);
   }
@@ -25038,9 +25073,8 @@
     navSettleCardInColumn(el);
     const b = findRecipeBook(el.dataset.id);
     if (b) {
-      const pos = (dir) => (dndCardNeighbour(recipesNavScope, el, dir, () => true) || {}).pos;
-      const pPrev = pos(-1), pNext = pos(1);
-      commitPos(b, 'recipeBook', between(pPrev == null ? null : pPrev, pNext == null ? null : pNext));
+      commitPos(b, 'recipeBook', dndDropCardPos(el, (n) => findRecipeBook(n.dataset.id), 'recipeBook',
+        (n, dir) => dndCardNeighbourEl(recipesNavScope, n, dir, () => true)));
     }
     recipesNavScope.reindexColors();
     save();
@@ -25088,7 +25122,7 @@
     clearAllDragSeparators();
     resolvePeekOnDrop(cardEl, chEl);
     dndKeepCatAddLast();
-    const np = between(rowPos(dndRowSibling(el, -1)), rowPos(dndRowSibling(el, 1)));
+    const np = dndDropRowPos(el, (n) => (n.classList.contains('category') ? 'recipeChapter' : 'recipe'));
     if (same) commitPos(obj, kind, np);
     else placeRecipeObj(kind, obj, book, chapter, np);
     refreshAllCollapseCounts();
