@@ -3,14 +3,19 @@
 Les denne når oppgaven berører **Innstillinger → Utseende**, `display.js`, eller kode som
 regner med vindusmål, rektangler, pekerkoordinater eller mediespørringer.
 
-To valg bor her, uavhengige av hverandre:
+Disse valgene bor her:
 
 | Valg | `localStorage` | Standard |
 |---|---|---|
 | **Visningsstørrelse**, 70–130 % i steg på 10 | `huskis-scale` | 100 |
 | **Skjul toppmenyen automatisk** | `huskis-autohide-menu` (`1`/`0`) | av |
+| **Vis søkeknapp** (ved ≡) | `huskis-quick-search` (`1`/`0`) | av |
+| **Vis favorittknapp** (ved ≡) | `huskis-quick-favorites` (`1`/`0`) | av |
 
-Begge er **enhetens, ikke kontoens** — som temaet ([`mork-drakt.md`](mork-drakt.md)):
+De to siste virker bare når toppmenyen skjules automatisk; ellers er bryterne
+avskrudd, men valget huskes.
+
+Alle er **enhetens, ikke kontoens** — som temaet ([`mork-drakt.md`](mork-drakt.md)):
 ingen `user_metadata`, ingen synk, og de overlever utlogging. En verdi som ikke er
 et av de sju trinnene, betyr 100 %. Hvordan den skjulte menyen oppfører seg, står i
 [`menus.md`](menus.md) («Automatisk skjult toppmeny»); resten av fila er størrelsen.

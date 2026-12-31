@@ -108,7 +108,7 @@ async function run(label, vp, mobile) {
   const innhold = {
     profile: ['account-avatar', 'account-name-form', 'account-email-form', 'delete-account-btn'],
     security: ['account-approve-form', 'session-list'],
-    display: ['theme-seg', 'scale-setting', 'autohide-toggle'],
+    display: ['theme-seg', 'scale-setting', 'autohide-toggle', 'quick-hint'],
     notifications: ['email-pref-toggle', 'push-device-list'],
     tips: ['tour-restart'],
     trash: ['trash-retention-select'],

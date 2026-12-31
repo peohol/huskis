@@ -1215,7 +1215,7 @@ body {
 
    Den skjules med `visibility`, ikke `display`: målene (syncTopChrome) og
    slippmålet i den (dra en liste til en annen mappe) trenger layouten. */
-.menu-toggle { display: none; }
+.menu-toggle, .quick-btns { display: none; }
 .autohide-menu {
   /* 44 px på SKJERMEN også når appen er skalert ned. */
   --menu-btn: max(var(--control-h), calc(44px / var(--ui-scale)));
@@ -1223,12 +1223,28 @@ body {
      når siden står helt øverst, og ingen kort trenger å vike for knappen. */
   --board-pad-top: calc(var(--safe-top) + var(--topbar-pad-y) + var(--menu-btn) + var(--board-gap));
 }
-.autohide-menu .menu-toggle {
-  display: grid;
+.autohide-menu .menu-toggle, .autohide-menu .quick-btns {
   position: fixed;
   top: calc(var(--topbar-pad-y) + var(--safe-top));
   right: calc(var(--toolbar-pad) + var(--safe-right));
   z-index: 36;               /* over hjørnegruppen (35), under alle modaler */
+}
+.autohide-menu .menu-toggle { display: grid; }
+/* Snarveiene til venstre for ≡. I den åpne menyen står de samme knappene på sin
+   vanlige plass, så her viker de for den. */
+.autohide-menu .quick-btns {
+  display: flex;
+  gap: var(--topbar-gap);
+  margin-right: calc(var(--menu-btn) + var(--topbar-gap));
+  transition: opacity 0.18s ease, visibility 0s;
+}
+.autohide-menu.menu-open .quick-btns {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease, visibility 0s 0.18s;
+}
+.autohide-menu .menu-toggle, .quick-btns .corner-btn {
   width: var(--menu-btn);
   height: var(--menu-btn);
   background: var(--glass-bg);
@@ -1237,7 +1253,7 @@ body {
   color: var(--ink);
   box-shadow: var(--shadow-md);
 }
-.autohide-menu .menu-toggle:hover { background: var(--control-bg-hover); }
+.autohide-menu .menu-toggle:hover, .quick-btns .corner-btn:hover { background: var(--control-bg-hover); }
 .autohide-menu.menu-open .menu-toggle { background: var(--control-bg); box-shadow: var(--shadow-sm); }
 .menu-toggle > .icon { grid-area: 1 / 1; font-size: 26px; transition: opacity 0.18s, transform 0.18s; }
 .menu-toggle > .menu-toggle-close,
@@ -1257,7 +1273,7 @@ body {
   box-shadow: 0 1px 3px rgba(0,0,0,0.3);
 }
 html:not(.menu-open) body:has(.corner-btn > .menu-badge:not([hidden])) .menu-toggle-dot { display: block; }
-body.no-auth .menu-toggle, body.note-editing .menu-toggle { display: none; }
+body.no-auth :is(.menu-toggle, .quick-btns), body.note-editing :is(.menu-toggle, .quick-btns) { display: none; }
 
 .autohide-menu .topbar,
 .autohide-menu .corner-controls {
@@ -1300,6 +1316,7 @@ body.no-auth .menu-toggle, body.note-editing .menu-toggle { display: none; }
   .autohide-menu .topbar, .autohide-menu .corner-controls { transform: none; }
   .autohide-menu .topbar, .autohide-menu .corner-controls,
   .autohide-menu.menu-open .topbar, .autohide-menu.menu-open .corner-controls,
+  .autohide-menu .quick-btns, .autohide-menu.menu-open .quick-btns,
   .menu-toggle > .icon { transition: none; }
 }
 
@@ -4221,6 +4238,7 @@ body.no-auth .corner-controls { display: none; }
 .toggle-switch .toggle-knob { transform: translateX(calc(var(--knob-drag, var(--knob-p, 0)) * 22px)); }
 .toggle-switch[aria-checked="true"] { --knob-p: 1; }
 .toggle-switch.is-tog-drag .toggle-knob { transition: none; }
+.toggle-switch:disabled { opacity: 0.35; cursor: not-allowed; }
 .toggle-switch:focus-visible { outline: var(--focus-w) solid var(--focus); outline-offset: 2px; }
 
 /* ---------------- Språkvelger ----------------

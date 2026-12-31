@@ -20765,7 +20765,7 @@
      fokus, klikk og skjermleser i én sving; en nettleser uten støtte får
      `aria-hidden`, som i det minste holder opplesningen ute. */
   function setNoteEditorInert(on) {
-    ['topbar', 'corner-controls', 'menu-toggle'].forEach((id) => {
+    ['topbar', 'corner-controls', 'quick-btns', 'menu-toggle'].forEach((id) => {
       const el = document.getElementById(id);
       if (!el) return;
       if (on) { el.inert = true; el.setAttribute('aria-hidden', 'true'); }
@@ -31569,6 +31569,22 @@
   const scaleUpBtn = document.getElementById('scale-up');
   const scaleValueBtn = document.getElementById('scale-value');
   const autoHideToggle = document.getElementById('autohide-toggle');
+  /* Snarveiene ved ≡ er kloner av toppkontrollene: samme ikon, navn og handling.
+     Fokus går tilbake til klonen når vinduet den åpnet, lukkes. */
+  const quickBtnsEl = document.getElementById('quick-btns');
+  const quickControls = [['search', searchBtn, openSearchModal], ['favorites', favoritesBtn, openFavoritesModal]]
+    .map(([name, source, open]) => {
+      const btn = source.cloneNode(true);
+      btn.removeAttribute('id');
+      btn.dataset.quick = name;
+      btn.addEventListener('click', open);
+      quickBtnsEl.appendChild(btn);
+      const toggle = document.querySelector('[data-quick-toggle="' + name + '"]');
+      toggle.addEventListener('click', () => {
+        if (!DISPLAY.setQuick(name, !DISPLAY.quick(name))) showToast(tr('display.notStored'));
+      });
+      return { name, btn, toggle };
+    });
   // Uten støtte for skalering i nettleseren er valget en knapp som ikke gjør noe.
   document.getElementById('scale-setting').hidden = !DISPLAY.canScale;
   document.getElementById('scale-hint').hidden = !DISPLAY.canScale;
@@ -31585,6 +31601,11 @@
       btn.disabled = atLimit;
     });
     autoHideToggle.setAttribute('aria-checked', DISPLAY.autoHide() ? 'true' : 'false');
+    quickControls.forEach(({ name, btn, toggle }) => {
+      btn.hidden = !DISPLAY.quick(name);
+      toggle.setAttribute('aria-checked', DISPLAY.quick(name) ? 'true' : 'false');
+      toggle.disabled = !DISPLAY.autoHide();     // uten virkning når menyen alltid står framme
+    });
   }
   function setDisplayScale(n) {
     if (n === null || n === DISPLAY.scale()) return;
