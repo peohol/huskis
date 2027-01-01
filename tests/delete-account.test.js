@@ -244,6 +244,8 @@ async function run(label, vp, mobile) {
     // Notatenes samskrivingslager blir liggende ved utlogging, men ikke her.
     ['hk-note-ops:', 'hk-note-crdt:', 'hk-note-draft:']
       .forEach((k) => localStorage.setItem(k + uid, '[]'));
+    // En levende fanes operasjon: kontoen er borte, så ingen skal ta den opp.
+    localStorage.setItem('hk-ops:' + uid + ':x', '{}');
   }, ids.uD);
   const span = await swipeInfo(p);
   await swipe(p, span.right - span.left, kind);
@@ -288,6 +290,8 @@ async function run(label, vp, mobile) {
   log(label + ' 6: notatenes kø, kopier og utkast er ryddet',
     await p.evaluate((uid) => ['hk-note-ops:', 'hk-note-crdt:', 'hk-note-draft:']
       .every((k) => localStorage.getItem(k + uid) === null), ids.uD));
+  log(label + ' 6: ventende delings-operasjoner er ryddet',
+    await p.evaluate((uid) => !Object.keys(localStorage).some((k) => k.startsWith('hk-ops:' + uid)), ids.uD));
 
   /* ---------- 7) Den slettede kontoen kommer ikke inn igjen ---------- */
   await p.locator('#auth-email').fill('d@x.no');

@@ -21404,13 +21404,14 @@
     noteOps = mergeNoteQueue(noteOpsKey(), noteOps,
       (o) => o && o.id && o.note && typeof o.u === 'string');
   }
+  function saveNoteOps() { noteOpsUnsaved = !writeJsonStore(noteOpsKey(), noteOps); }
   function dropNoteOps(gone) {
     loadNoteOps();
     const rows = noteOps.filter(gone);
     if (!rows.length) return;
     settleNoteRows(rows);
     noteOps = noteOps.filter((o) => !noteRowsSettled.has(o.id));
-    noteOpsUnsaved = !writeJsonStore(noteOpsKey(), noteOps);
+    saveNoteOps();
   }
   // Radenes bytes; en rad som ikke lar seg lese, hoppes over.
   const noteRowBytes = (rows) => rows.map((o) => {
@@ -21423,7 +21424,7 @@
     noteRowsOwn.add(row.id);
     loadNoteOps();
     noteOps.push(row);
-    noteOpsUnsaved = !writeJsonStore(noteOpsKey(), noteOps);
+    saveNoteOps();
     clearTimeout(noteOpsTimer);
     noteOpsTimer = setTimeout(() => { noteOpsTimer = null; pushNoteOps(); }, 300);
     refreshNoteSaveStatus();
@@ -30609,10 +30610,16 @@
       return rejected.size > 0 || pending() || noteOps.length > 0 || noteDrafts.length > 0;
     }
     /* … og ligger noe av det ikke engang på enheten? Hver kø skrives for seg, så
-       én kan være uten plass selv om innholdsbufferen gikk. */
+       én kan være uten plass selv om innholdsbufferen gikk. Svaret gis etter et
+       nytt forsøk: en skriving kan være bestilt, og det kan være blitt plass. */
     function onlyInMemory() {
+      flushCacheWrite();
+      if (rejected.has(CACHE_REJECT_KEY)) writeCacheNow();
+      if (noteOpsUnsaved) { loadNoteOps(); saveNoteOps(); }
+      if (noteDraftsUnsaved) saveNoteDrafts();
+      const opsKept = opStore.persist();
       return rejected.has(CACHE_REJECT_KEY) || (noteOpsUnsaved && noteOps.length > 0)
-        || noteDraftsUnsaved || !opStore.persist();
+        || noteDraftsUnsaved || !opsKept;
     }
     return { refresh: paint, offline, unsaved, onlyInMemory, noteReachable, noteNetworkFailure, noteRejected,
       clearRejected, clearServerRejections, beginRetry, endRetry, snapshot, start, stop };
@@ -30676,6 +30683,11 @@
     const WAIT_POLL_MS = 400;
     let waitMaxPolls = 150; // ≈ 60 s
 
+    // Når brukeren sist gjorde noe med nøkkelen i denne fanen, også om det er
+    // ferdig: en eldre operasjon fra en lukket fane skal ikke slå det.
+    const lastAt = new Map();
+    const outdated = (key, saved) => !!key && lastAt.get(key) > saved.at;
+
     function hasPending(key) {
       return (running && running.key === key) || queue.some((o) => o.key === key);
     }
@@ -30700,6 +30712,14 @@
         return;
       }
       const op = running = queue.shift();
+      // Fanene kan dele innlogging: er kontoen byttet i en annen fane, skal ikke
+      // den forriges operasjon utføres som den nye. Posten venter på kontoen sin.
+      if (op.saved && (!(await sessionIs(op.saved.user)) || op._epoch !== epoch)) {
+        running = null;
+        opStore.release(op.saved);
+        pump();
+        return;
+      }
       if (op.saved) opStore.markSent(op.saved);
       let value, err = null;
       try { value = await op.run(); }
@@ -30741,6 +30761,7 @@
     function enqueue(op) {
       op._epoch = epoch;
       if (op.key) {
+        if (op.saved) lastAt.set(op.key, op.saved.at);
         const dup = queue.find((o) => o.key === op.key);
         if (dup) {
           // Siste tilstand vinner, på plassen den første hadde i køen.
@@ -30765,6 +30786,7 @@
     }
     function clear() {
       epoch++; // forkaster også en ev. operasjon som er i lufta akkurat nå
+      lastAt.clear();
       queue.splice(0).forEach((op) => { if (op.saved) opStore.release(op.saved); });
       clearTimeout(retryTimer);
       retryDelay = 1000;
@@ -30786,7 +30808,7 @@
     function holds(savedId) {
       return [running, ...queue].some((o) => o && o.saved && o.saved.id === savedId);
     }
-    return { enqueue, cancel, clear, hasPending, holds, busy, retryNow,
+    return { enqueue, cancel, clear, hasPending, outdated, holds, busy, retryNow,
       waitLimit(n) { waitMaxPolls = n; } }; // testkrok
   })();
 
@@ -30838,8 +30860,10 @@
     // Fanen behandler ikke kontoen lenger, men lever videre: posten står uten
     // eier, så en annen fane på kontoen tar den over.
     function release(e) {
-      unkept.delete(e.id);
-      if (localStorage.getItem(prefix(e.user) + e.id) === null) return; // besvart, eller kontoen er slettet
+      const memoryOnly = unkept.delete(e.id) && goneAccount !== e.user;
+      // Ikke på disken: besvart, eller kontoen er slettet. Har den aldri fått
+      // plass, er dette siste sjanse.
+      if (!memoryOnly && localStorage.getItem(prefix(e.user) + e.id) === null) return;
       e.tab = '';
       write(e);
     }
@@ -30881,6 +30905,14 @@
     if (error) throw error;
     return data;
   };
+  // Hvem et kall går som akkurat nå. Uten svar (ingen økt, eller nettet er borte
+  // mens den fornyes) er det ingen, og operasjonen venter til neste runde.
+  async function sessionIs(userId) {
+    try {
+      const { data } = await acli().auth.getSession();
+      return !!data.session && data.session.user.id === userId;
+    } catch (e) { return false; }
+  }
   const SHARE_OPS = {
     lock: {
       key: (a) => (a.exception ? 'unlock:' : 'lock:') + a.type + ':' + a.id,
@@ -30915,9 +30947,14 @@
       hold: (a) => {
         suppressedRows.add(a.id);
         removeSharedLocally(a.id);
-        if (!cloudBase) return;
-        cloudBase = withoutSuppressed(cloudBase);
-        if (state._base) { state._base = cloudBase; persistedBaseSig = canonical(cloudBase); }
+        // Hver for seg: `cloudBase` er tom etter en flytting eller en godtatt
+        // invitasjon, mens basen på enheten fortsatt er full.
+        if (cloudBase) cloudBase = withoutSuppressed(cloudBase);
+        if (state._base) {
+          state._base = withoutSuppressed(state._base);
+          persistedBaseSig = canonical(state._base);
+          saveLocal();
+        }
       },
       release: (a) => suppressedRows.delete(a.id),
       send: (a) => acli().rpc('leave_share', { p_type: a.type, p_id: a.id }),
@@ -31051,6 +31088,9 @@
     // Byttet kontoen eller startet demoen imens, tas postene opp i en senere runde.
     if (!entries.length || demoActive || !authUser || authUser.id !== user) return;
     entries.forEach((e) => {
+      const { key } = SHARE_OPS[e.kind];
+      // Før overlayet legges på: det nyeste valget skal stå.
+      if (opQueue.outdated(key && key(e.args), e)) { opStore.drop(e); return; }
       const op = buildShareOp(e.kind, e.args, e, { fail: () => reportLostOp(e) });
       if (Date.now() - e.at > SHARE_OP_MAX_AGE_MS) {
         e.sent = false;
@@ -31334,7 +31374,7 @@
       markNoteRowsAtPull();
       const my = await rpcMyDoc();
       reached = true; // pull-en kom fram — skrivingene er ikke prøvd ennå
-      if (!my || !authUser || authUser.id !== user) return;
+      if (!my) return;
       /* Demoen kan ha startet MENS pullen var i lufta. Da peker `state` på
          kulissen, og alt under — fletting, `applyMyDoc`, push — ville lest den
          som brukerens innhold: serverens rader ville dukket opp midt i demoen,

@@ -757,6 +757,12 @@ samme beskrivelsen brukes når en operasjon tas opp igjen etter en omstart.
 - Lar den seg ikke gjøre etter en omstart, sier en egen beskjed hva som ikke ble
   gjennomført. Kan serveren ha fått den FØR omstarten (`sent`), sier beskjeden i
   stedet at det ikke er bekreftet — et nei kan da bety at den alt var utført.
+- Det NYESTE valget vinner, ikke det som kom sist i køen: har fanen selv gjort
+  noe senere med den samme nøkkelen, ferdig eller ikke, droppes en eldre post fra
+  en lukket fane (`opQueue.outdated`).
+- Rett før kallet sjekkes det at økten tilhører kontoen operasjonen ble gjort på
+  (`sessionIs`). Fanene kan dele innlogging, og en annen fane kan ha byttet den.
+  Gjør den ikke det, slippes posten og venter.
 - Logger fanen ut, slipper den postene (`release`), så en annen fane på kontoen
   tar dem over; et kall som alt er ute, slippes først når det er avgjort.
 - Får en post ikke plass på enheten, prøves den igjen hver synk-runde og når
@@ -765,7 +771,8 @@ samme beskrivelsen brukes når en operasjon tas opp igjen etter en omstart.
 - Kontosletting fjerner postene.
 
 **«Forlat» og basen.** Et forlatt objekt tas ut av `cloudBase`/`state._base` i
-det øyeblikket brukeren forlater det (`withoutSuppressed`). Sto det igjen der,
+det øyeblikket brukeren forlater det (`withoutSuppressed`), hver for seg: den
+første er tom fra en flytting eller en godtatt invitasjon til neste pull. Sto det igjen der,
 ville en omstart før `leave_share` landet lest «finnes i basen, ikke lokalt» som
 en sletting — og slettet innholdet for de andre eierne.
 
