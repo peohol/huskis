@@ -583,18 +583,70 @@ async function kjor() {
       !ventende(d, 'kari@x.no').length && sagt && await poster(p, ME) === 0, [ventende(d, 'kari@x.no').length, sagt]);
   }
 
-  // To levende faner, og ingenting får plass: valget når den eldre fanen direkte.
+  // To levende faner, og ingenting får plass: valget når den andre fanen direkte.
+  // Fanene har gjort ulikt mange valg før, og det skal ikke avgjøre hvem som er nyest.
+  const bibInvitasjon = bib('invite', 0, 'out', { p_share: undefined, p_email: 'kari@x.no', p_mutual: true });
+  const direkte = [
+    ['medeier, så fjernet', eier, ['kick', kari], (d) => !inne(d) && !ventende(d, 'kari@x.no').length],
+    ['lenke på, så av', ['link', bok], ['unlink', bok], (d) => d.recipe_links.length === 0],
+    ['delt, så felles bibliotek avsluttet', bibInvitasjon, bib('end', 73, 'both'),
+      (d) => S(d, 73) === 'revoked' && !d.recipe_library_shares.some((x) => x.status === 'pending'), medFelles(KARI)],
+  ];
+  for (const [navn, gammel, ny, sant, db0] of direkte) {
+    for (const [qFør, pFør, pSist] of [[0, 0], [3, 0], [0, 3], [3, 0, true]]) {
+      await start(p, db0 || medDeling);
+      let q = await nyFane();
+      await uten(q); await full('hk-ops', q); await full('hk-ops');
+      for (let i = 0; i < pFør; i++) { await velg(p, 'allow'); await p.waitForFunction(() => !__huskis.opQueue.busy()); }
+      for (let i = 0; i < qFør; i++) await velg(q, i % 2 ? 'allow' : 'deny');
+      await gjør(q, gammel);
+      // Fanen som velger sist, kan også være åpnet etterpå.
+      const velger = pSist ? await nyFane() : p;
+      await full('hk-ops', velger);
+      await gjør(velger, ny);
+      await velger.waitForFunction(() => !__huskis.opQueue.busy());
+      await nett(q); await q.waitForFunction(() => !__huskis.opQueue.busy());
+      await q.waitForTimeout(400);
+      d = await db(p);
+      check('15: helt fullt, og den eldre fanen lever — ' + navn + ' (' + [qFør, pFør] + (pSist ? ', ny fane' : '') + ')',
+        sant(d) && await nyere(q) && !await nyere(velger), [sant(d), await nyere(q), await nyere(velger)]);
+      if (velger !== p) await velger.close();
+      await q.close();
+    }
+  }
+
+  // En melding som kommer sent, gjør ikke et eldre valg til det nyeste.
   {
-    await start(p, medDeling);
-    const q = await nyFane();
-    await uten(q); await full('hk-ops', q); await gjør(q, eier);
-    await full('hk-ops'); await gjør(p, ['kick', kari]);
+    await start(p, medDeling); await full('hk-ops');
+    await velg(p, 'deny'); await gjør(p, ['kick', kari]);
     await p.waitForFunction(() => !__huskis.opQueue.busy());
-    await nett(q); await q.waitForFunction(() => !__huskis.opQueue.busy());
-    await q.waitForTimeout(400);
+    await p.evaluate(() => window.__plass());
+    const gammel = { id: 'x', user: ME, tab: 'borte', n: 1, at: 1, kind: 'invite', args: eier[1] };
+    await p.evaluate(({ gammel, U2, ME }) => {
+      gammel.at = Date.now() - 1000;
+      const at = { n: 0, at: 1, id: 'y', sig: '' };
+      const c = new BroadcastChannel('hk-ops');
+      c.postMessage({ key: 'hk-ops-last:' + ME + ':access:universe:' + U2 + ':kari@x.no', c: { kick: { made: at, done: at } } });
+      localStorage.setItem('hk-ops:' + ME + ':x', JSON.stringify(gammel));
+    }, { gammel, U2, ME });
+    await p.waitForTimeout(100);
+    await p.evaluate(() => __huskis.cloudCycle()); await ro(p); await ro(p);
+    check('15: en sen melding om et eldre valg endrer ikke hva som er nyest', !ventende(await db(p), 'kari@x.no').length && await poster(p, ME) === 0);
+  }
+
+  // «Avslutt» i dialogen gjelder det felles biblioteket, uansett hvem som startet det.
+  for (const starter of [ME, KARI]) {
+    await start(p, medFelles(starter));
+    const q = await nyFane();
+    await uten(q); await gjør(q, bibInvitasjon);
+    await p.evaluate(() => __huskis.openLibraryShare());
+    await p.locator('#share-modal [data-library-id] button', { hasText: 'Avslutt' }).click();
+    await p.click('#confirm-ok'); await ro(p);
+    await q.close(); await p.waitForTimeout(200);
+    await p.evaluate(() => __huskis.cloudCycle()); await ro(p); await ro(p);
     d = await db(p);
-    check('15: helt fullt, og den eldre fanen lever — «Gjør til medeier» sendes ikke, og det sies fra', !inne(d) && !ventende(d, 'kari@x.no').length && await nyere(q));
-    await q.close();
+    check('15: «Avslutt» i dialogen stopper en eldre invitasjon (startet av ' + (starter === ME ? 'meg' : 'Kari') + ')',
+      S(d, 73) === 'revoked' && !d.recipe_library_shares.some((x) => x.status === 'pending'));
   }
 
   // Var invitasjonen godtatt da den ble trukket tilbake, skal det ikke se ut som om det gikk.

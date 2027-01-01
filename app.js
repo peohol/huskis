@@ -30835,7 +30835,6 @@
     const aliveName = (tab) => 'hk-ops-tab:' + tab;
     const locks = typeof navigator !== 'undefined' && navigator.locks;
     if (locks) locks.request(aliveName(me), () => new Promise(() => {})).catch(() => {});
-    let lastN = 0;
     const keys = (userId) => Object.keys(localStorage).filter((k) => k.startsWith(prefix(userId)));
     // Rekkefølgen brukeren valgte i, på tvers av fanene: et løpenummer, for
     // klokken kan stilles. Klokkeslettet skiller bare to like nummer.
@@ -30859,18 +30858,26 @@
     function noteChoice(e, done) {
       const key = choiceOf(e), label = labelOf(e);
       const at = { n: e.n, at: e.at, id: e.id, sig: sigOf(e) };
-      const note = { key, label, at, done };
-      choices.set(key, withChoice(choices.get(key) || {}, note));
-      if (otherTabs) otherTabs.postMessage(note);
-      try { setItemMakingRoom(key, () => JSON.stringify(withChoice(onDisk(key), note))); } catch (err) { /* minnet har det */ }
+      const own = { [label]: { made: at, done: done ? at : undefined } };
+      learn({ key, c: own });
+      if (otherTabs) otherTabs.postMessage({ key, c: own });
+      try { setItemMakingRoom(key, () => JSON.stringify(merged(onDisk(key), own))); } catch (err) { /* minnet har det */ }
     }
-    const withChoice = (c, { label, at, done }) => {
-      const own = c[label] || {};
-      return Object.assign({}, c, { [label]: { made: later(own.made, at), done: done ? later(own.done, at) : own.done } });
-    };
-    // Er det helt fullt, står ikke valget på enheten. De levende fanene får det direkte.
+    const merged = (a, b) => Object.keys(b).reduce((c, label) => {
+      const x = c[label] || {}, y = b[label];
+      return Object.assign(c, { [label]: { made: later(x.made, y.made), done: later(x.done, y.done) } });
+    }, Object.assign({}, a));
+    const learn = ({ key, c }) => choices.set(key, merged(choices.get(key) || {}, c));
+    // Er det helt fullt, står ikke valget på enheten. De levende fanene får det
+    // direkte, og en ny fane spør de andre om det de vet.
     const otherTabs = typeof BroadcastChannel !== 'undefined' && new BroadcastChannel('hk-ops');
-    if (otherTabs) otherTabs.onmessage = ({ data }) => choices.set(data.key, withChoice(choices.get(data.key) || {}, data));
+    if (otherTabs) {
+      otherTabs.onmessage = ({ data }) => {
+        if (data.key) learn(data);
+        else choices.forEach((c, key) => otherTabs.postMessage({ key, c }));
+      };
+      otherTabs.postMessage({});
+    }
     /* Det nyere som slår `e`. Et valg som ennå ikke er gjennomført, kan gå tapt
        (ikke plass på enheten). Da står et eldre, LIKT valg, og det som tar bort
        tilgang — mens et eldre valg som gir noe annet, ikke skal komme tilbake.
@@ -30927,9 +30934,10 @@
       noteAccountGone();
       if (!authUser || goneAccount === authUser.id) return null;
       const user = authUser.id;
-      lastN = 1 + Math.max(lastN, ...read(user).map((e) => e.n || 0),
-        ...choiceKeys(user).flatMap((k) => stamps(onDisk(k))).map((x) => x.n || 0));
-      const e = { id: uid(), user, tab: me, n: lastN, at: Date.now(), kind, args };
+      // Høyere enn alt enheten og fanene har sett, også det som bare ligger i minnet.
+      const known = choiceKeys(user).map(onDisk).concat([...choices.values()]).flatMap(stamps).concat(read(user));
+      const n = 1 + Math.max(0, ...known.map((x) => x.n || 0));
+      const e = { id: uid(), user, tab: me, n, at: Date.now(), kind, args };
       write(e);
       return e;
     }
@@ -35989,7 +35997,7 @@
     syncStatus, retrySyncNow,
     canonicalAppUrl, authRedirectUrl, loginApproveUrl,
     get cloudBase() { return cloudBase; },
-    openShare, openObjMenu, closeObjMenu, showToast, updateSafety, save,
+    openShare, openLibraryShare, openObjMenu, closeObjMenu, showToast, updateSafety, save,
     systemBack, // Androids tilbakeknapp — broen settes bare opp i native runtime
     // Har appen nådd readiness-punktet? Leses i enhetsøkten (chrome://inspect)
     // for å måle at en offline kaldstart rekker det innenfor `readyTimeout`.
