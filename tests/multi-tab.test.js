@@ -70,7 +70,13 @@
        «kontoen er slettet» eller et utkast på vei.
    32. Avviser serveren teksten i et låst notat, bygger det som skrives etter at
        låsen er tatt av, på det serveren har — også i en annen åpen fane.
-   33. Er nettleserdataene tømt, men kontoen finnes, lagres det på enheten igjen.
+   33. Er nettleserdataene tømt, men kontoen finnes, lagres det på enheten igjen,
+       også uten nett når fanen lukkes før serveren har svart.
+   34. Et nytt notat som åpnes før raden er synket, beholder alt som skrives.
+   35. En forbigående feil fra serveren kaster ingen tekst.
+   36. En avvisning gjelder bare sitt eget notat og sin egen konto, og den
+       avviste teksten ligger ikke igjen når notatet lukkes før serveren svarer.
+   37. Blir det skrevet før notatets egen henting nektes, meldes det som kastes.
 
   Ett viewport: ren lagringslogikk, uten avhengighet av layout eller pekertype.
 
@@ -516,8 +522,10 @@ let browser;
       await tick(one, ID.a);
       await one.waitForTimeout(300);   // bufferen er skrevet
       await two.evaluate(() => window.HK_MOCK.setOffline(true));
-      await two.evaluate(() => Object.keys(localStorage)
-        .filter((k) => k.startsWith('mine-lister-v1:uMe')).forEach((k) => localStorage.removeItem(k)));
+      await two.evaluate(() => {
+        localStorage.setItem('hk-deleted-accounts', '["uMe"]');
+        Object.keys(localStorage).filter((k) => k.startsWith('mine-lister-v1:uMe')).forEach((k) => localStorage.removeItem(k));
+      });
       await one.waitForFunction(() => !localStorage.getItem('mine-lister-v1:uMe'), null, { timeout: 8000, polling: 20 });
       if (senere) { await tick(one, ID.b); await one.waitForTimeout(300); }
       await close(one);
@@ -531,6 +539,7 @@ let browser;
     await one.evaluate((n) => window.__huskis.queueNoteDraft(n, { title: 'x', doc: { v: 1, blocks: [] } }), '00000000-0000-4000-8000-000000000231');
     await two.evaluate(() => window.HK_MOCK.setOffline(true));
     await two.evaluate(() => {   // fanen som slettet, skriver heller ikke bufferen tilbake
+      localStorage.setItem('hk-deleted-accounts', '["uMe"]');
       Object.keys(localStorage).filter((k) => k.split(':').includes('uMe')).forEach((k) => localStorage.removeItem(k));
       Storage.prototype.setItem = () => {};
     });
@@ -1020,7 +1029,7 @@ let browser;
     await page.waitForTimeout(500);
     const t = await toastText(page);
     check('26b: flere notater mistet tekst: alle nevnes, sammen med tilgangen',
-      /ikke lenger tilgang/.test(t) && t.includes('«Notat»') && t.includes('«Fritt»') && /ble ikke lagret/.test(t), t);
+      /ikke lenger tilgang til ett eller flere notater/.test(t) && t.includes('«Notat»') && t.includes('«Fritt»') && /ble ikke lagret/.test(t), t);
     await ctx.close();
   });
 
@@ -1143,6 +1152,148 @@ let browser;
     await page.evaluate(() => window.__huskis.cloudCycle());
     await page.waitForFunction(() => (localStorage.getItem('mine-lister-v1:uMe') || '').includes('Liste'), null, { timeout: 15000, polling: 100 }).catch(() => {});
     check('33: kontoen finnes, så bufferen kommer tilbake', (await buffer(page) || '').includes('Liste'));
+    await ctx.close();
+  });
+
+  parts.push(async () => { // 33) … uten nett, og fanen lukkes
+    const { ctx, one, two } = await pair();
+    await two.evaluate(() => {   // de andre fanene skriver ikke noe tilbake
+      window.HK_MOCK.setOffline(true);
+      const sett = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (k, v) { if (!k.startsWith('mine-lister-v1')) sett.call(this, k, v); };
+      Object.keys(localStorage).filter((k) => k.startsWith('mine-lister-v1')).forEach((k) => localStorage.removeItem(k));
+    });
+    await one.waitForFunction(() => !localStorage.getItem('mine-lister-v1:uMe'), null, { timeout: 8000, polling: 20 });
+    await tick(one, ID.b);
+    await close(one);
+    const tre = await open(ctx, null, true);
+    check('33: … også uten nett, når fanen lukkes før serveren har svart', (await local(tre))[ID.b].done === true, await local(tre));
+    await ctx.close();
+  });
+
+  parts.push(async () => { // 34)
+    const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 } });
+    const page = await open(ctx, fullDB());
+    await page.evaluate(() => {
+      const c = window.__huskis.client, rpc = c.rpc.bind(c);
+      window.__nektet = 0;
+      c.rpc = async (n, p) => {
+        const svar = await rpc(n, p);
+        if (n === 'note_crdt_load' && svar.error) window.__nektet++;
+        return svar;
+      };
+      window.__huskis.addNote();
+    });
+    const ord = Array.from({ length: 40 }, (_, i) => 'ord' + i).join(' ');
+    await page.click('#note-doc');
+    await page.keyboard.type(ord, { delay: 25 });
+    await page.waitForFunction(() => { const i = window.__huskis.noteLiveInfo; return i && !i.seedPending && !i.ops; }, null, { timeout: 20000, polling: 100 }).catch(() => {});
+    await page.waitForTimeout(600);
+    const id = await page.evaluate(() => window.__huskis.noteLiveInfo.id);
+    check('34 oppsett: serveren kjente ikke notatet ved første henting', await page.evaluate(() => window.__nektet > 0));
+    check('34: alt som skrives i et nytt notat, når serveren', await logText(page, id) === ord, await logText(page, id));
+    check('34: … uten en beskjed om at noe ikke ble lagret', !/ble ikke lagret/.test(await toastText(page)), await toastText(page));
+    await ctx.close();
+  });
+
+  for (const feil of [{ code: '500', message: 'Internal Server Error' }, { code: 'PGRST301', message: 'JWT expired' }]) parts.push(async () => { // 35)
+    const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 } });
+    const page = await open(ctx, fullDB());
+    await openNote(page, N1);
+    await page.evaluate((feil) => {
+      const c = window.__huskis.client, rpc = c.rpc.bind(c);
+      window.__feilet = 0;
+      c.rpc = (n, p) => (n === 'note_crdt_push' && !window.__slipp
+        ? (window.__feilet++, Promise.resolve({ data: null, error: feil })) : rpc(n, p));
+    }, feil);
+    await type(page, ' BEHOLDT');
+    await page.waitForFunction(() => window.__feilet > 0, null, { timeout: 15000, polling: 50 });
+    await page.waitForTimeout(300);
+    check('35: forbigående feil (' + feil.code + ') gir ingen beskjed om tapt tekst', !/ble ikke lagret/.test(await toastText(page)), await toastText(page));
+    await page.evaluate(() => { window.__slipp = true; return window.__huskis.pushNoteOps(); });
+    await delivered(page);
+    check('35: … og teksten når serveren etterpå (' + feil.code + ')', await logText(page, N1) === 'Litt tekst BEHOLDT', await logText(page, N1));
+    await ctx.close();
+  });
+
+  parts.push(async () => { // 36) to notater i køen, det ene låst
+    const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 } });
+    const page = await open(ctx, hosBo());
+    await openNote(page, N1); await openNote(page, N2);
+    await page.evaluate(() => window.HK_MOCK.setOffline(true));
+    for (const n of [N1, N2]) {
+      await page.evaluate((n) => window.__huskis.openNoteEditor(n), n);
+      await type(page, ' NYTT');
+      await page.waitForTimeout(400);
+    }
+    await page.evaluate((n) => window.__huskis.openNoteEditor(n), N1);
+    // En annen konto i en annen fane har fått en avvisning: den gjelder ikke denne.
+    const annen = await ctx.newPage();
+    await annen.goto(BASE + '/favicon.svg');
+    await annen.evaluate((id) => new BroadcastChannel('hk-note-denied').postMessage({ user: 'uBo', denied: id }), N1);
+    await page.waitForTimeout(300);
+    check('36: en avvisning på en annen konto kaster ingenting her', await page.evaluate((id) => (localStorage.getItem('hk-note-ops:uMe') || '').includes(id), N1)
+      && !/ble ikke lagret/.test(await toastText(page)), await toastText(page));
+    await page.evaluate((id) => window.HK_MOCK._edit((db) => { db.notes.find((n) => n.id === id).locked = true; }), N1);
+    await page.evaluate(() => {   // hentingen får ikke svar før notatet er lukket
+      const c = window.__huskis.client, rpc = c.rpc.bind(c);
+      window.__kalt = [];
+      c.rpc = (n, p) => (window.__kalt.push(n), /note_crdt_(since|load)/.test(n)) ? Promise.reject(new TypeError('Failed to fetch')) : rpc(n, p);
+      window.HK_MOCK.setOffline(false);
+      return window.__huskis.pushNoteOps();
+    });
+    await page.waitForFunction(() => /ble ikke lagret/.test((document.getElementById('toast') || {}).textContent), null, { timeout: 15000, polling: 50 }).catch(() => {});
+    const t = await toastText(page);
+    check('36: avvisningen nevner bare sitt eget notat', t.includes('«Notat»') && !t.includes('«Fritt»'), t);
+    check('36: … og det andre notatet når serveren', await logText(page, N2) === 'Litt tekst NYTT', await logText(page, N2));
+    check('36: arket er låst til det er bygget på nytt', await page.evaluate(() => document.getElementById('note-doc').contentEditable) === 'false');
+    await page.evaluate(() => window.__huskis.noteLiveCompactNow());
+    check('36: … og den avviste teksten sendes ikke som en komprimering', !await page.evaluate(() => window.__kalt.includes('note_crdt_compact')));
+    await page.evaluate(() => window.__huskis.closeNoteEditor());
+    await page.waitForTimeout(300);
+    check('36: den avviste teksten ligger ikke igjen på enheten når notatet lukkes', await page.evaluate((id) => !JSON.parse(localStorage.getItem('hk-note-crdt:uMe') || '{}')[id], N1),
+      await page.evaluate(() => localStorage.getItem('hk-note-crdt:uMe')));
+    await ctx.close();
+  });
+
+  parts.push(async () => { // 36) … og arket bygges av loggen, ikke av projeksjonen
+    const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 } });
+    const page = await open(ctx, hosBo());
+    await openNote(page, N1);
+    await type(page, ' TO');
+    await page.waitForTimeout(400);
+    await delivered(page);
+    await page.evaluate(() => window.HK_MOCK.setOffline(true));
+    await type(page, ' AVVIST');
+    await page.waitForTimeout(400);
+    await page.evaluate((id) => window.HK_MOCK._edit((db) => {
+      Object.assign(db.notes.find((n) => n.id === id), { locked: true, body: { v: 1, blocks: [{ t: 'p', c: [{ s: 'Gammel' }] }] } });
+      db.note_mark = (db.note_mark || 1) + 1;
+    }), N1);
+    await page.evaluate(async () => { window.HK_MOCK.setOffline(false); await window.__huskis.cloudCycle(); await window.__huskis.pushNoteOps(); });
+    await page.waitForFunction(() => !document.getElementById('note-doc').innerText.includes('AVVIST'), null, { timeout: 8000, polling: 100 }).catch(() => {});
+    const ark = await page.evaluate(() => document.getElementById('note-doc').innerText.trim());
+    check('36: etter en avvisning viser arket det som står i loggen', ark === 'Litt tekst TO', ark);
+    await ctx.close();
+  });
+
+  parts.push(async () => { // 37)
+    const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 } });
+    const page = await open(ctx, hosBo());
+    await page.evaluate(() => {
+      const c = window.__huskis.client, rpc = c.rpc.bind(c);
+      c.rpc = (n, p) => (n === 'note_crdt_load' && !window.__slipp
+        ? new Promise((svar) => { window.__nekt = () => { window.__slipp = true; svar({ data: null, error: { code: '42501', message: 'mangler lesetilgang' } }); }; }) : rpc(n, p));
+    });
+    await page.evaluate((n) => window.__huskis.openNoteEditor(n), N1);
+    await type(page, ' LØST');
+    await page.waitForTimeout(400);
+    await page.evaluate(() => window.__nekt());
+    await page.waitForFunction(() => !document.getElementById('note-doc').innerText.includes('LØST')
+      || (window.__huskis.noteLivePull(), false), null, { timeout: 8000, polling: 100 }).catch(() => {});
+    const ark = await page.evaluate(() => document.getElementById('note-doc').innerText.trim());
+    const t = await toastText(page);
+    check('37: det som kastes når hentingen ble nektet, meldes', ark === 'Litt tekst' && /«Notat»[^]*ble ikke lagret/.test(t), [ark, t]);
     await ctx.close();
   });
 

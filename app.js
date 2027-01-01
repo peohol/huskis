@@ -557,11 +557,10 @@
     saveTimer = null; // «ingen skriving venter» — leses av updateSafety()/syncStatus
     const key = pendingCacheKey || (authUser ? (STORAGE_KEY + ':' + authUser.id) : STORAGE_KEY);
     pendingCacheKey = null;
-    if (authUser && key === cacheKey() && noteAccountGone()) { syncStatus.refresh(); return; }
+    if (authUser && key === cacheKey() && accountDeleted(authUser.id)) { syncStatus.refresh(); return; }
     try {
       // Ryddes det plass, kan overleveringene ha flyttet både gravsteinene og klokken.
       setItemMakingRoom(key, () => { state._hlc = hlc; return JSON.stringify(state, stateReplacer); });
-      if (authUser && key === cacheKey()) bufferSeenFor = authUser.id;
       cacheDirty = false; // brukerens endringer ligger nå i bufferen
       syncStatus.clearRejected(CACHE_REJECT_KEY);
     } catch (e) {
@@ -639,27 +638,17 @@
   let handoffTab = uid();   // ny for hver innlasting av kontoens buffer (cloudStart)
   const handoffPrefix = (userId) => STORAGE_KEY + ':' + userId + ':tab:';
   const ownHandoffKey = () => handoffPrefix(authUser.id) + handoffTab;
-  /* Kontoen er slettet: ingenting av den skal igjen på disken. Fanen som
-     sletter, vet det selv. De andre ser det på at bufferen de har lest eller
-     skrevet, er borte — det må sjekkes FØR en skriving legger den tilbake. */
-  /* Bufferen kan også være borte fordi nettleserdataene ble tømt. Sier serveren
-     at kontoen finnes, lagres det igjen (`accountStands`). */
-  let goneAccount = null;
-  let bufferSeenFor = null;
-  function noteAccountGone() {
-    if (bufferSeenFor === authUser.id && !(cacheKey() in localStorage)) goneAccount = authUser.id;
-    return goneAccount === authUser.id;
-  }
-  function accountStands() {
-    goneAccount = bufferSeenFor = null;
-    saveNoteOps();
-    saveNoteDrafts();
-    scheduleCacheWrite();
-  }
+  /* Kontoen er slettet: ingenting av den skal igjen på disken. Fanen som får vite
+     det, setter et merke alle fanene ser (`forgetAccount`), og det må sjekkes FØR
+     en skriving. At postene mangler, er ikke nok: nettleserdataene kan være tømt,
+     og da skal det brukeren gjør etterpå, lagres som vanlig. */
+  const DELETED_KEY = 'hk-deleted-accounts';
+  const deletedAccounts = () => { const v = readJsonStore(DELETED_KEY, []); return Array.isArray(v) ? v : []; };
+  const accountDeleted = (id) => deletedAccounts().includes(id);
   /* Innholdet skrives som det synkes (`docFromMyState`): personlig rekkefølge og
      de virtuelle beholderne er visning, og finnes ikke på serveren. */
   function handOffUnsynced() {
-    if (!authUser || demoActive || saveSeq === syncedSeq || noteAccountGone()) return;
+    if (!authUser || demoActive || saveSeq === syncedSeq || accountDeleted(authUser.id)) return;
     try {
       localStorage.setItem(ownHandoffKey(), JSON.stringify({
         doc: docFromMyState(), foreign: [...foreignIds()], _tomb: state._tomb,
@@ -21313,7 +21302,7 @@
   /* Er notatet redigerbart for MEG akkurat nå? Serverens capability er
      autoritativ; mangler den, følger anslaget den lokale låsen — aldri «alt er
      lov» (docs/rettigheter-og-deling.md del 3). */
-  function noteEditable(n) { return !!n && cap(n, 'editContent', !frozen(n)); }
+  function noteEditable(n) { return !!n && !(noteLiveOf(n.id) || {}).denied && cap(n, 'editContent', !frozen(n)); }
   // Editorens skrivetilstand males på nytt: ved åpning, og hver gang synken har
   // bygget state om (en lås eller en rolle kan ha endret seg under føttene).
   function applyNoteEditorAccess() {
@@ -21453,7 +21442,7 @@
     catch (e) { return fallback; }
   }
   function writeJsonStore(key, value) {
-    if (authUser && noteAccountGone()) return false;
+    if (authUser && accountDeleted(authUser.id)) return false;
     try { setItemMakingRoom(key, () => JSON.stringify(value)); return true; }
     catch (e) { return false; }
   }
@@ -21545,8 +21534,10 @@
   function showTextLost() {
     const names = Object.values(textLost.names);
     const list = new Intl.ListFormat(I18N.lang() === 'en' ? 'en' : 'nb').format(names);
-    textLost.shown = (textLost.first ? textLost.first + '. ' : '')
-      + tr(names.length > 1 ? 'notes.textLostMany' : 'notes.textLost', { name: list });
+    const many = names.length > 1;
+    const first = many && textLost.first === tr('access.lostNote') ? tr('access.lostNotes') : textLost.first;
+    textLost.shown = (first ? first + '. ' : '')
+      + tr(many ? 'notes.textLostMany' : 'notes.textLost', { name: list });
     showToast(textLost.shown, { label: tr('common.ok'), fn: hideToast }, { sticky: true, tip: true });
   }
   function showKeepingTextLost(msg) {
@@ -22300,7 +22291,10 @@
         ? await client.rpc('note_crdt_since', { p_note: s.id, p_mark: s.mark })
         : await client.rpc('note_crdt_load', { p_note: s.id });
       if (!res || res.error || !res.data) {
-        if (res && res.error && noteWriteDenied(res.error) && noteLive === s) noteDenied(s.id);
+        // Et nytt notat kan åpnes før raden er synket, og nektes da av samme grunn
+        // som et vi har mistet. Ingenting er avvist: neste henting får svar.
+        const kjent = ((lastMy && lastMy.notes) || []).some((n) => n.id === s.id);
+        if (kjent && res && res.error && noteWriteDenied(res.error) && noteLive === s) noteDenied(s.id);
         return;
       }
       if (noteLive !== s) return;
@@ -22465,7 +22459,7 @@
   async function noteLiveCompact(s) {
     const Y = noteYLib();
     const client = acli();
-    if (!Y || !client || noteLive !== s || noteOps.length) return;
+    if (!Y || !client || noteLive !== s || s.denied || noteOps.length) return;
     const ids = [...s.log.keys()];
     let snap;
     try { snap = Y.mergeUpdates([Y.encodeStateAsUpdate(s.ydoc)].concat([...s.log.values()])); }
@@ -22538,6 +22532,7 @@
     noteDocIntoEl(noteDocEl, noteYDoc(ydoc));
     noteApplyIndent();
     noteApplyingDoc = false;
+    applyNoteEditorAccess();
     scheduleNoteSave();
     refreshNoteTools();
     refreshNoteSaveStatus();
@@ -28677,7 +28672,6 @@
   function accountGone() {
     const id = authUser.id;
     authNotice = tr('account.deleted');
-    goneAccount = id;
     remoteSignOutDone = true;
     forgetAccount(id);
     logout().then(() => forgetAccount(id)); // stopper synken, tømmer minnet og viser innloggingssiden
@@ -28688,6 +28682,8 @@
     if (saveTimer && pendingCacheKey && mine(pendingCacheKey)) {
       clearTimeout(saveTimer); saveTimer = null; cacheDirty = false;
     }
+    try { localStorage.setItem(DELETED_KEY, JSON.stringify([...new Set([...deletedAccounts(), id])])); }
+    catch (e) { /* fullt: det blir plass når postene er borte, og det ryddes én gang til */ }
     try {
       Object.keys(localStorage).filter(mine).forEach((k) => localStorage.removeItem(k));
       remindForget(id);
@@ -31206,7 +31202,7 @@
         .sort((a, b) => (newer(a, b) ? 1 : -1));
     }
     function put(kind, args) {
-      if (!authUser || noteAccountGone()) return null;
+      if (!authUser || accountDeleted(authUser.id)) return null;
       const user = authUser.id;
       // Høyere enn alt enheten og fanene har sett, også det som bare ligger i minnet.
       const known = choiceKeys(user).map(onDisk).concat([...choices.values()]).flatMap(stamps).concat(read(user));
@@ -31222,7 +31218,7 @@
     // Serveren har svart.
     function answered(e, done) {
       drop(e);
-      if (goneAccount !== e.user) noteChoice(e, done);
+      if (!accountDeleted(e.user)) noteChoice(e, done);
     }
     // Utdatert. Er det bare på grunn av noe i minnet her, som kan gå tapt, blir
     // posten stående uten eier.
@@ -31232,7 +31228,7 @@
     // Fanen behandler ikke kontoen lenger, men lever videre: posten står uten
     // eier, så en annen fane på kontoen tar den over.
     function release(e) {
-      if (goneAccount === e.user) { unkept.delete(e.id); return; }
+      if (accountDeleted(e.user)) { unkept.delete(e.id); return; }
       // Hverken i minnet eller på disken: besvart. Får den fortsatt ikke plass,
       // ligger den i minnet til det blir plass eller kontoen er tilbake her.
       if (!unkept.has(e.id) && localStorage.getItem(prefix(e.user) + e.id) === null) return;
@@ -31809,13 +31805,11 @@
     let reached = null;
     try {
       markNoteRowsAtPull();
-      const savnet = goneAccount === user && !remoteSignOutDone;
       const my = await rpcMyDoc();
       reached = true; // pull-en kom fram — skrivingene er ikke prøvd ennå
       // FØR noe flettes: et tomt svar for en slettet konto er ikke innhold.
       if (my && my.account_ok === false && authUser && authUser.id === user) { accountGone(); return; }
       if (!my) return;
-      if (savnet && my.account_ok && !elsewhere()) accountStands();
       /* Demoen kan ha startet MENS pullen var i lufta. Da peker `state` på
          kulissen, og alt under — fletting, `applyMyDoc`, push — ville lest den
          som brukerens innhold: serverens rader ville dukket opp midt i demoen,
@@ -34286,9 +34280,7 @@
       resetNotifications(authUser.id);
       resetLocalSync();
       handoffTab = uid();
-      goneAccount = null;
-      bufferSeenFor = null;
-      if (loadCache()) { bufferSeenFor = authUser.id; adoptHandoffs(); }
+      if (loadCache()) adoptHandoffs();
       loadNoteOps();   // samskrivingskøen er per konto, som resten av bufferen
       loadNoteDrafts();   // …og det samme gjelder de strandede utkastene
       render();

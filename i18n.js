@@ -1448,6 +1448,8 @@
                             'You no longer have access to the workspace'],
     'access.lostNote':        ['Du har ikke lenger tilgang til notatet',
                                'You no longer have access to the note'],
+    'access.lostNotes':       ['Du har ikke lenger tilgang til ett eller flere notater',
+                               'You no longer have access to one or more notes'],
     'access.lostNoteFolder':  ['Du har ikke lenger tilgang til notatboken',
                                'You no longer have access to the notebook'],
     'access.lostNoteProject': ['Du har ikke lenger tilgang til bokhyllen',

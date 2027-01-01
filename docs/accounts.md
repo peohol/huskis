@@ -64,9 +64,10 @@ så snart brukeren gjør noe selv (bytter modus eller sender skjemaet).
 det i neste synk-runde. Da logges den ut med den samme kvitteringen, og alt
 kontoen har på enheten fjernes (`forgetAccount`: hver post med konto-id-en i
 nøkkelen). Bare et uttrykkelig `false` gjør dette: en eldre server eller et svar
-uten innlogget bruker gir ingenting. En fane som ser at bufferen er borte
-før den har spurt, skriver ingenting på enheten; svarer serveren at kontoen
-finnes (nettleserdataene var bare tømt), lagres det igjen (`accountStands`).
+uten innlogget bruker gir ingenting. De andre fanene ser det med en gang:
+`forgetAccount` setter kontoens id i `hk-deleted-accounts`, og da skriver ingen
+av dem noe mer for den. At postene bare mangler, betyr ikke det samme:
+nettleserdataene kan være tømt, og da lagres alt som vanlig.
 
 Sesjonen styres av `supabase.auth.onAuthStateChange` (erstatter
 `mine-lister-auth`): `SIGNED_IN` → `cloudStart()`, `SIGNED_OUT` →
@@ -126,6 +127,7 @@ origin, i klartekst. De to øverste postene er de tunge:
 | `hk-note-rescued:<uid>` | id-ene til notater der teksten ble lagt i historikken uten at brukeren har fått vite det | til notatet åpnes |
 | `mine-lister-device` | enhetens `deviceId` — `org`/`posOrg` i LWW-stemplingen | permanent på enheten |
 | `huskis-lang`, `huskis-theme` | språk og drakt, bevisst PER ENHET (`docs/sprak.md`, `docs/mork-drakt.md`) | permanent på enheten |
+| `hk-deleted-accounts` | id-ene til kontoer som er slettet og har vært brukt her, uten noe innhold | permanent på enheten |
 | `hk-migrated:<uid>` | engangsflagg for v1-migreringen | permanent på enheten |
 
 **Denne lagringen skal bli på enheten.** Refresh-tokenet er en levende
