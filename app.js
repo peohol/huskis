@@ -30683,13 +30683,15 @@
     const WAIT_POLL_MS = 400;
     let waitMaxPolls = 150; // ≈ 60 s
 
-    // Når brukeren sist gjorde noe med nøkkelen i denne fanen, også om det er
-    // ferdig: en eldre operasjon fra en lukket fane skal ikke slå det.
-    const lastAt = new Map();
-    const outdated = (key, saved) => !!key && lastAt.get(key) > saved.at;
-
     function hasPending(key) {
       return (running && running.key === key) || queue.some((o) => o.key === key);
+    }
+    // Behold rekkefølgen (fremst igjen), og prøv senere.
+    function retryLater(op) {
+      queue.unshift(op);
+      clearTimeout(retryTimer);
+      retryTimer = setTimeout(pump, retryDelay);
+      retryDelay = Math.min(retryDelay * 2, 15000);
     }
     async function pump() {
       if (running || !queue.length) return;
@@ -30712,13 +30714,26 @@
         return;
       }
       const op = running = queue.shift();
-      // Fanene kan dele innlogging: er kontoen byttet i en annen fane, skal ikke
-      // den forriges operasjon utføres som den nye. Posten venter på kontoen sin.
-      if (op.saved && (!(await sessionIs(op.saved.user)) || op._epoch !== epoch)) {
-        running = null;
-        opStore.release(op.saved);
-        pump();
-        return;
+      if (op.saved) {
+        // Fanene kan dele innlogging: er kontoen byttet i en annen fane, skal ikke
+        // den forriges operasjon utføres som den nye. Den venter i køen til økten
+        // er tilbake, eller til kontobyttet når hit og tømmer den.
+        const mine = await sessionIs(op.saved.user);
+        if (op._epoch !== epoch) {
+          running = null;
+          opStore.release(op.saved);
+          pump();
+          return;
+        }
+        if (!mine) { running = null; retryLater(op); return; }
+        // Gjort om i en annen fane imens: det nyeste valget gjelder.
+        if (opStore.outdated(op.saved)) {
+          running = null;
+          opStore.drop(op.saved);
+          op.onOutdated();
+          pump();
+          return;
+        }
       }
       if (op.saved) opStore.markSent(op.saved);
       let value, err = null;
@@ -30734,11 +30749,7 @@
         return;
       }
       if (err && isNetworkError(err)) {
-        // Offline/nett-glipp: behold rekkefølgen (fremst igjen) og prøv senere.
-        queue.unshift(op);
-        clearTimeout(retryTimer);
-        retryTimer = setTimeout(pump, retryDelay);
-        retryDelay = Math.min(retryDelay * 2, 15000);
+        retryLater(op);
         syncStatus.noteNetworkFailure();
         return;
       }
@@ -30761,7 +30772,6 @@
     function enqueue(op) {
       op._epoch = epoch;
       if (op.key) {
-        if (op.saved) lastAt.set(op.key, op.saved.at);
         const dup = queue.find((o) => o.key === op.key);
         if (dup) {
           // Siste tilstand vinner, på plassen den første hadde i køen.
@@ -30786,7 +30796,6 @@
     }
     function clear() {
       epoch++; // forkaster også en ev. operasjon som er i lufta akkurat nå
-      lastAt.clear();
       queue.splice(0).forEach((op) => { if (op.saved) opStore.release(op.saved); });
       clearTimeout(retryTimer);
       retryDelay = 1000;
@@ -30808,7 +30817,7 @@
     function holds(savedId) {
       return [running, ...queue].some((o) => o && o.saved && o.saved.id === savedId);
     }
-    return { enqueue, cancel, clear, hasPending, outdated, holds, busy, retryNow,
+    return { enqueue, cancel, clear, hasPending, holds, busy, retryNow,
       waitLimit(n) { waitMaxPolls = n; } }; // testkrok
   })();
 
@@ -30826,6 +30835,24 @@
     if (locks) locks.request(aliveName(me), () => new Promise(() => {})).catch(() => {});
     let lastAt = 0;
     const keys = (userId) => Object.keys(localStorage).filter((k) => k.startsWith(prefix(userId)));
+    /* NÅR BRUKEREN SIST VALGTE, per konto og nøkkel — for alle fanene, og også når
+       det er utført. En eldre operasjon fra en annen fane skal ikke slå det. */
+    const choiceKeys = (userId) => Object.keys(localStorage).filter((k) => k.startsWith('hk-ops-last:' + userId + ':'));
+    const choices = new Map();              // det samme i minnet, om lagringen er full
+    const choiceOf = (e) => {
+      const { key } = SHARE_OPS[e.kind];
+      return key ? 'hk-ops-last:' + e.user + ':' + key(e.args) : null;
+    };
+    function noteChoice(e) {
+      const key = choiceOf(e);
+      if (!key) return;
+      choices.set(key, e.at);
+      try { setItemMakingRoom(key, () => String(e.at)); } catch (err) { /* minnet har den */ }
+    }
+    function outdated(e) {
+      const key = choiceOf(e);
+      return !!key && Math.max(choices.get(key) || 0, Number(localStorage.getItem(key)) || 0) > e.at;
+    }
     const unkept = new Map();               // id → post som bare ligger i minnet
     const write = (e) => {
       const key = prefix(e.user) + e.id;
@@ -30836,12 +30863,14 @@
       }
     };
     // Prøv igjen det som ikke fikk plass. Svaret er om alt nå ligger på enheten.
+    // En annen konto kan ha noe i minnet fra før kontobyttet; det er ikke dennes.
     function persist() {
       unkept.forEach(write);
-      return !unkept.size;
+      return ![...unkept.values()].some((e) => authUser && e.user === authUser.id);
     }
     function read(userId) {
       return keys(userId).map((k) => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } })
+        .concat([...unkept.values()])
         .filter((e) => e && e.id && e.user === userId && SHARE_OPS[e.kind] && e.args)
         .sort((a, b) => a.at - b.at);
     }
@@ -30851,6 +30880,7 @@
       lastAt = Math.max(Date.now(), lastAt + 1); // rekkefølgen er køens
       const e = { id: uid(), user: authUser.id, tab: me, at: lastAt, kind, args };
       write(e);
+      noteChoice(e);
       return e;
     }
     const drop = (e) => {
@@ -30860,10 +30890,10 @@
     // Fanen behandler ikke kontoen lenger, men lever videre: posten står uten
     // eier, så en annen fane på kontoen tar den over.
     function release(e) {
-      const memoryOnly = unkept.delete(e.id) && goneAccount !== e.user;
-      // Ikke på disken: besvart, eller kontoen er slettet. Har den aldri fått
-      // plass, er dette siste sjanse.
-      if (!memoryOnly && localStorage.getItem(prefix(e.user) + e.id) === null) return;
+      if (goneAccount === e.user) { unkept.delete(e.id); return; }
+      // Hverken i minnet eller på disken: besvart. Får den fortsatt ikke plass,
+      // ligger den i minnet til det blir plass eller kontoen er tilbake her.
+      if (!unkept.has(e.id) && localStorage.getItem(prefix(e.user) + e.id) === null) return;
       e.tab = '';
       write(e);
     }
@@ -30877,6 +30907,9 @@
     const orphan = (e, alive) => (e.tab === me ? !opQueue.holds(e.id) : !alive.has(e.tab));
     const waiting = (userId) => read(userId).some((e) => orphan(e, new Set()));
     async function claim(userId) {
+      // Eldre enn dette kjøres ingenting, så da har heller ikke valget noe å slå.
+      choiceKeys(userId).filter((k) => Date.now() - localStorage.getItem(k) > SHARE_OP_MAX_AGE_MS)
+        .forEach((k) => localStorage.removeItem(k));
       if (!waiting(userId)) return [];
       const take = (alive) => read(userId).filter((e) => orphan(e, alive))
         .map((e) => { e.tab = me; write(e); return e; });
@@ -30887,7 +30920,8 @@
         return take({ has: (tab) => alive.has(aliveName(tab)) });
       });
     }
-    return { keys, put, drop, release, persist, markSent, waiting, claim };
+    return { keys: (userId) => keys(userId).concat(choiceKeys(userId)),
+      put, drop, release, persist, markSent, outdated, waiting, claim };
   })();
 
   /* ---------------- Delings-operasjonene ----------------
@@ -31066,6 +31100,11 @@
         if (ui.settled) ui.settled();
         scheduleCloud(0);
       },
+      onOutdated: () => {
+        settle();
+        if (ui.settled) ui.settled();
+        scheduleCloud(0);
+      },
       onError: (e) => {
         if (settle(true) && spec.fail) spec.fail(args);
         if (ui.fail) ui.fail(e);
@@ -31088,9 +31127,8 @@
     // Byttet kontoen eller startet demoen imens, tas postene opp i en senere runde.
     if (!entries.length || demoActive || !authUser || authUser.id !== user) return;
     entries.forEach((e) => {
-      const { key } = SHARE_OPS[e.kind];
       // Før overlayet legges på: det nyeste valget skal stå.
-      if (opQueue.outdated(key && key(e.args), e)) { opStore.drop(e); return; }
+      if (opStore.outdated(e)) { opStore.drop(e); return; }
       const op = buildShareOp(e.kind, e.args, e, { fail: () => reportLostOp(e) });
       if (Date.now() - e.at > SHARE_OP_MAX_AGE_MS) {
         e.sent = false;
@@ -35742,7 +35780,7 @@
     // Oppskriftene (docs/oppskrifter.md) — oppsett og inspeksjon i testene.
     openRecipesNav, closeRecipesNav, openRecipe, closeRecipe, setRecipeEditing, flushRecipeSave,
     addRecipeBook, addRecipeChapter, addRecipe, setRecipePlace, dissolveRecipeChapter, recipePublicUrl,
-    deleteRecipeObject, shareOp, askConfirm, stampContent, toggleObjLock, commitGroupMove, cloudLeave, removeSharedLocally, opQueue,
+    deleteRecipeObject, shareOp, askConfirm, stampContent, toggleObjLock, commitGroupMove, cloudLeave, removeSharedLocally, opQueue, opStore,
     findRecipe, findRecipeChapter, recipesIn,
     get recipeOpenId() { return recipeOpenId; },
     addNoteProject, addNoteFolder, addNote,

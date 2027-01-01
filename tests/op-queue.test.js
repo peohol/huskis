@@ -24,8 +24,8 @@
        som ventet — men aldri et kall som ennå er ute.
    11. «Forlat» før neste pull (basen i minnet er tom) og uten plass til
        operasjonen: en omlasting sletter fortsatt ingenting for eierne.
-   12. En eldre operasjon fra en lukket fane slår ikke et nyere valg, hverken når
-       det venter eller når det alt er utført.
+   12. En eldre operasjon fra en annen fane slår ikke et nyere valg — ventende
+       eller utført, etter en omlasting, og uansett hvilken fane som valgte.
    13. Fanene deler innlogging: er økten byttet, utføres ikke den forriges
        operasjon som den nye. Byttes kontoen midt i en overtakelse, tas ingenting opp.
    14. Et kall serveren kan ha fått før omstarten, meldes som ubekreftet.
@@ -74,8 +74,10 @@ const inn = (p, uid, email) => p.evaluate(({ uid, email }) => {
     user_metadata: { onboarding: { v: 99, status: 'done' } } }));
 }, { uid, email });
 const klar = (p) => p.waitForFunction(() => window.__huskis && __huskis.authUser && __huskis.lastMy, null, { polling: 50, timeout: 15000 });
+// Fiksturen legges fra en side uten appen: den gamle siden ser økten sin forsvinne
+// fra databasen og logger ut — av og til oppå den nye innloggingen.
 async function start(p) {
-  await p.goto(BASE + '/?mock=1');
+  await p.goto(BASE + '/config.js');
   await p.evaluate((db) => { localStorage.clear(); localStorage.setItem('hk-mock-db', JSON.stringify(db)); }, buildDB());
   await inn(p, ME, 'me@x.no');
   await p.goto(BASE + '/?mock=1');
@@ -157,6 +159,8 @@ async function kjor() {
       const e = JSON.parse(localStorage.getItem(k));
       if (e.args.id === U1) { e.at -= 30 * 864e5; localStorage.setItem(k, JSON.stringify(e)); }
     });
+    Object.keys(localStorage).filter((k) => k.startsWith('hk-ops-last:') && k.endsWith(U1))
+      .forEach((k) => localStorage.setItem(k, localStorage.getItem(k) - 30 * 864e5));
   }, { ME, UK, U1 });
   await p.reload(); await klar(p);
   await p.waitForFunction(() => !document.getElementById('confirm-modal').hidden, null, { polling: 100, timeout: 10000 });
@@ -311,27 +315,38 @@ async function kjor() {
     && d.groups.some((g) => g.id === GK) && d.cards.some((c) => c.id === LK) && d.items.some((i) => i.id === IK),
   [utenfor, poster11, d.universes.length, d.groups.length, d.cards.length, d.items.length]);
 
-  /* 12 */
-  for (const utført of [false, true]) {
-    await start(p);
+  /* 12: fanen `q` velger «tillat» uten nett. Etterpå velges «ikke tillat», på
+     ulike måter. Det siste skal stå, og ikke gi videre tilgang enn valgt. */
+  const nyFane = async () => {
     const r = await ctx.newPage();
     r.on('pageerror', (e) => errs.push('r: ' + e.message));
     await r.goto(BASE + '/?mock=1'); await inn(r, ME, 'me@x.no'); await omlast(r);
-    const velg = (side, want) => side.evaluate(({ U1, want }) => { __huskis.shareOp('policy', { type: 'universe', id: U1, want }); }, { U1, want });
-    await uten(r); await velg(r, 'deny');
-    await r.waitForTimeout(20);
-    if (!utført) await uten(p);
-    await velg(p, 'allow');
-    if (utført) await ro(p);
-    await r.close();
+    return r;
+  };
+  const nett = (side) => side.evaluate(() => { HK_MOCK.setOffline(false); window.dispatchEvent(new Event('online')); });
+  const velg = (side, want) => side.evaluate(({ U1, want }) => { __huskis.shareOp('policy', { type: 'universe', id: U1, want }); }, { U1, want });
+  for (const måte of ['venter i fanen', 'er utført i fanen', 'er utført, og fanen lastes på nytt',
+    'er utført i en tredje fane, som lukkes', 'er utført mens den eldre fanen lever']) {
+    await start(p);
+    const q = await nyFane();
+    await uten(q); await velg(q, 'allow');
+    await q.waitForTimeout(20);
+    if (/venter/.test(måte)) { await uten(p); await velg(p, 'deny'); }
+    else {
+      const velger = /tredje/.test(måte) ? await nyFane() : p;
+      await velg(velger, 'deny'); await ro(velger);
+      if (velger !== p) await velger.close();
+    }
+    if (/på nytt/.test(måte)) await omlast(p);
+    if (/lever/.test(måte)) { await nett(q); await ro(q); }
+    await q.close();
     await p.waitForTimeout(300);
     await p.evaluate(() => __huskis.cloudCycle());
-    await p.evaluate(() => { HK_MOCK.setOffline(false); window.dispatchEvent(new Event('online')); });
+    await nett(p);
     await ro(p); await ro(p);
     d = await db(p);
-    check('12: det nyeste valget står' + (utført ? ', også når det alt er utført' : ''),
-      d.universes.find((u) => u.id === U1).invite_policy === 'allow' && await poster(p, ME) === 0,
-      [d.universes.find((u) => u.id === U1).invite_policy, await poster(p, ME)]);
+    const sist = [d.universes.find((u) => u.id === U1).invite_policy, await poster(p, ME)];
+    check('12: det nyeste valget står når det ' + måte, sist[0] === 'deny' && sist[1] === 0, sist);
   }
 
   /* 13 */
@@ -343,6 +358,21 @@ async function kjor() {
   await inn(p, ME, 'me@x.no');
   await p.evaluate(() => __huskis.cloudCycle()); await ro(p);
   check('13: … men når økten er min igjen', await poster(p, ME) === 0 && (await db(p)).universes.find((u) => u.id === U1).locked === true);
+
+  // Økten er borte et øyeblikk (utløpt uten nett), og det er ikke plass på enheten.
+  await start(p); await full('hk-ops:');
+  await p.evaluate((U1) => {
+    const H = window.__huskis, { auth } = H.client, ekte = auth.getSession.bind(auth);
+    window.__økt = () => { auth.getSession = ekte; };
+    auth.getSession = async () => ({ data: { session: null }, error: null });
+    H.toggleObjLock('universe', U1, H.state.universes.find((x) => x.id === U1), false);
+  }, U1);
+  await p.waitForTimeout(300);
+  const venter = await p.evaluate(() => __huskis.syncStatus.snapshot().state !== 'saved');
+  await p.evaluate(() => window.__økt());
+  await ro(p);
+  check('13: … og en uten plass på enheten går ikke tapt om økten er borte et øyeblikk',
+    venter && (await db(p)).universes.find((u) => u.id === U1).locked === true, venter);
 
   const bytt = async () => {
     await p.evaluate(async () => {
@@ -365,6 +395,25 @@ async function kjor() {
   check('13: kontobytte midt i en overtakelse — den nye kontoen mister ingenting',
     await p.evaluate(() => __huskis.state.universes.map((u) => u.name).join()) === 'Felles' && await poster(p, ME) === 1,
     await p.evaluate(() => __huskis.state.universes.map((u) => u.name)));
+
+  // Min operasjon ligger bare i minnet når kontoen byttes i samme fane.
+  await start(p); await full('hk-ops:');
+  await p.evaluate(() => __huskis.shareOp('invite', { type: 'universe', id: 'ikke-på-serveren', email: 'x@x.no', role: 'member' }));
+  await bytt(); await ro(p);
+  await uten(p);
+  await p.evaluate((LK) => { const H = window.__huskis; const c = H.state.universes.flatMap((u) => u.groups).flatMap((g) => g.cards).find((x) => x.id === LK); c.title = 'Endret'; H.stampContent(c); H.save(); }, LK);
+  m = await utTekst();
+  check('13: den nye kontoens «Logg ut» gjelder ikke det den forrige har i minnet', /blir det liggende på denne enheten/.test(m), m);
+  await p.click('#confirm-cancel');
+  await nett(p);
+  await p.evaluate(() => window.__plass());
+  await ro(p); await ro(p); // den første runden kan alt være i gang
+  check('13: … og det legges på enheten når det blir plass', await poster(p, ME) === 1);
+
+  await start(p); await full('hk-ops:');
+  await p.evaluate(() => { __huskis.shareOp('invite', { type: 'universe', id: 'ikke-på-serveren', email: 'x@x.no', role: 'member' }); window.__plass(); });
+  await p.evaluate(() => { __huskis.logout(); });
+  check('13: utloggingen gjør et siste forsøk på å legge det på enheten', await poster(p, ME) === 1, await poster(p, ME));
 
   /* 14 */
   await start(p);

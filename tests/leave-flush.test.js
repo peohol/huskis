@@ -352,7 +352,7 @@ const checkSel = (id) => '.item[data-id="' + id + '"] .item-check';
   page = await foreløpig(' FULL');
   await skjul(true); await skjul(false);
   await page.evaluate(() => {
-    const set = Storage.prototype.setItem;
+    const set = window.__set = Storage.prototype.setItem;
     Storage.prototype.setItem = function (k, v) {
       if (k.startsWith('hk-note-ops:') && v !== '[]') throw new Error('QuotaExceededError');
       return set.call(this, k, v);
@@ -367,6 +367,14 @@ const checkSel = (id) => '.item[data-id="' + id + '"] .item-check';
   check('12: utkastet blir liggende mens endringen bare finnes i minnet', r.length === 1 && r[0].includes('Fra før FULL'), r);
   r = await page.evaluate(() => window.__huskis.syncStatus.onlyInMemory());
   check('12: … og utloggingen vet at den ikke ligger på enheten', r === true, r);
+  r = await page.evaluate(() => {
+    const full = Storage.prototype.setItem;
+    Storage.prototype.setItem = window.__set;
+    const svar = [window.__huskis.syncStatus.onlyInMemory(), window.__huskis.noteLiveInfo.ops > 0];
+    Storage.prototype.setItem = full;
+    return svar;
+  });
+  check('12: … men legger den der når det er blitt plass', r[0] === false && r[1], r);
   await page.evaluate(async () => { window.__slipp = true; await window.__huskis.pushNoteOps(); });
   r = await page.evaluate(() => window.__huskis.syncStatus.onlyInMemory());
   check('12: … men ikke lenger når den er levert', r === false, r);
