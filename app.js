@@ -30729,7 +30729,7 @@
         // Gjort om i en annen fane imens: det nyeste valget gjelder.
         if (opStore.outdated(op.saved)) {
           running = null;
-          opStore.drop(op.saved);
+          opStore.discard(op.saved);
           op.onOutdated();
           pump();
           return;
@@ -30742,7 +30742,7 @@
       running = null;
       // Serveren har svart (ja eller nei): da er det ikke noe igjen å ta vare på,
       // heller ikke om brukeren logget ut i mellomtiden.
-      if (op.saved && !(err && isNetworkError(err))) opStore.drop(op.saved);
+      if (op.saved && !(err && isNetworkError(err))) opStore.answered(op.saved, !err);
       if (op._epoch !== epoch) { // køen ble tømt (utlogging) mens den var i lufta → forkast
         if (op.saved) opStore.release(op.saved);
         pump();
@@ -30775,12 +30775,14 @@
         const dup = queue.find((o) => o.key === op.key);
         if (dup) {
           // Siste tilstand vinner, på plassen den første hadde i køen.
-          if (dup.saved) opStore.drop(dup.saved);
+          if (dup.saved) { opStore.drop(dup.saved); opStore.persist(); } // plassen ble ledig
           Object.assign(dup, op);
           return dup;
         }
       }
-      queue.push(op);
+      // En overtatt operasjon går foran det som er valgt etter den.
+      const next = op.saved ? queue.findIndex((o) => o.saved && opStore.newer(o.saved, op.saved)) : -1;
+      queue.splice(next < 0 ? queue.length : next, 0, op);
       syncStatus.refresh();
       pump();
       return op;
@@ -30833,32 +30835,46 @@
     const aliveName = (tab) => 'hk-ops-tab:' + tab;
     const locks = typeof navigator !== 'undefined' && navigator.locks;
     if (locks) locks.request(aliveName(me), () => new Promise(() => {})).catch(() => {});
-    let lastAt = 0;
+    let lastN = 0;
     const keys = (userId) => Object.keys(localStorage).filter((k) => k.startsWith(prefix(userId)));
-    /* NÅR BRUKEREN SIST VALGTE, per konto og nøkkel — for alle fanene, og også når
-       det er utført. En eldre operasjon fra en annen fane skal ikke slå det. */
+    // Rekkefølgen brukeren valgte i, på tvers av fanene: et løpenummer, for
+    // klokken kan stilles. Klokkeslettet skiller bare to like nummer.
+    const newer = (a, b) => !!a && (!b || ((a.n || 0) - (b.n || 0) || a.at - b.at) > 0);
+    const later = (a, b) => (newer(a, b) ? a : b);
+    /* DET SISTE VALGET per konto og ting — for alle fanene, og også når det er
+       utført: `made` er valgt, `done` har serveren svart ja på. En eldre operasjon
+       fra en annen fane skal ikke slå det. */
     const choiceKeys = (userId) => Object.keys(localStorage).filter((k) => k.startsWith('hk-ops-last:' + userId + ':'));
-    const choices = new Map();              // det samme i minnet, om lagringen er full
+    const onDisk = (key) => { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch (e) { return {}; } };
+    const choices = new Map();              // det samme for operasjoner som bare ligger i minnet
     const choiceOf = (e) => {
-      const { key } = SHARE_OPS[e.kind];
-      return key ? 'hk-ops-last:' + e.user + ':' + key(e.args) : null;
+      const { topic, key } = SHARE_OPS[e.kind];
+      return 'hk-ops-last:' + e.user + ':' + (topic || key)(e.args);
     };
-    function noteChoice(e) {
-      const key = choiceOf(e);
-      if (!key) return;
-      choices.set(key, e.at);
-      try { setItemMakingRoom(key, () => String(e.at)); } catch (err) { /* minnet har den */ }
+    // På enheten (`kept`) bare når operasjonen selv er der, eller er besvart:
+    // ellers ville et valg som gikk tapt, slått et eldre som ikke gjorde det.
+    function noteChoice(e, kept, done) {
+      const key = choiceOf(e), at = { n: e.n, at: e.at };
+      const merged = (c) => ({ made: later(at, c.made), done: done ? later(at, c.done) : c.done });
+      choices.set(key, merged(choices.get(key) || {}));
+      if (!kept) return;
+      try { setItemMakingRoom(key, () => JSON.stringify(merged(onDisk(key)))); } catch (err) { /* minnet har det */ }
     }
-    function outdated(e) {
-      const key = choiceOf(e);
-      return !!key && Math.max(choices.get(key) || 0, Number(localStorage.getItem(key)) || 0) > e.at;
+    /* Det som TAR BORT tilgang (`removes`) viker bare for noe nyere som er
+       gjennomført: «fjern, og inviter på nytt» er to steg, og begge skal gjøres. */
+    const outdatedBy = (e, c) => newer(SHARE_OPS[e.kind].removes && SHARE_OPS[e.kind].removes(e.args) ? c.done : c.made, e);
+    const outdated = (e) => outdatedBy(e, onDisk(choiceOf(e))) || outdatedBy(e, choices.get(choiceOf(e)) || {});
+    // Eldre enn dette kjøres ingenting, så da har heller ikke valget noe å slå.
+    function prune(userId) {
+      choiceKeys(userId).filter((k) => !(Math.abs(Date.now() - (onDisk(k).made || {}).at) <= SHARE_OP_MAX_AGE_MS))
+        .forEach((k) => localStorage.removeItem(k));
     }
     const unkept = new Map();               // id → post som bare ligger i minnet
     const write = (e) => {
       const key = prefix(e.user) + e.id;
-      try { setItemMakingRoom(key, () => JSON.stringify(e)); unkept.delete(e.id); }
+      try { setItemMakingRoom(key, () => JSON.stringify(e)); unkept.delete(e.id); noteChoice(e, true); }
       catch (err) {
-        if (localStorage.getItem(key) === null) unkept.set(e.id, e);
+        if (localStorage.getItem(key) === null) { unkept.set(e.id, e); noteChoice(e, false); }
         console.error('[huskis] Kunne ikke ta vare på en ventende operasjon på enheten.', err);
       }
     };
@@ -30872,21 +30888,32 @@
       return keys(userId).map((k) => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } })
         .concat([...unkept.values()])
         .filter((e) => e && e.id && e.user === userId && SHARE_OPS[e.kind] && e.args)
-        .sort((a, b) => a.at - b.at);
+        .sort((a, b) => (newer(a, b) ? 1 : -1));
     }
     function put(kind, args) {
       noteAccountGone();
       if (!authUser || goneAccount === authUser.id) return null;
-      lastAt = Math.max(Date.now(), lastAt + 1); // rekkefølgen er køens
-      const e = { id: uid(), user: authUser.id, tab: me, at: lastAt, kind, args };
+      const user = authUser.id;
+      lastN = 1 + Math.max(lastN, ...read(user).map((e) => e.n || 0),
+        ...choiceKeys(user).map((k) => (onDisk(k).made || {}).n || 0));
+      const e = { id: uid(), user, tab: me, n: lastN, at: Date.now(), kind, args };
       write(e);
-      noteChoice(e);
       return e;
     }
     const drop = (e) => {
       unkept.delete(e.id);
       try { localStorage.removeItem(prefix(e.user) + e.id); } catch (err) { /* ignore */ }
     };
+    // Serveren har svart.
+    function answered(e, done) {
+      drop(e);
+      if (goneAccount !== e.user) noteChoice(e, true, done);
+    }
+    // Utdatert. Er det nyere valget bare i minnet her, kan det gå tapt, og da
+    // skal det eldre fortsatt finnes: posten står uten eier.
+    function discard(e) {
+      if (unkept.has(e.id) || outdatedBy(e, onDisk(choiceOf(e)))) drop(e); else release(e);
+    }
     // Fanen behandler ikke kontoen lenger, men lever videre: posten står uten
     // eier, så en annen fane på kontoen tar den over.
     function release(e) {
@@ -30907,9 +30934,6 @@
     const orphan = (e, alive) => (e.tab === me ? !opQueue.holds(e.id) : !alive.has(e.tab));
     const waiting = (userId) => read(userId).some((e) => orphan(e, new Set()));
     async function claim(userId) {
-      // Eldre enn dette kjøres ingenting, så da har heller ikke valget noe å slå.
-      choiceKeys(userId).filter((k) => Date.now() - localStorage.getItem(k) > SHARE_OP_MAX_AGE_MS)
-        .forEach((k) => localStorage.removeItem(k));
       if (!waiting(userId)) return [];
       const take = (alive) => read(userId).filter((e) => orphan(e, alive))
         .map((e) => { e.tab = me; write(e); return e; });
@@ -30921,13 +30945,16 @@
       });
     }
     return { keys: (userId) => keys(userId).concat(choiceKeys(userId)),
-      put, drop, release, persist, markSent, outdated, waiting, claim };
+      put, drop, release, answered, discard, persist, prune, markSent, newer, outdated, waiting, claim };
   })();
 
   /* ---------------- Delings-operasjonene ----------------
      ÉN beskrivelse per slags operasjon, brukt både når brukeren gjør den og når
      den tas opp igjen etter en omstart. `args` er rene data. Feltene:
        key(a)      samme nøkkel = samme ting; siste tilstand vinner i køen
+       topic(a)    hva valget gjelder når operasjonene IKKE skal slås sammen (ellers
+                   er det nøkkelen): et nyere valg gjør et eldre utdatert
+       removes(a)  tar bort tilgang — viker bare for noe nyere som er gjennomført
        needs(a)    id-er serveren må kjenne først (`rowKnownToServer`)
        hold(a)     optimistisk overlay på plass; release(a) tar det bort
        send(a)     kallet (RPC-navnene står som LITERALER: db-kontrakt-testen
@@ -30947,6 +30974,11 @@
       return !!data.session && data.session.user.id === userId;
     } catch (e) { return false; }
   }
+  // Medlem, rolle og invitasjon er samme valg: hvilken tilgang DENNE personen har.
+  const accessTopic = (a) => ['access', a.type, a.id, (a.email || a.user || '').toLowerCase()].join(':');
+  const inviteTopic = (a) => 'invite:' + a.invite;
+  const linkTopic = (a) => 'link:' + a.type + ':' + a.id;
+  const yes = () => true;
   const SHARE_OPS = {
     lock: {
       key: (a) => (a.exception ? 'unlock:' : 'lock:') + a.type + ':' + a.id,
@@ -31020,17 +31052,20 @@
       error: (e) => tr(e && e.code === '42501' ? 'recipes.dissolveDenied' : 'recipes.dissolveFailed'),
     },
     accept: {
+      topic: inviteTopic,
       hold: (a) => suppressInvite(a.invite, true),
       release: (a, failed) => suppressInvite(a.invite, false, !failed),
       send: (a) => acli().rpc('accept_share_invite', { p_invite: a.invite }),
       done: () => { cloudBase = null; },
     },
     decline: {
+      topic: inviteTopic, removes: yes,
       hold: (a) => suppressInvite(a.invite, true),
       release: (a, failed) => suppressInvite(a.invite, false, !failed),
       send: (a) => acli().rpc('decline_share_invite', { p_invite: a.invite }),
     },
     invite: {
+      topic: accessTopic,
       needs: (a) => [a.id],
       send: (a) => acli().rpc('create_share_invite',
         { p_type: a.type, p_id: a.id, p_email: a.email, p_role: a.role }),
@@ -31038,6 +31073,7 @@
     /* Trekk tilbake. Var invitasjonen ikke besvart av serveren da raden ble
        tegnet, er id-en ukjent — og finnes ikke noen, er det ingenting å trekke. */
     uninvite: {
+      topic: accessTopic, removes: yes,
       send: async (a) => {
         let invite = a.invite;
         if (!invite) {
@@ -31050,19 +31086,25 @@
       },
     },
     demote: {
+      topic: accessTopic, removes: yes,
       send: (a) => acli().rpc('set_member_role', { p_type: a.type, p_id: a.id, p_user: a.user, p_role: 'member' }),
     },
     kick: {
+      topic: accessTopic, removes: yes,
       send: (a) => acli().rpc('revoke_share', { p_type: a.type, p_id: a.id, p_user: a.user }),
     },
     link: {
+      topic: linkTopic,
       needs: (a) => [a.id],
       send: (a) => acli().rpc('recipe_link_create', { p_type: a.type, p_id: a.id }),
     },
     unlink: {
+      topic: linkTopic, removes: yes,
       send: (a) => acli().rpc('recipe_link_revoke', { p_type: a.type, p_id: a.id }),
     },
     library: {
+      topic: (a) => 'library:' + (a.args.p_email || a.email || a.args.p_share).toLowerCase(),
+      removes: (a) => /_(decline|end)$/.test(a.fn),
       hold: (a) => { if (a.args.p_share) suppressInvite(a.args.p_share, true); },
       release: (a, failed) => { if (a.args.p_share) suppressInvite(a.args.p_share, false, !failed); },
       send: (a) => acli().rpc(a.fn, a.args),
@@ -31073,7 +31115,7 @@
 
   /* Gjør en operasjon: optimistisk med én gang, på serveren når køen når fram.
      `ui` er kallstedets egne reaksjoner (`done`, `fail` i stedet for toasten,
-     `settled` uansett utfall) og gjelder bare så lenge siden lever. */
+     `settled` uansett utfall, også når et nyere valg gjorde den utdatert) og gjelder bare så lenge siden lever. */
   function shareOp(kind, args, ui) {
     if (demoActive) return null; // simulering — ingen bakgrunnsoperasjoner
     const target = args.name == null && args.id ? findAnyById(args.id) : null;
@@ -31128,7 +31170,7 @@
     if (!entries.length || demoActive || !authUser || authUser.id !== user) return;
     entries.forEach((e) => {
       // Før overlayet legges på: det nyeste valget skal stå.
-      if (opStore.outdated(e)) { opStore.drop(e); return; }
+      if (opStore.outdated(e)) { opStore.discard(e); return; }
       const op = buildShareOp(e.kind, e.args, e, { fail: () => reportLostOp(e) });
       if (Date.now() - e.at > SHARE_OP_MAX_AGE_MS) {
         e.sent = false;
@@ -31400,6 +31442,7 @@
     // noe flettes: overlayene må stå når serverens svar leses.
     // Ellers går pullen ut i samme tikk som det som startet runden.
     opStore.persist();
+    opStore.prune(user);
     if (opStore.waiting(user)) await adoptShareOps();
     syncStatus.refresh();
     // Nådde HELE runden fram? null = ikke avgjort ennå. Verdikten felles først i
@@ -33161,11 +33204,8 @@
           })) return;
           promote.disabled = true; optimisticEdit();
           shareOp('invite', { type, id, email: mbr.email, role: 'owner' }, {
-            done: () => {
-              showToast(tr('share.promoteSent', { name: personName(mbr) }));
-              refreshMembers();
-            },
-            fail: (e) => { showToast(friendlyAuthError(e)); refreshMembers(); },
+            done: () => showToast(tr('share.promoteSent', { name: personName(mbr) })),
+            settled: refreshMembers,
           });
         });
         row.appendChild(promote);
@@ -33182,11 +33222,11 @@
             message: me ? tr('share.stepDownMsg') : tr('share.demoteMsg', { name: personName(mbr) }),
             okLabel: tr(me ? 'share.stepDownOk' : 'share.demote'),
           })) return;
-          shareOp('demote', { type, id, user: mbr.id, who: personName(mbr) }, {
-            done: refreshMembers,
+          shareOp('demote', { type, id, user: mbr.id, email: mbr.email, who: personName(mbr) }, {
+            settled: refreshMembers,
             // libraryError: et eierskap fra et felles kokebokbibliotek kan ikke
             // nedgraderes her — beskjeden sier hvor det tas bort.
-            fail: (e) => { showToast(libraryError(e)); refreshMembers(); },
+            fail: (e) => showToast(libraryError(e)),
           });
         });
         row.appendChild(demote);
@@ -33204,10 +33244,8 @@
             okLabel: tr('common.remove'),
           })) return;
           row.remove(); optimisticEdit(); // refreshMembers gjenoppretter hvis serveren avviser
-          shareOp('kick', { type, id, user: mbr.id, who: personName(mbr) }, {
-            done: refreshMembers,
-            fail: (e) => { showToast(friendlyAuthError(e)); refreshMembers(); },
-          });
+          shareOp('kick', { type, id, user: mbr.id, email: mbr.email, who: personName(mbr) },
+            { settled: refreshMembers });
         });
         row.appendChild(kick);
       }
@@ -33215,10 +33253,7 @@
     }
 
     function withdrawInvite(email, invite) {
-      shareOp('uninvite', { type, id, email, invite }, {
-        done: refreshMembers,
-        fail: (e) => { showToast(friendlyAuthError(e)); refreshMembers(); },
-      });
+      shareOp('uninvite', { type, id, email, invite }, { settled: refreshMembers });
     }
 
     function renderMembers(inf) {
@@ -33407,17 +33442,15 @@
       membersWrap.appendChild(row);
       const op = shareOp('invite', { type, id, email, role }, {
         done: () => {
-          optimisticRows.delete(row);
           msg.textContent = tr('share.inviteSent', { email: email }); msg.classList.add('ok'); msg.hidden = false;
           sentEmail = email;
-          refreshMembers();
         },
         fail: (e) => {
-          optimisticRows.delete(row);
-          row.remove(); optimisticEdit();
+          row.remove();
           sentEmail = null;
           msg.textContent = friendlyAuthError(e); msg.hidden = false;
         },
+        settled: () => { optimisticRows.delete(row); optimisticEdit(); refreshMembers(); },
       });
       cancel.addEventListener('click', () => {
         optimisticRows.delete(row);
@@ -33460,8 +33493,9 @@
     if (/e-postadresse/.test(m)) return tr('library.errEmail');
     return friendlyAuthError(e);
   }
-  function libraryRpc(fn, args, onDone, onError) {
-    shareOp('library', { fn, args }, { done: onDone, fail: onError });
+  // `email` er den andre personen.
+  function libraryRpc(fn, args, email, ui) {
+    shareOp('library', { fn, args, email }, ui);
   }
   // Invitasjonen er endret eller trukket tilbake siden den ble vist.
   function libraryChanged(e) {
@@ -33481,11 +33515,10 @@
       danger: false,
     });
     if (!ok) return;
-    libraryRpc('recipe_library_accept', { p_share: s.id, p_mutual: mutual },
-      () => {
-        showToast(tr(mutual ? 'library.acceptedMutual' : 'library.accepted', { name }));
-      },
-      libraryFailed);
+    libraryRpc('recipe_library_accept', { p_share: s.id, p_mutual: mutual }, s.email, {
+      done: () => showToast(tr(mutual ? 'library.acceptedMutual' : 'library.accepted', { name })),
+      fail: libraryFailed,
+    });
   }
   // Et avvist svar: raden kommer tilbake, og er invitasjonen endret, hentes
   // den nye med en gang i stedet for ved neste synk-runde.
@@ -33494,8 +33527,7 @@
     if (libraryChanged(e)) cloudBase = null;
   }
   function declineLibraryInvite(s) {
-    libraryRpc('recipe_library_decline', { p_share: s.id },
-      null, libraryFailed);
+    libraryRpc('recipe_library_decline', { p_share: s.id }, s.email, { fail: libraryFailed });
   }
   // Avslutt (eller trekk tilbake / forlat) — med en bekreftelse som sier hva
   // som forsvinner, og at ingen oppskrifter slettes.
@@ -33512,11 +33544,10 @@
         okLabel: tr('library.endOk'),
       })) return;
     }
-    libraryRpc('recipe_library_end', { p_share: s.id },
-      () => {
-        if (!pending) showToast(tr('library.ended'));
-      },
-      libraryFailed);
+    libraryRpc('recipe_library_end', { p_share: s.id }, s.email, {
+      done: () => { if (!pending) showToast(tr('library.ended')); },
+      fail: libraryFailed,
+    });
   }
 
   function openLibraryShare(backTo) {
@@ -33579,17 +33610,14 @@
       const mutual = modeSel.value === 'mutual';
       btn.disabled = true;
       msg.hidden = true; msg.classList.remove('ok');
-      libraryRpc('recipe_library_invite', { p_email: email, p_mutual: mutual },
-        () => {
-          btn.disabled = false;
+      libraryRpc('recipe_library_invite', { p_email: email, p_mutual: mutual }, email, {
+        done: () => {
           input.value = '';
           msg.textContent = tr('share.inviteSent', { email }); msg.classList.add('ok'); msg.hidden = false;
-          scheduleCloud(0);
         },
-        (e) => {
-          btn.disabled = false;
-          msg.textContent = libraryError(e); msg.hidden = false;
-        });
+        fail: (e) => { msg.textContent = libraryError(e); msg.hidden = false; },
+        settled: () => { btn.disabled = false; },
+      });
     });
 
     /* SEKSJON 2: hvem som er med. Felles bibliotek uansett hvem som inviterte,
@@ -33704,6 +33732,8 @@
       const ui = {
         done: (data) => { busy = false; then(data); paint(); },
         fail: (e) => { busy = false; paint(); showToast(friendlyAuthError(e)); },
+        // Et nyere valg i en annen fane gjaldt: les hva som står nå.
+        settled: () => { if (busy) { busy = false; call(null, (t) => { token = t || null; }); } },
       };
       if (kind) { shareOp(kind, { type, id }, ui); return; }
       // Ren lesing: ingenting å ta vare på over en omstart.

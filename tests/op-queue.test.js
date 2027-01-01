@@ -28,6 +28,10 @@
        eller utført, etter en omlasting, og uansett hvilken fane som valgte.
    13. Fanene deler innlogging: er økten byttet, utføres ikke den forriges
        operasjon som den nye. Byttes kontoen midt i en overtakelse, tas ingenting opp.
+   15. Det samme for medlem, rolle, invitasjon, offentlig lenke, hele biblioteket
+       og svar på en invitasjon: et eldre valg gir ikke tilbake en tilgang som er
+       tatt bort, og tar ikke bort en som er gitt på nytt. Rekkefølgen «ta bort,
+       gi på nytt» beholdes. Gjelder også med klokken stilt og uten plass på enheten.
    14. Et kall serveren kan ha fått før omstarten, meldes som ubekreftet.
 
   Kjør:
@@ -76,9 +80,9 @@ const inn = (p, uid, email) => p.evaluate(({ uid, email }) => {
 const klar = (p) => p.waitForFunction(() => window.__huskis && __huskis.authUser && __huskis.lastMy, null, { polling: 50, timeout: 15000 });
 // Fiksturen legges fra en side uten appen: den gamle siden ser økten sin forsvinne
 // fra databasen og logger ut — av og til oppå den nye innloggingen.
-async function start(p) {
+async function start(p, utvid) {
   await p.goto(BASE + '/config.js');
-  await p.evaluate((db) => { localStorage.clear(); localStorage.setItem('hk-mock-db', JSON.stringify(db)); }, buildDB());
+  await p.evaluate((db) => { localStorage.clear(); localStorage.setItem('hk-mock-db', JSON.stringify(db)); }, utvid ? utvid(buildDB()) : buildDB());
   await inn(p, ME, 'me@x.no');
   await p.goto(BASE + '/?mock=1');
   await klar(p);
@@ -160,7 +164,7 @@ async function kjor() {
       if (e.args.id === U1) { e.at -= 30 * 864e5; localStorage.setItem(k, JSON.stringify(e)); }
     });
     Object.keys(localStorage).filter((k) => k.startsWith('hk-ops-last:') && k.endsWith(U1))
-      .forEach((k) => localStorage.setItem(k, localStorage.getItem(k) - 30 * 864e5));
+      .forEach((k) => { const c = JSON.parse(localStorage.getItem(k)); c.made.at -= 30 * 864e5; localStorage.setItem(k, JSON.stringify(c)); });
   }, { ME, UK, U1 });
   await p.reload(); await klar(p);
   await p.waitForFunction(() => !document.getElementById('confirm-modal').hidden, null, { polling: 100, timeout: 10000 });
@@ -348,6 +352,172 @@ async function kjor() {
     const sist = [d.universes.find((u) => u.id === U1).invite_policy, await poster(p, ME)];
     check('12: det nyeste valget står når det ' + måte, sist[0] === 'deny' && sist[1] === 0, sist);
   }
+
+  /* 15: `q` velger uten nett. Etterpå velges noe annet, som skal stå. */
+  const K1 = id(51);
+  const medDeling = (db) => {
+    const felles = { trashed: false, archived: false, locked: false, unlocked: false, invite_policy: 'inherit', ts: 1, org: 'a', pos: 0, pos_ts: 0, pos_org: '' };
+    db.note_projects = [Object.assign({ id: K1, owner_id: ME, kind: 'recipe', name: 'Middag' }, felles)];
+    const rad = { note_project_id: null, universe_id: null, group_id: null, note_folder_id: null, note_id: null, pos: 0 };
+    db.memberships.push(Object.assign({}, rad, { id: id(990), user_id: ME, role: 'owner', note_project_id: K1 }),
+      Object.assign({}, rad, { id: id(991), user_id: KARI, role: 'member', universe_id: U2 }));
+    db.note_folders = []; db.notes = []; db.recipe_links = [];
+    return db;
+  };
+  const medInvitasjon = (db) => {
+    medDeling(db);
+    db.memberships = db.memberships.filter((m) => !(m.user_id === ME && m.universe_id === UK));
+    db.share_invites = [{ id: id(61), inviter_id: KARI, invitee_email: 'me@x.no', invitee_id: ME, universe_id: UK, group_id: null,
+      note_project_id: null, note_folder_id: null, note_id: null, role: 'member', status: 'pending', created_at: 1 }];
+    return db;
+  };
+  const gjør = (side, [kind, args]) => side.evaluate(({ kind, args }) => {
+    if (args.avslutt) {
+      const s = JSON.parse(localStorage.getItem('hk-mock-db')).recipe_library_shares.find((x) => x.status === 'pending');
+      args = { fn: 'recipe_library_end', args: { p_share: s.id }, email: 'kari@x.no' };
+    }
+    __huskis.shareOp(kind, args);
+  }, { kind, args });
+  const kari = { type: 'universe', id: U2, email: 'kari@x.no', user: KARI };
+  const ola = { type: 'universe', id: U1, email: 'ola@x.no' };
+  const bok = { type: 'note_project', id: K1 };
+  const svar = { invite: id(61), name: 'Felles' };
+  const eier = ['invite', Object.assign({ role: 'owner' }, kari)];
+  const ventende = (d, epost) => d.share_invites.filter((i) => i.status === 'pending' && i.invitee_email === epost);
+  const inne = (d) => d.memberships.some((m) => m.user_id === KARI && m.universe_id === U2);
+  const saker = [
+    ['medeier, så fjernet', eier, [['kick', kari]], (d) => !inne(d) && !ventende(d, 'kari@x.no').length],
+    ['medeier, så nedgradert', eier, [['demote', kari]], (d) => inne(d) && !ventende(d, 'kari@x.no').length],
+    ['fjernet, så gjort til medeier', ['kick', kari], [eier], (d) => ventende(d, 'kari@x.no').length === 1],
+    ['lenke på, så av', ['link', bok], [['link', bok], ['unlink', bok]], (d) => d.recipe_links.length === 0],
+    ['lenke av, så på', ['unlink', bok], [['unlink', bok], ['link', bok]], (d) => d.recipe_links.length === 1],
+    ['invitert, så trukket', ['invite', Object.assign({ role: 'member' }, ola)],
+      [['invite', Object.assign({ role: 'member' }, ola)], ['uninvite', ola]], (d) => !ventende(d, 'ola@x.no').length],
+    ['trukket, så invitert', ['uninvite', ola], [['invite', Object.assign({ role: 'member' }, ola)]], (d) => ventende(d, 'ola@x.no').length === 1],
+    ['hele biblioteket, så avsluttet', ['library', { fn: 'recipe_library_invite', args: { p_email: 'kari@x.no', p_mutual: true }, email: 'kari@x.no' }],
+      [['library', { fn: 'recipe_library_invite', args: { p_email: 'kari@x.no', p_mutual: true }, email: 'kari@x.no' }], ['library', { avslutt: true }]],
+      (d) => !(d.recipe_library_shares || []).some((s) => s.status === 'pending')],
+    ['godtatt, så avslått', ['accept', svar], [['decline', svar]],
+      (d) => !d.memberships.some((m) => m.user_id === ME && m.universe_id === UK), medInvitasjon],
+  ];
+  for (const [navn, gammel, nye, sant, db0] of saker) {
+    for (const måte of ['i en tredje fane', 'i fanen, som lastes på nytt', 'i fanen, også uten nett']) {
+      if (/også/.test(måte) && /biblioteket/.test(navn)) continue; // avslutningen trenger id-en fra serveren
+      await start(p, db0 || medDeling);
+      const q = await nyFane();
+      await uten(q); await gjør(q, gammel);
+      const velger = /tredje/.test(måte) ? await nyFane() : p;
+      if (/også/.test(måte)) await uten(p);
+      for (const op of nye) { await gjør(velger, op); if (!/også/.test(måte)) await ro(velger); }
+      if (velger !== p) await velger.close();
+      if (/på nytt/.test(måte)) await omlast(p);
+      await q.close();
+      await p.waitForTimeout(200);
+      await p.evaluate(() => __huskis.cloudCycle());
+      await nett(p); await ro(p); await ro(p);
+      const utfall = [sant(await db(p)), await poster(p, ME), await melding(p)];
+      check('15: ' + navn + ' ' + måte, utfall[0] && utfall[1] === 0 && utfall[2] === null, utfall);
+    }
+  }
+
+  // «Ta bort, gi på nytt» i samme fane er to steg, også etter en omlasting.
+  for (const lastPåNytt of [false, true]) {
+    await start(p, medDeling);
+    await gjør(p, ['link', bok]); await ro(p);
+    const før = (await db(p)).recipe_links[0].token;
+    await uten(p);
+    for (const op of [['unlink', bok], ['link', bok], ['kick', kari], ['invite', Object.assign({ role: 'member' }, kari)]]) await gjør(p, op);
+    if (lastPåNytt) await omlast(p); else await nett(p);
+    await ro(p); await ro(p);
+    d = await db(p);
+    check('15: ta bort og gi på nytt — ny lenke, og ny invitasjon i stedet for medlemskapet' + (lastPåNytt ? ' (omlastet)' : ''),
+      d.recipe_links.length === 1 && d.recipe_links[0].token !== før && !inne(d) && ventende(d, 'kari@x.no').length === 1,
+      [d.recipe_links.length, inne(d), ventende(d, 'kari@x.no').length]);
+  }
+
+  // … også når det første steget ble gjort i en annen fane og overtas etter det andre.
+  {
+    await start(p, medDeling);
+    await gjør(p, ['link', bok]); await ro(p);
+    const før = (await db(p)).recipe_links[0].token;
+    const q = await nyFane();
+    await uten(q); await gjør(q, ['unlink', bok]);
+    await uten(p); await gjør(p, ['link', bok]);
+    await q.close(); await p.waitForTimeout(200);
+    await p.evaluate(() => __huskis.cloudCycle());
+    await nett(p); await ro(p); await ro(p);
+    d = await db(p);
+    check('15: en overtatt operasjon utføres før det som er valgt etter den', d.recipe_links.length === 1 && d.recipe_links[0].token !== før);
+  }
+
+  // Gjennom dialogen, og med den eldre fanen levende.
+  {
+    await start(p, medDeling);
+    const q = await nyFane();
+    const åpne = (side, type, oid) => side.evaluate(({ type, oid }) => {
+      const H = window.__huskis;
+      H.openShare(type, oid, H.state.universes.concat(H.state.noteProjects).find((x) => x.id === oid), null);
+    }, { type, oid });
+    const trykk = async (side, tekst) => {
+      await side.locator('#share-modal .member-row button', { hasText: tekst }).click();
+      await side.click('#confirm-ok');
+    };
+    await åpne(q, 'universe', U2);
+    await q.locator('#share-modal button', { hasText: 'Gjør til medeier' }).waitFor();
+    await uten(q); await trykk(q, 'Gjør til medeier');
+    await åpne(p, 'universe', U2);
+    await trykk(p, 'Fjern'); await ro(p);
+    await nett(q); await ro(q);
+    d = await db(p);
+    check('15: «Gjør til medeier» i én fane, så «Fjern» i en annen', !inne(d) && !ventende(d, 'kari@x.no').length && await poster(p, ME) === 0);
+
+    await åpne(q, 'note_project', K1);
+    const lenkeknapp = q.locator('#share-modal .share-public-row button');
+    await lenkeknapp.first().waitFor();
+    await uten(q); await lenkeknapp.click();
+    await gjør(p, ['link', bok]); await ro(p);
+    await gjør(p, ['unlink', bok]); await ro(p);
+    await nett(q);
+    await q.waitForFunction(() => { const b = document.querySelectorAll('#share-modal .share-public-row button'); return b.length === 1 && !b[0].disabled; }, null, { timeout: 8000 }).catch(() => {});
+    check('15: lenken er av, og knappen kan brukes igjen', (await db(p)).recipe_links.length === 0 && await lenkeknapp.count() === 1 && await lenkeknapp.isEnabled());
+    await q.close();
+  }
+
+  // Klokken er stilt én time tilbake i fanen som velger sist.
+  {
+    await start(p);
+    const q = await nyFane();
+    await uten(q); await velg(q, 'allow');
+    await p.evaluate(() => { const nå = Date.now.bind(Date); Date.now = () => nå() - 36e5; });
+    await velg(p, 'deny'); await ro(p);
+    await q.close(); await p.waitForTimeout(200);
+    await p.evaluate(() => __huskis.cloudCycle()); await ro(p); await ro(p);
+    check('15: klokken avgjør ikke hvem som var sist', (await db(p)).universes.find((u) => u.id === U1).invite_policy === 'deny' && await poster(p, ME) === 0);
+  }
+
+  // Det siste valget fikk ikke plass på enheten: det eldre skal ikke vike for noe som gikk tapt.
+  for (const lukkesFør of [false, true]) {
+    await start(p);
+    const q = await nyFane();
+    await uten(q); await velg(q, 'deny');
+    await uten(p); await full('hk-ops:'); await velg(p, 'deny');
+    if (lukkesFør) { await q.close(); await p.waitForTimeout(200); await p.evaluate(() => __huskis.cloudCycle()); }
+    await omlast(p);
+    if (!lukkesFør) await q.close();
+    await p.waitForTimeout(200);
+    await p.evaluate(() => __huskis.cloudCycle()); await ro(p); await ro(p);
+    check('15: et valg som bare lå i minnet, tar ikke med seg det eldre' + (lukkesFør ? ' (overtatt før omlastingen)' : ''),
+      (await db(p)).universes.find((u) => u.id === U1).invite_policy === 'deny' && await poster(p, ME) === 0);
+  }
+
+  // Sju døgn, også når ingenting venter.
+  await start(p);
+  await velg(p, 'deny'); await ro(p);
+  await p.evaluate((ME) => localStorage.setItem('hk-ops-last:' + ME + ':policy:gammel',
+    JSON.stringify({ made: { n: 1, at: Date.now() - 8 * 864e5 } })), ME);
+  await ro(p); await ro(p);
+  const valg = await p.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('hk-ops-last:')));
+  check('15: valg eldre enn sju døgn ryddes, de nyere står', valg.length === 1 && valg[0].endsWith(U1), valg);
 
   /* 13 */
   await start(p);

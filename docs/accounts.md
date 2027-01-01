@@ -111,7 +111,7 @@ origin, i klartekst. De to øverste postene er de tunge:
 | `mine-lister-v1:<uid>` (`cacheKey()`) | offline-bufferen: HELE brukerens innhold, pluss synk-basen og gravsteinene | til utlogging/kontosletting rydder den. Den usuffikserte `mine-lister-v1` kan ligge igjen fra tiden før kontoer, og leses bare av migreringsflyten nederst |
 | `mine-lister-v1:<uid>:tab:<fane>` | usynkede endringer fra en fane som ble lukket — samme brukerinnhold som bufferen («Flere faner deler bufferen») | til neste synk-runde har flettet dem inn, eller kontoen slettes |
 | `hk-ops:<uid>:<id>` | én ventende delings-operasjon (e-postadressen ved en invitasjon, navnet på objektet) — «Bakgrunns-operasjonskøen» | til serveren har svart på den, eller kontoen slettes |
-| `hk-ops-last:<uid>:<nøkkel>` | når brukeren sist valgte noe for en delings-operasjon — samme sted | sju døgn, eller til kontoen slettes |
+| `hk-ops-last:<uid>:<ting>` | det siste valget for en delings-operasjon (løpenummer og tidspunkt) — samme sted | sju døgn, eller til kontoen slettes |
 | `mine-lister-device` | enhetens `deviceId` — `org`/`posOrg` i LWW-stemplingen | permanent på enheten |
 | `huskis-lang`, `huskis-theme` | språk og drakt, bevisst PER ENHET (`docs/sprak.md`, `docs/mork-drakt.md`) | permanent på enheten |
 | `hk-migrated:<uid>` | engangsflagg for v1-migreringen | permanent på enheten |
@@ -758,11 +758,19 @@ samme beskrivelsen brukes når en operasjon tas opp igjen etter en omstart.
 - Lar den seg ikke gjøre etter en omstart, sier en egen beskjed hva som ikke ble
   gjennomført. Kan serveren ha fått den FØR omstarten (`sent`), sier beskjeden i
   stedet at det ikke er bekreftet — et nei kan da bety at den alt var utført.
-- Det NYESTE valget vinner, ikke det som kom sist i køen: hver
-  operasjon med nøkkel noterer tidspunktet sitt i `hk-ops-last:<konto>:<nøkkel>`.
-  En eldre operasjon på det samme droppes, også når det nyere alt er utført og
-  fanen som gjorde det er lukket (`opStore.outdated`, ved overtakelse og rett før
-  kallet).
+- Det NYESTE valget vinner, ikke det som kom sist i køen. Hver operasjon noterer
+  seg i `hk-ops-last:<konto>:<ting>` med et løpenummer for enheten (klokken kan
+  stilles). Tingen er nøkkelen, eller `topic` for dem som ikke slås sammen i køen:
+  tilgangen til én person på ett objekt, én offentlig lenke, én invitasjon, eller
+  hele biblioteket til én person. En eldre operasjon på det samme droppes, også når
+  det nyere alt er utført og fanen som gjorde det er lukket (`opStore.outdated`,
+  ved overtakelse og rett før kallet).
+  - Det som TAR BORT tilgang (`removes`) viker bare for noe nyere som er
+    gjennomført: «slå av lenken, og lag en ny» er to steg. En overtatt operasjon
+    settes inn foran det som er valgt etter den.
+  - Valget skrives til enheten bare når operasjonen selv ligger der, eller er
+    besvart. Ellers kunne et valg som gikk tapt, tatt et eldre med seg.
+  - Notatene ryddes etter sju døgn, i hver synk-runde (`opStore.prune`).
 - Rett før kallet sjekkes det at økten tilhører kontoen operasjonen ble gjort på
   (`sessionIs`). Fanene kan dele innlogging, og en annen fane kan ha byttet den.
   Gjør den ikke det, blir operasjonen stående fremst i køen og prøves igjen.
