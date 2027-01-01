@@ -195,6 +195,11 @@ async function run(label, viewport) {
   // To listepunkter må ikke få SAMME navn på menyknappen.
   const delLabels = await page.$$eval('.card:not(.uni-card) .item:not(.category) .obj-menu-btn',
     (n) => n.map((x) => x.getAttribute('aria-label')));
+  const motor = await page.evaluate(() => [...document.querySelectorAll(
+    '[aria-grabbed], [aria-roledescription], [aria-describedby^="dnd-kit"], li[role="button"] button')]
+    .map((e) => e.tagName + '.' + e.className));
+  log(label + ' 1h: dra-motoren gjør ikke radene til knapper med sin egen engelske bruksanvisning',
+    motor.length === 0, motor.slice(0, 3));
   log(label + ' 1c: menyknappene skiller radene fra hverandre',
     delLabels.length > 1 && new Set(delLabels).size === delLabels.length, delLabels);
 

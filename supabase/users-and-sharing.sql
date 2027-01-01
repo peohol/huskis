@@ -508,15 +508,22 @@ exception when duplicate_object then null; end $$;
 -- lagret rad (sjekken under håndhever det). Sender en klient den ikke — en
 -- eldre app — skrives oppskriften som før, og den overskrevne versjonen legges
 -- i historikken (`notes_recipe_keep`).
+--
+-- `recipe_seen` ({org: ts}) er stemplene til versjonene raden bygger på. Den
+-- skrives bare av databasen (`notes_before_update`, `notes_fix_parent`) og svarer
+-- en klient som aldri fikk vite om skrivingen dens landet: står stempelet dens
+-- her, gjorde den det, og den som skrev etterpå hadde den med.
 alter table public.note_projects add column if not exists kind text not null default 'note';
 alter table public.note_folders  add column if not exists kind text not null default 'note';
 alter table public.notes         add column if not exists kind text not null default 'note';
 alter table public.notes         add column if not exists recipe jsonb;
 alter table public.notes         add column if not exists recipe_base text;
+alter table public.notes         add column if not exists recipe_seen jsonb not null default '{}';
 do $$ begin
   alter table public.notes add constraint notes_recipe_base_transient_chk
-    check (recipe_base is null);
+    check (recipe_base is null) not valid;
 exception when duplicate_object then null; end $$;
+alter table public.notes validate constraint notes_recipe_base_transient_chk;
 do $$ begin
   alter table public.note_projects add constraint note_projects_kind_chk
     check (kind in ('note','recipe'));
@@ -3069,6 +3076,7 @@ create or replace function public.notes_fix_parent()
 returns trigger language plpgsql security definer set search_path = public as $$
 declare v_project uuid;
 begin
+  new.recipe_seen := '{}';
   if new.folder_id is null then
     return new;
   end if;
@@ -3084,11 +3092,19 @@ begin
 end;
 $$;
 
+-- Rekken avgrenses til de nyeste stemplene: en enhet som venter på svar, er ny.
+create or replace function public.recipe_seen_add(p_seen jsonb, p_org text, p_ts bigint)
+returns jsonb language sql immutable set search_path = public as $$
+  select coalesce(jsonb_object_agg(k, v), '{}'::jsonb)
+    from (select e.key as k, e.value as v
+            from jsonb_each(coalesce(p_seen, '{}'::jsonb) || jsonb_build_object(coalesce(p_org, ''), p_ts)) e
+           order by (e.value #>> '{}')::bigint desc limit 20) x
+$$;
 create or replace function public.notes_before_update()
 returns trigger language plpgsql security definer set search_path = public as $$
 declare
   uid uuid := auth.uid(); can_content boolean := true; can_reorder boolean := true;
-  v_project uuid; v_moved boolean; v_stale boolean;
+  v_project uuid; v_moved boolean; v_stale boolean; v_merged boolean;
 begin
   if new.owner_id is distinct from old.owner_id and not public.in_privileged_op() then
     raise exception 'owner_id (oppretter) kan ikke endres';
@@ -3138,6 +3154,7 @@ begin
      eldre klient) gjelder LWW som før. Argumentet lagres aldri. */
   v_stale := old.kind = 'recipe' and new.recipe_base is not null
              and new.recipe_base is distinct from (old.ts::text || ':' || old.org);
+  v_merged := old.kind = 'recipe' and new.recipe_base is not null and not v_stale;
   new.recipe_base := null;
   if v_stale
      or (uid is not null and not can_content and not public.in_privileged_op())
@@ -3146,6 +3163,12 @@ begin
     new.trashed := old.trashed; new.archived := old.archived;
     new.ts := old.ts; new.org := old.org;
   end if;
+  -- Hvilke versjoner raden bygger på. En skriving uten påstand (en eldre app) kan
+  -- ha skrevet blindt, og da begynner rekken på nytt.
+  new.recipe_seen := case
+    when old.kind <> 'recipe' or (new.ts = old.ts and new.org = old.org) then old.recipe_seen
+    when v_merged then public.recipe_seen_add(old.recipe_seen, old.org, old.ts)
+    else '{}'::jsonb end;
   -- Samme unntak som for notatboken: en flytting `v_moved` allerede har
   -- godkjent (kilde + mål) rulles ikke tilbake av søsken-vakten. KASKADEN er
   -- ikke `v_moved`, og skal fortsatt gå gjennom den vanlige vakten — bokhyllen
@@ -7921,7 +7944,7 @@ begin
         'project', n.project_id, 'folder', n.folder_id, 'free', n.free,
         'role', n.direct_role, 'personalPos', n.personal_pos,
         'title', n.title, 'body', n.body, 'trashed', n.trashed,
-        'archived', n.archived, 'kind', n.kind, 'recipe', n.recipe,
+        'archived', n.archived, 'kind', n.kind, 'recipe', n.recipe, 'recipeSeen', n.recipe_seen,
         'locked', n.locked, 'unlocked', n.unlocked, 'invitePolicy', n.invite_policy,
         'ts', n.ts, 'org', n.org,
         'pos', n.pos, 'posTs', n.pos_ts, 'posOrg', n.pos_org,
@@ -8054,7 +8077,11 @@ begin
        opptil en time. Her ser den det i neste runde (5 s) og går til
        innloggingssiden selv. `true` når claimet mangler — en manglende
        opplysning er ikke en tilbakekalling. Se docs/accounts.md. */
-    'session_ok', public.session_alive(public.current_session_id())
+    'session_ok', public.session_alive(public.current_session_id()),
+    /* FINNES KONTOEN? Et token er gyldig til det utløper også etter at kontoen
+       er slettet fra en annen enhet. Da skal klienten rydde kontoens poster på
+       enheten — noe den aldri gjør ved en vanlig (fjern-)utlogging. */
+    'account_ok', case when uid is not null then exists (select 1 from auth.users where id = uid) end
   ) into result;
 
   return result;

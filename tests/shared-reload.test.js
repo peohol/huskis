@@ -19,6 +19,11 @@
        (også dobbelt), blir hel igjen.
     5. Uten synk-base: ingenting som er delt slettes hos eieren, og det jeg har
        mistet tilgangen til, gjenskapes ikke.
+    6. … heller ikke når det var jeg som laget det.
+    7. En omrokkering uten nett forblir personlig også uten synk-base, og et
+       notat i en notatbok jeg ikke ser, blir stående i den.
+    8. Et låst notat i en delt notatbok: en synk-runde uten nytt bygger ikke om
+       siden.
 
   Ett viewport: ren synk- og lagringslogikk, uten avhengighet av layout.
 
@@ -85,7 +90,7 @@ function buildDB() {
 
 const errors = [];
 let browser;
-async function start() {
+async function start(db = buildDB()) {
   const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 } });
   const page = await ctx.newPage();
   page.on('pageerror', (e) => errors.push(String(e)));
@@ -93,13 +98,28 @@ async function start() {
   await page.addInitScript(() => {
     let mock;
     Object.defineProperty(window, 'HK_MOCK', { configurable: true, get: () => mock,
-      set: (v) => { mock = v; if (sessionStorage.getItem('test-offline')) v.setOffline(true); } });
+      set: (v) => {
+        mock = v;
+        // Innsettingene appen prøver seg på: mocken tåler en som alt finnes.
+        window.__satt = [];
+        const lag = v.createClient;
+        v.createClient = function (...a) {
+          const c = lag.apply(this, a), from = c.from.bind(c);
+          c.from = (t) => {
+            const q = from(t), insert = q.insert.bind(q);
+            q.insert = (rad) => { window.__satt.push(rad.id); return insert(rad); };
+            return q;
+          };
+          return c;
+        };
+        if (sessionStorage.getItem('test-offline')) v.setOffline(true);
+      } });
   });
   await page.goto(BASE + '/favicon.svg');
   await page.evaluate(([db, s]) => {
     localStorage.setItem('hk-mock-db', JSON.stringify(db));
     sessionStorage.setItem('hk-mock-session', JSON.stringify(s));
-  }, [buildDB(), SESSION]);
+  }, [db, SESSION]);
   await load(page);
   return page;
 }
@@ -208,6 +228,8 @@ const editCache = async (page, fn) => {
         ts: now, org: 'x', pos: 20, posTs: now, posOrg: 'x' });
       h.save();
     }, [HERS, NEW]);
+    check('3: … og skrives med notatbokens egen hylle', await page.evaluate((ny) =>
+      window.__huskis.docFromMyState().notes.find((n) => n.id === ny).project, NEW) === HERS.shelf);
     await page.waitForTimeout(300);
     if (reload) await load(page);
     const ok = await inSync(page);
@@ -252,6 +274,71 @@ const editCache = async (page, fn) => {
     const s = JSON.stringify(await shown(page));
     check('5: … det tilbaketrukne er borte, resten står', !s.includes(HERS.group2) && !s.includes(HERS.note)
       && s.includes(HERS.group) && s.includes(HERS.inFolder), s);
+    await page.context().close();
+  }
+
+  { // 6) Det samme, men jeg laget radene en gang: de er fortsatt ikke mine å sette inn.
+    const db0 = buildDB();
+    const laget = [HERS.group2, HERS.folder, HERS.note];
+    ['groups', 'note_folders', 'notes'].forEach((t) => db0[t].forEach((r) => { if (laget.includes(r.id)) r.owner_id = ME; }));
+    const page = await start(db0);
+    await editCache(page, 's._base = null; s._baseV = 0;');
+    await page.evaluate((me) => {
+      const db = JSON.parse(localStorage.getItem('hk-mock-db'));
+      db.memberships = db.memberships.filter((m) => m.user_id !== me || m.universe_id || m.note_project_id);
+      localStorage.setItem('hk-mock-db', JSON.stringify(db));
+    }, ME);
+    await load(page);
+    check('6: mistet tilgang til noe jeg laget: synken er i takt uten base', await inSync(page), await page.evaluate(() => window.__huskis.updateSafety()));
+    const satt = await page.evaluate(() => window.__satt);
+    check('6: … ingenting av det forsøkes satt inn igjen', !laget.some((x) => satt.includes(x)), satt);
+    const s = JSON.stringify(await shown(page));
+    check('6: … og det er borte fra skjermen', !laget.some((x) => s.includes(x)), s);
+    await page.context().close();
+  }
+
+  { // 7) Omrokkert uten nett og uten base. Notatet står i en notatbok jeg ikke ser.
+    const db0 = buildDB();
+    const skjult = id(34);
+    db0.note_folders.push(Object.assign({}, db0.note_folders[0], { id: skjult, name: 'Annas egen' }));
+    db0.notes.find((n) => n.id === HERS.note).folder_id = skjult;
+    const før = hers(db0);
+    const page = await start(db0);
+    for (const medBase of [true, false]) {
+      if (!medBase) await editCache(page, 's._base = null; s._baseV = 0;');
+      await load(page, true);
+      await page.evaluate((f) => {
+        const h = window.__huskis, now = Date.now();
+        const nf = h.state.noteProjects.flatMap((p) => p.folders).find((x) => x.id === f.folder);
+        [h.state.universes.flatMap((u) => u.groups).find((g) => g.id === f.group), nf,
+          h.state.notes.find((x) => x.id === f.note)].forEach((o) => { o.pos = 99; o.posTs = now; o.posOrg = 'x'; });
+        h.save();
+      }, HERS);
+      if (medBase) check('7: uten nett vet enheten fortsatt hvilken notatbok notatet står i', await page.evaluate((x) =>
+        window.__huskis.docFromMyState().notes.find((n) => n.id === x).folder, HERS.note) === skjult);
+      await page.waitForTimeout(300);
+      await load(page);
+      const med = medBase ? 'med base' : 'uten base';
+      check('7: omrokkert uten nett, ' + med + ': synken er i takt', await inSync(page));
+      const db = await server(page);
+      check('7: … og plasseringen er eierens (' + med + ')', hers(db) === før, JSON.parse(hers(db)).slice(4));
+      check('7: … og alt vises (' + med + ')', same(await shown(page), EXPECTED), await shown(page));
+    }
+    await page.context().close();
+  }
+
+  { // 8) Et notat jeg ikke får flytte, står i en hylle som bare er en visning.
+    const db0 = buildDB();
+    db0.note_folders.concat(db0.notes).forEach((r) => { r.locked = true; });
+    const page = await start(db0);
+    const r = await page.evaluate(async (x) => {
+      const h = window.__huskis, finn = () => h.state.notes.find((n) => n.id === x);
+      const før = finn();
+      await h.cloudCycle();
+      return [før._caps.move, finn() === før, finn().project];
+    }, HERS.inFolder);
+    check('8: en runde uten nytt bygger ikke om siden for et låst notat i en delt notatbok',
+      r[0] === false && r[1] && r[2] === '__shared_notes__', r);
     await page.context().close();
   }
 

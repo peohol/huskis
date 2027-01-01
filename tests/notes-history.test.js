@@ -569,11 +569,8 @@ async function runUtdatert() {
      samme utkastet ville blitt lagt inn en gang til. */
   await a.evaluate(() => window.__hkGjenopprett());
   // Tøm køen fra forrige sjekk: den hører ikke til dette scenariet.
-  await a.evaluate(() => {
-    Object.keys(localStorage).forEach((k) => {
-      if (k.indexOf('hk-note-draft:') === 0) localStorage.removeItem(k);
-    });
-  });
+  await a.evaluate(() => window.__huskis.pushNoteDrafts());
+  await a.waitForFunction(() => window.__huskis.noteDraftsInfo.count === 0, null, { timeout: 10000 });
   await a.reload();
   await a.waitForFunction(() => {
     const H = window.__huskis;

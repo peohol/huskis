@@ -59,6 +59,13 @@ en utlogging gir TO runder med `setAuthMode('login')` — én synkron fra `logou
 og én fra `SIGNED_OUT`-hendelsen — som begge ville tømt feltet. Den nullstilles
 så snart brukeren gjør noe selv (bytter modus eller sender skjemaet).
 
+**Slettet et annet sted.** `get_my_doc` sier om kontoen fortsatt finnes
+(`account_ok`), så en annen fane eller enhet som fortsatt er pålogget, oppdager
+det i neste synk-runde. Da logges den ut med den samme kvitteringen, og alt
+kontoen har på enheten fjernes (`forgetAccount`: hver post med konto-id-en i
+nøkkelen). Bare et uttrykkelig `false` gjør dette: en eldre server eller et svar
+uten innlogget bruker gir ingenting.
+
 Sesjonen styres av `supabase.auth.onAuthStateChange` (erstatter
 `mine-lister-auth`): `SIGNED_IN` → `cloudStart()`, `SIGNED_OUT` →
 `cloudStop()`. En eksisterende sesjon hentes ved oppstart med `getSession()`.
@@ -112,6 +119,9 @@ origin, i klartekst. De to øverste postene er de tunge:
 | `mine-lister-v1:<uid>:tab:<fane>` | usynkede endringer fra en fane som ble lukket — samme brukerinnhold som bufferen («Flere faner deler bufferen») | til neste synk-runde har flettet dem inn, eller kontoen slettes |
 | `hk-ops:<uid>:<id>` | én ventende delings-operasjon (e-postadressen ved en invitasjon, navnet på objektet) — «Bakgrunns-operasjonskøen» | til serveren har svart på den, eller kontoen slettes |
 | `hk-ops-last:<uid>:<ting>` | det siste valget for en delings-operasjon (løpenummer og tidspunkt) — samme sted | sju døgn, eller til kontoen slettes |
+| `hk-note-ops:<uid>`, `hk-note-draft:<uid>`, `hk-note-crdt:<uid>` | notattekst på vei til serveren, strandede utkast og den lokale samskrivingskopien («Samskriving i ett notat») | raden fjernes når serveren har bekreftet den; alt fjernes når kontoen slettes |
+| `hk-note-ops:<uid>:tab:<fane>`, `hk-note-draft:<uid>:tab:<fane>` | de samme radene, lagt igjen av en fane på vei ut | til en annen fane eller neste oppstart har lest dem inn i den felles køen |
+| `hk-note-rescued:<uid>` | id-ene til notater der teksten ble lagt i historikken uten at brukeren har fått vite det | til notatet åpnes |
 | `mine-lister-device` | enhetens `deviceId` — `org`/`posOrg` i LWW-stemplingen | permanent på enheten |
 | `huskis-lang`, `huskis-theme` | språk og drakt, bevisst PER ENHET (`docs/sprak.md`, `docs/mork-drakt.md`) | permanent på enheten |
 | `hk-migrated:<uid>` | engangsflagg for v1-migreringen | permanent på enheten |
@@ -588,12 +598,25 @@ skjules, ved utlogging og ved kontobytte — bare når noe er usynket).
   ligger trygt på enheten imens.
 - Kontosletting fjerner postene, og en annen åpen fane legger ikke igjen en ny:
   den ser at bufferen den har brukt, er borte (`noteAccountGone`).
+- **Hvilke faner lever?** Hver fane holder en Web Lock så lenge den finnes
+  (`thisTab`). Det avgjør hvem som tar over en rad som bare én skal levere:
+  delings-operasjoner og utkast.
 
 **De to notatkøene deles også** (`hk-note-ops:<uid>` og `hk-note-draft:<uid>`),
 men de er lister av rader med egne id-er og trenger ingen overlevering. Ingen
 fane skriver sin egen liste over posten: den leses på nytt før hver bruk og
 skriving, og fanen legger bare til og fjerner enkeltrader (`mergeNoteQueue`).
 
+- Skriver to faner i nøyaktig samme øyeblikk, kan den ene legge seg over den
+  andres rad. Raden står i minnet til fanen som lagde den, og den legges i en
+  egen post på vei ut (`leaveNoteRows`), så den kommer fram likevel.
+- Et utkast tilhører fanen som skrev det så lenge den lever: får den svar fra
+  serveren, havner teksten i notatet og ikke i historikken. Er fanen borte,
+  sender en annen det.
+- Havner teksten i historikken, får brukeren beskjed neste gang notatet åpnes, med
+  en vei dit. Nekter serveren å ta imot en rad, sies det fra med en gang at
+  teksten ikke ble lagret (`tellNoteTextLost`); klientens egen antakelse om
+  rettigheter er aldri grunn nok til å kaste den.
 - En rad fra en annen fane leveres av den fanen som først får gjort det. At to
   faner leverer den samme, er ufarlig: serveren kjenner id-en.
 - Står notatet åpent, flettes raden inn i økten FØR den sendes
@@ -615,7 +638,10 @@ plasseringen ukjent, og da vinner serverens. Uten dette ble beholderne pushet so
 vanlige rader, serveren avviste dem hver runde, og synken kom aldri i takt.
 
 Et notat laget i en notatbok i en slik beholder har ingen egen kanonisk hylle:
-det skrives med notatbokens (`canonProjectOf`).
+det skrives med notatbokens (`canonProjectOf`). Er den ukjent — ingen gyldig base,
+eller notatboken er flyttet mens enheten var uten nett — sendes den tom eller
+utdatert, og det er en kontrakt at databasen retter den: `notes_fix_parent` og
+`notes_before_update` utleder alltid hylla av notatboken.
 
 Dekkes av `tests/shared-reload.test.js`.
 

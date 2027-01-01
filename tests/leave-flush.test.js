@@ -32,12 +32,16 @@
        egen kopi av notatet: lukkes fanen eller logges kontoen ut, finnes den
        i historikken etterpå.
    11. Skjules siden flere ganger i samme vindu, ligger det ett utkast, og det
-       forsvinner når teksten har nådd notatet på vanlig vis.
+       forsvinner når teksten har nådd notatet på vanlig vis. Imens sendes det
+       ikke til historikken, og et notat som bare er åpnet, gir ikke noe utkast.
    12. Er lagringen full når serveren svarer, blir utkastet liggende til teksten
        er levert.
    13. Navnet på et nytt listepunkt, uten at feltet får `blur` (som på iPhone):
        siden skjules og avsluttes, lastes på nytt, eller kontoen logges ut.
        Teksten er med, og ingen blank rad står igjen, heller ikke på serveren.
+   15. Et TØMT navnefelt når siden forlates gir ikke et reservenavn, og et
+       uendret navn stemples ikke på nytt.
+   16. En blank rad noen andre har navngitt i mellomtiden, slettes ikke.
    14. Det samme når kortet bygges om, og når notat- og oppskriftsmenyen lukkes.
 
   I 1–3 når endringen ikke serveren før siden er borte: synken er stengt til
@@ -272,6 +276,24 @@ const checkSel = (id) => '.item[data-id="' + id + '"] .item-check';
   check('8: ingenting av det ligger i den nye kontoens post', lekket.length === 0, lekket);
   await page.close();
 
+  // 8b) Det samme uten annet som venter: bare editoren bærer endringen.
+  page = await open(ctx, buildDB());
+  await findCacheKey(page);
+  await page.evaluate(async (id) => {
+    await window.HK_MOCK._edit((db) => { db.otp = { 'b@x.no': { code: '123456', expires: Date.now() + 60000 } }; });
+    window.__huskis.setMainTab('recipes');
+    window.__huskis.openRecipe(id, { edit: true });
+  }, ID.recipe);
+  await page.evaluate(`(async () => {
+    await window.__huskis.client.auth.verifyOtp({ email: 'b@x.no', token: '123456', type: 'email' });
+    (${skriv})('recipe-title-input', 'Skrevet sist');
+  })()`);
+  await page.waitForFunction(() => window.__huskis.authUser && window.__huskis.authUser.id === 'uB'
+    && window.__huskis.lastMy, null, { timeout: 8000 });
+  r = await page.evaluate(readCache);
+  check('8: … også når bare editoren hadde noe som ventet', r.title === 'Skrevet sist', r);
+  await page.close();
+
   // 9) Direkte kontobytte midt i demonstrasjonen.
   page = await open(ctx, buildDB());
   await findCacheKey(page);
@@ -337,6 +359,18 @@ const checkSel = (id) => '.item[data-id="' + id + '"] .item-check';
   await skjul(true); await skjul(false);
   r = await utkast(page);
   check('11: ett utkast, med det siste', r.length === 1 && r[0].includes('Fra før EN TO'), r);
+  // Nettet er tilbake, men samskrivingen svarer ikke ennå: økten eier utkastet.
+  await page.evaluate(() => {
+    const c = window.__huskis.client, rpc = c.rpc.bind(c);
+    window.__slipp = () => { c.rpc = rpc; };
+    c.rpc = (n, p) => (/^note_crdt/.test(n) ? Promise.reject(new TypeError('Failed to fetch')) : rpc(n, p));
+    window.HK_MOCK.setOffline(false);
+  });
+  await page.evaluate(() => window.__huskis.cloudCycle());
+  await page.waitForTimeout(300);
+  check('11: utkastet sendes ikke til historikken mens notatet står åpent', (await utkast(page)).length === 1
+    && !(await server(page)).some((x) => x.includes('EN TO')));
+  await page.evaluate(() => window.__slipp());
   await page.evaluate(() => window.HK_MOCK.setOffline(false));
   await page.waitForFunction(() => { const i = window.__huskis.noteLiveInfo; return !i.seedPending && !i.ops && i.rows > 1; },
     null, { timeout: 8000 }).catch(() => {});
@@ -346,6 +380,13 @@ const checkSel = (id) => '.item[data-id="' + id + '"] .item-check';
   check('11: … og utkastet er fjernet', r.length === 0, r);
   r = await server(page);
   check('11: … uten å havne i historikken', !r.some((x) => x.includes(' EN')), r);
+  await page.close();
+
+  // 11b) Åpnet, men ikke skrevet i.
+  page = await foreløpig('');
+  await skjul(true); await skjul(false);
+  r = await utkast(page);
+  check('11b: et notat som bare er åpnet, gir ikke noe utkast', r.length === 0, r);
   await page.close();
 
   // 12) Samskrivingskøen får ikke plass, og leveringen holdes tilbake.
@@ -464,6 +505,49 @@ const checkSel = (id) => '.item[data-id="' + id + '"] .item-check';
     check('14: navnet er lagret idet ' + navn + ' lukkes', r.includes('Nytt navn'), r);
     await page.close();
   }
+
+  // 15) Navnefeltet når brukeren går fra siden uten å ha skrevet noe navn.
+  const kort = () => page.evaluate((id) => {
+    const c = window.__huskis.state.universes.flatMap((u) => u.groups).flatMap((g) => g.cards).find((x) => x.id === id);
+    return { title: c.title, ts: c.ts };
+  }, ID.card);
+  const apneNavn = async (verdi) => {
+    await page.evaluate((id) => document.querySelector('.card[data-id="' + id + '"] .card-title').__rename(), ID.card);
+    if (verdi !== null) await page.fill('.edit-input', verdi);
+  };
+  page = await open(ctx, buildDB());
+  const for15 = await kort();
+  await apneNavn('');
+  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+  r = await kort();
+  check('15: et tømt navn blir stående når siden forlates', r.title === 'Liste' && r.ts === for15.ts, r);
+  await apneNavn('Nytt');
+  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+  r = await kort();
+  check('15: et skrevet navn lagres av `pagehide` alene', r.title === 'Nytt', r);
+  await apneNavn(null);
+  await page.keyboard.press('Enter');
+  check('15: et uendret navn stemples ikke på nytt', (await kort()).ts === r.ts, [await kort(), r]);
+  await page.close();
+
+  // 16) En blank rad noen andre navnga imens, slettes ikke for dem.
+  page = await open(ctx, buildDB());
+  await nyttPunkt('');
+  await page.evaluate(async (id) => {
+    await window.HK_MOCK._edit((db) => {
+      const it = db.items.find((i) => i.text === '' && i.card_id === id);
+      it.text = 'Fra en annen'; it.ts = Date.now() + 1000; it.org = 'z';
+    });
+    await window.__huskis.cloudCycle();
+  }, ID.card);
+  await page.focus('.edit-input');
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => window.__huskis.cloudCycle());
+  await page.waitForTimeout(600);
+  r = await page.evaluate(() => [JSON.parse(localStorage.getItem('hk-mock-db')).items.map((i) => i.text).sort().join(),
+    window.__huskis.state.universes[0].groups[0].cards[0].items.map((i) => i.text).sort().join()]);
+  check('16: raden står med navnet den fikk', r.every((t) => t === 'Brød,Fra en annen,Melk'), r);
+  await page.close();
 
   check('ingen JS-feil', errors.length === 0, errors);
   await browser.close();

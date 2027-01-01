@@ -33,7 +33,7 @@ const { chromium } = require('playwright');
 const BASE = process.env.HUSKIS_URL || 'http://localhost:8000';
 // «Det andre domenet»: samme server, egen localStorage-krok (som
 // huskis.vercel.app vs www.huskis.no).
-const ALT = process.env.HUSKIS_ALT_URL || 'http://127.0.0.1:8000';
+const ALT = process.env.HUSKIS_ALT_URL || BASE.replace('//localhost', '//127.0.0.1');
 
 const CACHE_PREFIX = 'mine-lister-v1:';
 const DB_KEY = 'hk-mock-db';
@@ -333,12 +333,14 @@ async function run(label, vp, mobile) {
 
   const reopenStale = async (mode) => {
     await setTombMode(p, mode);
+    // Fra en side uten app: en levende side kan skrive bufferen sin over denne.
+    await p.goto(BASE + '/favicon.svg');
     await p.evaluate(({ pfx, uid, raw }) => {
       const s = JSON.parse(raw);
       delete s._base; delete s._baseV; delete s._tomb;
       localStorage.setItem(pfx + uid, JSON.stringify(s));
     }, { pfx: CACHE_PREFIX, uid, raw: staleTwo });
-    await p.reload();
+    await p.goto(BASE + '/?mock=1');
     await p.waitForFunction(() => {
       const H = window.__huskis;
       return H && H.authUser && H.lastMy;

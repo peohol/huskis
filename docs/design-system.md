@@ -669,7 +669,9 @@ Størrelse/form kommer fra egne klasser: `.btn` (modaler), `.btn-small`,
   WebKit sender ingen `blur` når et felt med fokus tas ut av siden. Alt som
   åpner et nytt felt, bygger om en flate (`beforeTeardown`) eller tar i bruk en
   synk-runde, kaller derfor `settleEdit` først. En ny vei som river ned rader,
-  skal gjøre det samme.
+  skal gjøre det samme. Skjules eller lukkes siden, eller logger man ut,
+  lagres feltet også (`settleEditLeaving`) — men et TØMT felt avbrytes da, så
+  det gamle navnet står. Et uendret navn lagres aldri på nytt.
 - **Tittel-redigering ved klikk — kun der den ikke kolliderer**: listepunkter
   (`.item-text`) og kategorier (`.cat-title`, både i en liste og i et område)
   omdøpes fortsatt ved å klikke rett på navnet; raske navnebytter er viktigst

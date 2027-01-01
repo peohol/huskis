@@ -1758,7 +1758,9 @@ Alle board-ene bygges med `keyboard: false`. dnd-kits `KeyboardSensor` ville
 kjempet om Enter/Mellomrom, som på et korthode og en mapperad allerede betyr
 «kollaps» og «naviger». WCAG-alternativet til draget er `attachKeyHandle` — F2,
 Alt+piler og «Flytt til …» — se «Rekkefølge og flytting fra tastatur» i `app.js`
-og [`tilgjengelighet.md`](tilgjengelighet.md).
+og [`tilgjengelighet.md`](tilgjengelighet.md). Pluginen `Accessibility` er meldt av
+(`dndTuneManager`): den forklarer dnd-kits eget tastaturdrag på engelsk og gjør
+hver rad til en knapp. En ny rad får rollen, navnet og fokuset sitt av Huskis.
 
 ## CSP-en har en hash for dnd-kits stilark
 

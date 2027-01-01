@@ -1852,6 +1852,7 @@
           role: m ? m.role : null, personalPos: m ? m.pos : 0,
           title: n.title, body: n.body, trashed: !!n.trashed, archived: !!n.archived,
           kind: n.kind || 'note', recipe: n.recipe == null ? null : clone(n.recipe),
+          recipeSeen: clone(n.recipe_seen || {}),
           locked: !!n.locked, unlocked: !!n.unlocked,
           invitePolicy: n.invite_policy || 'inherit',
           ts: n.ts, org: n.org, pos: n.pos, posTs: n.pos_ts, posOrg: n.pos_org,
@@ -1942,6 +1943,7 @@
          doc-et: det er slik en fjern-utlogget fane oppdager tilstanden uten å
          vente på at tokenet utløper (docs/accounts.md). */
       session_ok: sessionAlive(db, getSess()),
+      account_ok: db.profiles.some(function (x) { return x.id === uid; }),
     };
   }
 
@@ -2279,7 +2281,7 @@
         if (table === 'notes' && row.recipe_base != null) {
           throw new Error('new row for relation "notes" violates check constraint "notes_recipe_base_transient_chk"');
         }
-        if (table === 'notes') delete row.recipe_base;
+        if (table === 'notes') { delete row.recipe_base; row.recipe_seen = {}; }
       }
       // Nye objekter arver invitasjonspolicy dynamisk → lagres som 'inherit'.
       if (!row.invite_policy && (table === 'universes' || table === 'groups'
@@ -2430,6 +2432,7 @@
           ['name', 'title', 'body', 'recipe', 'collapsed', 'trashed', 'archived'].forEach(function (k) {
             if (k in patch) row[k] = patch[k];
           });
+          if (row.kind === 'recipe') row.recipe_seen = patch.recipe_base == null ? {} : recipeSeenAdd(row);
           row.ts = patch.ts; row.org = patch.org;
         }
         /* `flyttet` er allerede godkjent (kilde + mål) over. Søsken-vakten
@@ -2908,6 +2911,13 @@
     });
     noteVersionsPrune(db, id);
     return { id: nyId, created: true, pinned: merk };
+  }
+  // recipe_seen_add: stemplene til versjonene raden bygger på, de 20 nyeste.
+  function recipeSeenAdd(row) {
+    var seen = Object.assign({}, row.recipe_seen);
+    seen[row.org || ''] = row.ts || 0;
+    return Object.fromEntries(Object.entries(seen)
+      .sort(function (a, b) { return b[1] - a[1]; }).slice(0, 20));
   }
   /* notes_recipe_keep: skrev en ANNEN enhet over oppskriften, legges den
      forrige versjonen i historikken — uten forfatter, med det samme

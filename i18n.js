@@ -229,6 +229,11 @@
     /* Det sjeldne tilfellet: du rakk å skrive i notatet i det sekundet enheten
        hentet det andre hadde skrevet, og de to kunne ikke flettes trygt. Det
        du skrev er ikke borte — det ligger i historikken. */
+    'notes.textLost': ['Det siste du skrev i {name}, ble ikke lagret. Enten er det slettet, eller så kan du ikke lenger redigere det.',
+                       'The last thing you wrote in {name} was not saved. Either it has been deleted, or you can no longer edit it.'],
+    'notes.rescued': ['Det du skrev sist, kunne ikke settes rett inn her. Det ligger i Historikk.',
+                      'What you wrote last could not be put straight in here. You will find it in History.'],
+    'notes.rescuedOpen': ['Vis historikk', 'Show history'],
     'notes.historyStranded': ['Noen andre hadde skrevet i notatet. Deres versjon står nå — det du rakk å skrive er tatt vare på, og legges i Historikk.',
                               'Someone else had written in the note. Their version is showing — what you managed to write has been kept, and goes into History.'],
     /* … og går DET ikke — verken enhetens lagring eller kontoen tar imot —
@@ -614,6 +619,7 @@
     'fav.filterPlaceholder': ['Søk i favorittene', 'Search favorites'],
     'fav.filterClear':      ['Tøm søkefeltet', 'Clear the search field'],
     'fav.loading':          ['Henter favorittene …', 'Loading favorites …'],
+    'fav.offline':          ['Favorittene hentes når du er på nett igjen.', 'Your favorites will load when you are back online.'],
     'fav.empty':            ['Du har ingen favoritter ennå. Åpne menyen på et objekt og velg «Legg til i favoritter».',
                              'You have no favorites yet. Open the menu on an item and choose “Add to favorites”.'],
 

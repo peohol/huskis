@@ -189,6 +189,12 @@ select public.t_check('en skriving flettet mot gjeldende versjon tas imot, og ar
   (select recipe ->> 'desc' = 'Andre' and ts = 20 and org = 'b' and recipe_base is null
      from public.notes where id = :'RS'));
 
+select public.t_check('raden husker hvilken versjon den bygger på (svaret en klient kan ha mistet)',
+  (select recipe_seen = '{"a": 10}' from public.notes where id = :'RS'));
+update public.notes set recipe_seen = '{"falsk": 1}' where id = :'RS';
+select public.t_check('… og bare databasen skriver den',
+  (select recipe_seen = '{"a": 10}' from public.notes where id = :'RS'));
+
 update public.notes set recipe = '{"v":1,"desc":"Utdatert"}', title = 'Feil', ts = 30, org = 'c', recipe_base = '10:a'
  where id = :'RS';
 select public.t_check('en skriving flettet mot en UTDATERT versjon skriver ikke over den nyere — selv med nyere stempel',
@@ -204,6 +210,8 @@ select public.t_check('… men en plassering i samme skriving gjelder fortsatt (
 update public.notes set recipe = '{"v":1,"desc":"Eldre app"}', ts = 40, org = 'c' where id = :'RS';
 select public.t_check('uten argument (en eldre app) gjelder LWW som før',
   (select recipe ->> 'desc' from public.notes where id = :'RS') = 'Eldre app');
+select public.t_check('… og rekken av versjoner begynner på nytt: en blind skriving bygger ikke på den forrige',
+  (select recipe_seen = '{}' from public.notes where id = :'RS'));
 
 update public.notes set recipe = '{"v":1,"desc":"Samme enhet"}', ts = 41, org = 'c' where id = :'RS';
 update public.notes set title = 'Pannekaker med blåbær', ts = 50, org = 'a', recipe_base = '41:c'
