@@ -10,7 +10,8 @@
   åpne seg også når den siste bevegelsen er den første inne i den.
 
   Under rulling følger hullet fingeren, og en siste bevegelse inn i en kategori
-  lager aldri en ny liste (#281).
+  lager aldri en ny liste (#281). Rullingen alene tar aldri punktet ut av lista:
+  verken til kassen eller til en ny liste (#286).
 
   Fasiten er geometrien: kategorien pekeren står i (ingen = nivå 1), lest når
   alt står i ro. Hullet skal stå der, og slippet skal ikke flytte på det.
@@ -253,6 +254,79 @@ async function slippEtAnnetSted() {
   await browser.close();
 }
 
+/* Fingeren holdes nederst til siden ikke ruller lenger. Kassen, eller lufta under
+   lista, har da rullet inn under den — men punktet skal bli i lista, der hullet
+   står, også med litt fingerskjelv. Flytter fingeren seg selv, gjelder det den
+   peker på: da sletter kassen som før. */
+async function bunnen() {
+  const browser = await chromium.launch();
+  const ut = async (y, { skjelv, flytt } = {}) => {
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 664 }, isMobile: true, hasTouch: true });
+    const p = await ctx.newPage();
+    await p.addInitScript(måler);
+    await register(p);
+    await seed(p, false, false);
+    const s = await boks(p, '#board .item[data-id="A0"]');
+    await G.lift(p, s, true);
+    await G.travel(p, { x: s.x, y }, true, { settle: 0 });
+    // Helt ned: samme rulling åtte målinger på rad.
+    let sist = -1, like = 0;
+    for (let n = 0; n < 80 && like < 8; n++) {
+      await p.waitForTimeout(100);
+      if (skjelv) await G.touchMove(p, s.x + (n % 3) * 2, y - (n % 2) * 3);
+      const nå = await p.evaluate(() => window.scrollY);
+      like = nå === sist && nå > 100 ? like + 1 : 0;
+      sist = nå;
+    }
+    if (flytt) {
+      const k = await boks(p, '#board .item-trash-btn.drag-trash');
+      await G.touchMove(p, s.x + 40, k.y); await p.waitForTimeout(60);
+      await G.touchMove(p, s.x + 42, k.y); await p.waitForTimeout(100);
+    }
+    const kasse = await p.evaluate(() => document.body.classList.contains('is-over-trash'));
+    await G.drop(p, undefined, true);
+    await p.waitForTimeout(500);
+    const r = await p.evaluate(() => {
+      const kort = window.__huskis.state.universes.flatMap((u) => u.groups).flatMap((g) => g.cards);
+      const a = kort.flatMap((c) => c.items).find((i) => i.id === 'A0');
+      return { lister: kort.length, slettet: !a || !!(a.trashed || a._pendingDelete),
+        hull: window.__måler.slipp && window.__måler.slipp.hull };
+    });
+    const endte = r.lister === 1 ? await lagret(p, false) : 'ny liste';
+    await ctx.close();
+    return { rullet: like >= 8, kasse, ...r, endte };
+  };
+  const iLista = (r) => r.rullet && !r.kasse && !r.slettet && r.lister === 1 && r.hull === r.endte;
+  for (const [navn, y, valg] of [['kassen', 560, {}], ['kassen, med skjelv', 560, { skjelv: true }],
+    ['lufta under lista', 658, {}], ['lufta under lista, med skjelv', 658, { skjelv: true }]]) {
+    const r = await ut(y, valg);
+    log('mobil, liste: ' + navn + ': rullet inn under fingeren, punktet blir i lista', iLista(r), JSON.stringify(r));
+  }
+  const r = await ut(560, { flytt: true });
+  log('mobil, liste: fingeren går selv til kassen, og punktet slettes', r.rullet && r.kasse && r.slettet, JSON.stringify(r));
+  await browser.close();
+}
+
+/* Uten rulling er det fingeren som gjelder i et mellomrom mellom to kategorier,
+   også før hullet har rukket ut av den forrige. */
+async function mellomromStraks() {
+  const browser = await chromium.launch();
+  const p = await (await browser.newContext({ viewport: { width: 390, height: 1500 }, isMobile: true, hasTouch: true })).newPage();
+  await register(p);
+  await seed(p, false, false);
+  const s = await boks(p, '#board .item[data-id="A0"]');
+  await G.lift(p, s, true);
+  await G.travel(p, { x: s.x, y: (await boks(p, '#board .category[data-id="C"] .cat-head')).y }, true);
+  await iRo(p, '#board');
+  const y = ((await boks(p, '#board .category[data-id="C"]')).bunn + (await boks(p, '#board .category[data-id="D"]')).topp) / 2;
+  await G.touchMove(p, s.x, y);
+  await G.touchEnd(p, s.x, y);
+  await p.waitForTimeout(400);
+  const endte = await lagret(p, false);
+  log('mobil, liste: mellomrommet, sluppet straks', endte === 'nivå 1: A B C * D E', endte);
+  await browser.close();
+}
+
 async function kjør(touch, idé) {
   const navn = (touch ? 'mobil' : 'desktop') + (idé ? ', idéer' : ', liste');
   const browser = await chromium.launch();
@@ -277,7 +351,8 @@ async function kjør(touch, idé) {
   // To puljer: åtte nettlesere på én gang gjør en travel maskin for treg til å dra.
   await Promise.all([kjør(false, false), kjør(true, false), kjør(false, true), kjør(true, true)]);
   await Promise.all([rulling(false), rulling(true),
-    utOgInn(false).then(() => utOgInn(true)).then(slippEtAnnetSted)]);
+    utOgInn(false).then(() => utOgInn(true)).then(slippEtAnnetSted).then(mellomromStraks),
+    bunnen()]);
   const ok = results.filter(Boolean).length;
   console.log('\n==== ' + ok + '/' + results.length + ' PASS ====');
   process.exit(ok === results.length ? 0 : 1);

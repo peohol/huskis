@@ -5018,7 +5018,7 @@
 
   function finishDrag() {
     dndSkiftet = dndRuller = false;
-    dndRo = dndVist = dndPolicyRunde = null;
+    dndRo = dndVist = dndPolicyRunde = dndSted = null;
     /* Et VELLYKKET slipp, i motsetning til et tilbakerullet drag. Demoen har
        steg som skal kvitteres ut av selve slippet — også når objektet lander på
        samme plass, der verken pos eller rekkefølge endrer seg og en
@@ -5806,7 +5806,11 @@
            y >= r.top && y <= r.bottom + DRAG_TRASH_PAD;
   }
   function pointerOnDragTrash(x, y) {
-    return !!drag.trashArmed && pointerOnCan(x, y, dragTrashBtn());
+    const btn = dragTrashBtn();
+    if (!drag.trashArmed || !pointerOnCan(x, y, btn)) return false;
+    // En kasse som RULLET inn under en finger i ro, er ikke siktet på.
+    const d = drag.overTrash ? 0 : dndRulletSiden();
+    return !d || pointerOnCan(x, y + d, btn);
   }
   // Arkivet står ved siden av kassen og er nøyaktig like lite å treffe.
   function pointerOnDragArchive(x, y) {
@@ -6430,17 +6434,19 @@
     const r = cardEl.getBoundingClientRect();
     return { top: r.top, bottom: r.bottom };
   }
-  function dragOverCard() {
+  // `dy` flytter objektet: «ville det vært i kortet om det lå så mye lavere?»
+  function dragInCard(el, dy = 0) {
     const d = draggedRect(); // UKLEMT: pekerens intensjon (som treffdeteksjonen ellers)
     const third = d.height / 3;
-    const topThird = d.top + third;     // «øvre 1/3 har passert» = denne linja over linja
-    const botThird = d.bottom - third;  // «nedre 1/3 har passert» = denne linja under linja
-    const inCard = (el) => {
-      const r = el.getBoundingClientRect();
-      if (drag.lastX < r.left || drag.lastX > r.right) return false; // kolonnen (flerkolonne)
-      const b = cardBand(el);
-      return topThird >= b.top && botThird <= b.bottom;
-    };
+    const topThird = d.top + dy + third;     // «øvre 1/3 har passert» = denne linja over linja
+    const botThird = d.bottom + dy - third;  // «nedre 1/3 har passert» = denne linja under linja
+    const r = el.getBoundingClientRect();
+    if (drag.lastX < r.left || drag.lastX > r.right) return false; // kolonnen (flerkolonne)
+    const b = cardBand(el);
+    return topThird >= b.top && botThird <= b.bottom;
+  }
+  function dragOverCard() {
+    const inCard = (el) => dragInCard(el);
     // Det man ALT er i vinner et delt svar. Kortboksene overlapper ikke, så det
     // er sjelden aktuelt — men det er også det billigste svaret å prøve først.
     const cur = drag.overCard;
@@ -7499,14 +7505,18 @@
     const root = dragScope().root;
     return root.getBoundingClientRect().top - root.scrollTop + anchorScrollOwn;
   }
-  const dndSammePunkt = (ro) => drag.lastX === ro.x && drag.lastY === ro.y
-    && Math.abs(dndInnholdTopp() - ro.topp) < 1;
+  /* En finger ligger aldri helt stille. Innenfor `DND_RO_SLARK` er det fortsatt
+     det samme punktet; ellers ville skjelvet startet ventetiden på nytt hver
+     gang, og hullet aldri kommet ut av kategorien fingeren forlot. */
+  const DND_RO_SLARK = 6;
+  const dndNær = (ro) => Math.hypot(drag.lastX - ro.x, drag.lastY - ro.y) < DND_RO_SLARK;
+  const dndSammePunkt = (ro) => dndNær(ro) && Math.abs(dndInnholdTopp() - ro.topp) < 1;
   function dndKategoriskifteVedRo(b) {
     if (drag.kind !== 'item' || dndEdgeRules()) return;
     // Samme punkt: hullet kan ha flyttet seg, men spørsmålet er stilt.
     if (dndRo && dndSammePunkt(dndRo)) return;
     // Har fingeren selv flyttet seg, er det den som gjelder igjen (`dndRuller`).
-    if (dndRo && (dndRo.x !== drag.lastX || dndRo.y !== drag.lastY)) dndRuller = false;
+    if (dndRo && !dndNær(dndRo)) dndRuller = false;
     dndRo = { x: drag.lastX, y: drag.lastY, topp: dndInnholdTopp() };
     dndRoRunde(b, dndRo, 2);
   }
@@ -7566,6 +7576,37 @@
     dndPolicyX = dndPolicyY = null;
     dndRowPolicy(r.b, r.update);
   }, { capture: true, passive: true });
+  /* RULLINGEN ALENE TAR ALDRI PUNKTET UT AV LISTA. Holder man fingeren nederst
+     til siden ikke ruller lenger, glir lista forbi, og kassen eller lufta under
+     lista kommer inn under en finger som ikke har siktet på noe av det. Å slette
+     og å lage en ny liste krever derfor at fingeren selv har gått dit: svaret
+     måles mot der innholdet lå da fingeren sist flyttet seg på ordentlig. Et
+     fingerskjelv (`DND_STED_SLARK`) er ikke en flytting. */
+  const DND_STED_SLARK = 24;
+  let dndSted = null;             // { x, y, topp }
+  function dndNoterSted(igjen) {
+    const x = drag.lastX, y = drag.lastY;
+    if (!igjen && dndSted && Math.hypot(x - dndSted.x, y - dndSted.y) < DND_STED_SLARK) return;
+    dndSted = { x, y, topp: dndInnholdTopp() };
+  }
+  // Hvor langt innholdet har rullet siden da (0 = ikke rullet).
+  function dndRulletSiden() {
+    if (!dndSted || dndEdgeRules()) return 0;
+    const d = dndInnholdTopp() - dndSted.topp;
+    return Math.abs(d) < 1 ? 0 : d;
+  }
+  // Var objektet i en liste da fingeren sist flyttet seg, og er ute bare fordi
+  // siden har rullet?
+  function dndRulletUtAvLista() {
+    const S = dragScope(), d = dndRulletSiden();
+    return !!d && [...S.root.querySelectorAll(S.contSelector)].some((el) => dragInCard(el, d));
+  }
+  // Kassen som sone: samme svar som `pointerOnDragTrash`, ellers slettet Smett.
+  function dndTrashCollision(input) {
+    const at = input.dragOperation.position && input.dragOperation.position.current;
+    if (!at || (input.droppable.element === dragTrashBtn() && !pointerOnDragTrash(at.x, at.y))) return null;
+    return Smett.pointerIntersection(input);
+  }
   // Peek har åpnet målet: samme punkt, men et nytt svar.
   function dndNyttSvarVedRo(b) {
     dndRo = null;
@@ -7972,7 +8013,7 @@
     dndPeekPending = dndPeekTarget(over);
     const cont = dndPickRowContainer(over);
     const sett = !dndPeekPending && dndVist;
-    const gjelder = sett && (sett.cont === cont || (dndRuller && !!over && over.contains(sett.cont)));
+    const gjelder = sett && (sett.cont === cont || !over || (dndRuller && over.contains(sett.cont)));
     if (gjelder && sett.cont.isConnected
       && (!sett.neste || sett.neste.parentNode === sett.cont)) {
       if (sett.neste) sett.cont.insertBefore(drag.el, sett.neste);
@@ -8073,12 +8114,13 @@
       if (!el || !el.classList) continue;
       const want = el.classList.contains('cat-items') ? dndShelfCollision
         : el.classList.contains('items-container') ? dndLevel1Collision
-          : el.classList.contains('category') ? dndCategoryRowCollision : null;
+          : el.classList.contains('category') ? dndCategoryRowCollision
+            : el.classList.contains('item-trash-btn') && !dndEdgeRules() ? dndTrashCollision : null;
       if (!want || droppable.collisionDetector === want) continue;
       droppable.collisionDetector = want;
       // Containerne bestemmer prioriteten selv (hylla har to — se over);
       // RADENE beholder Smetts egen, som alle andre rader.
-      if (want !== dndCategoryRowCollision) droppable.collisionPriority = null;
+      if (want === dndShelfCollision || want === dndLevel1Collision) droppable.collisionPriority = null;
     }
   }
 
@@ -9561,6 +9603,7 @@
       // kollisjonsrunden som kommer; ved løft alene ville de ikke overlevd.
       dndTuneRowCollisions(b);
       dndSyncIntent(b.manager.dragOperation);
+      if (!dndEdgeRules()) dndNoterSted();
       /* Sikter man på KASSEN, står plasseringen i ro: slippet SLETTER, det
          flytter ikke. Regelen er tilbake fra den gamle motoren, der den lå i
          `onItemMove`, og den forsvant i overgangen til dnd-kit.
@@ -9895,7 +9938,7 @@
      oppover, og raden havnet under sonen den nettopp siktet på. */
   function boardUpdateExtractMode() {
     const overCard = dragOverCard();
-    if (!overCard && canExtractDragged()) {
+    if (!overCard && canExtractDragged() && (boardExtract || !dndRulletUtAvLista())) {
       dndSetRowTarget(null);
       dndPeekPending = null;
       boardSetExtractMode();
@@ -9918,6 +9961,7 @@
   }
   function boardSetReorderMode() {
     if (!boardExtract) return;
+    dndNoterSted(true);          // inne i en liste igjen: herfra gjelder den
     boardExtract = false;
     drag.phMode = 'reorder';
     if (drag.ph && drag.ph.parentNode) drag.ph.remove();
