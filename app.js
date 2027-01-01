@@ -5017,8 +5017,8 @@
   }
 
   function finishDrag() {
-    dndSkiftet = false;
-    dndRo = null;
+    dndSkiftet = dndRuller = false;
+    dndRo = dndVist = dndPolicyRunde = null;
     /* Et VELLYKKET slipp, i motsetning til et tilbakerullet drag. Demoen har
        steg som skal kvitteres ut av selve slippet — også når objektet lander på
        samme plass, der verken pos eller rekkefølge endrer seg og en
@@ -7497,23 +7497,19 @@
   // stille, er det et NYTT punkt, selv om pekerens koordinater er de samme.
   function dndInnholdTopp() {
     const root = dragScope().root;
-    return root.getBoundingClientRect().top - root.scrollTop;
+    return root.getBoundingClientRect().top - root.scrollTop + anchorScrollOwn;
   }
   const dndSammePunkt = (ro) => drag.lastX === ro.x && drag.lastY === ro.y
     && Math.abs(dndInnholdTopp() - ro.topp) < 1;
   function dndKategoriskifteVedRo(b) {
     if (drag.kind !== 'item' || dndEdgeRules()) return;
     // Samme punkt: hullet kan ha flyttet seg, men spørsmålet er stilt.
-    if (dndRo && dndSammePunkt(dndRo)) {
-      if (!dndRo.plass) return;
-      clearTimeout(dndRoTimer);
-      dndRoTimer = setTimeout(dndNoterRo, FLIP_MS, dndRo);
-      return;
-    }
-    dndRo = { x: drag.lastX, y: drag.lastY, topp: dndInnholdTopp(), plass: null };
+    if (dndRo && dndSammePunkt(dndRo)) return;
+    // Har fingeren selv flyttet seg, er det den som gjelder igjen (`dndRuller`).
+    if (dndRo && (dndRo.x !== drag.lastX || dndRo.y !== drag.lastY)) dndRuller = false;
+    dndRo = { x: drag.lastX, y: drag.lastY, topp: dndInnholdTopp() };
     dndRoRunde(b, dndRo, 2);
   }
-  const dndRoGjelder = (ro) => drag.active && dndRo === ro && dndSammePunkt(ro);
   // Glir radene fortsatt? Midt i en glidning ligger de ikke der de ender.
   const dndRaderGlir = () => dragScope().root.getAnimations({ subtree: true })
     .some((a) => a.playState === 'running' && !drag.el.contains(a.effect && a.effect.target));
@@ -7530,6 +7526,7 @@
       const cont = dndPickRowContainer(over);
       dndSetRowTarget(cont);
       const ut = cont !== el.parentNode && (dndErHylle(cont) || dndErHylle(el.parentNode));
+      dndRuller = false;
       if (!dndSkiftet && !ut) return;
       dndPreviewKategoriskifte(b, true);
       if (igjen > 1 && (el.parentNode !== før[0] || el.nextElementSibling !== før[1])) {
@@ -7537,19 +7534,38 @@
         return;
       }
       dndSkiftet = false;
-      dndNoterRo(ro);
     }, vent < 10 ? 50 : FLIP_MS + 50);
   }
-  /* DET MAN SÅ, ER DET MAN FÅR. To plasser kan begge være riktige for samme
-     punkt: hullet skyver raden ved siden av til den andre siden av pekeren. Da
-     kunne `pointerup` bytte dem om. Har fingeren ligget i ro, gjelder plassen
-     hullet viste (`dndSettleAtRelease`). */
-  function dndNoterRo(ro) {
-    if (!dndRoGjelder(ro)) return;       // et rullet punkt har ingen plass å love
-    const cont = drag.el.parentNode, over = dragOverCard();
-    ro.plass = cont && cont === dndPickRowContainer(over)
-      ? { cont, neste: dndRowSibling(drag.el, 1) } : null;
-  }
+  /* DET MAN SÅ, ER DET MAN FÅR. Ved `pointerup` kjører dnd-kit en siste
+     sorteringsrunde og kan flytte hullet én gang til — til den andre av to like
+     gyldige plasser, eller etter en layout som har rullet. Plassen hullet viste
+     noteres derfor FØR dnd-kit ser hendelsen (fangstfasen på window), og
+     `dndSettleAtRelease` bruker den når fingeren ikke har flyttet seg siden. */
+  let dndVist = null;
+  window.addEventListener('pointerup', (ev) => {
+    dndVist = null;
+    if (!drag.active || drag.kind !== 'item' || !drag.el || dndEdgeRules() || drag.phMode === 'extract') return;
+    if (Math.abs(ev.clientX - drag.lastX) >= 1 || Math.abs(ev.clientY - drag.lastY) >= 1) return;
+    dndVist = { cont: drag.el.parentNode, neste: dndRowSibling(drag.el, 1) };
+  }, true);
+  /* SIDEN RULLER UNDER EN FINGER SOM STÅR STILLE. Da kommer ingen `dragmove`,
+     og politikken svarte fortsatt for innholdet som lå der før: hullet hang
+     etter, og modusen «ny liste» ble stående selv om fingeren var kommet inn i
+     en liste. Rullingen er derfor en bevegelse som alle andre. Ankerets egen
+     scroll er det ikke — den holder innholdet i ro (`dndInnholdTopp`).
+
+     `dndRuller` står til svaret har falt til ro. Så lenge gjelder plassen
+     hullet viser i lista fingeren er i, også når et mellomrom mellom to
+     kategorier glir forbi. Flytter fingeren seg, er det den som gjelder. */
+  let dndRuller = false;
+  let dndPolicyRunde = null;      // { b, update, topp }: den siste politikkrunden
+  window.addEventListener('scroll', () => {
+    const r = dndPolicyRunde;
+    if (!r || !drag.active || dndEdgeRules() || Math.abs(dndInnholdTopp() - r.topp) < 1) return;
+    dndRuller = true;
+    dndPolicyX = dndPolicyY = null;
+    dndRowPolicy(r.b, r.update);
+  }, { capture: true, passive: true });
   // Peek har åpnet målet: samme punkt, men et nytt svar.
   function dndNyttSvarVedRo(b) {
     dndRo = null;
@@ -7558,9 +7574,14 @@
   // Etterslepsrunden (`dndRowPolicyCatchUp`) for listetavla og idéene: bare
   // spørsmålet «hvilken kategori?» stilles på nytt. Hele politikken der endret
   // sorteringen mellom vanlige rader (`dnd-separators-preview`).
-  function dndKategoriskifteCatchUp(b) {
-    if (!drag.active || drag.kind !== 'item' || dndRowPolicyBusy || drag.phMode === 'extract') return;
+  function dndKategoriskifteCatchUp(b, update) {
+    if (!drag.active || dndRowPolicyBusy) return;
     dndSyncIntent(b.manager.dragOperation);
+    // Gikk den siste bevegelsen INN i en liste, skal ikke modusen «ny liste» stå
+    // igjen: et slipp over en kategori laget da en ny liste. Bare den veien — ut
+    // av lista svarer neste bevegelse, og til da er plassen i lista den trygge.
+    if (drag.phMode === 'extract' && dragOverCard()) update();
+    if (drag.kind !== 'item' || drag.phMode === 'extract') return;
     dndKategoriskifteVedRo(b);
     if (drag.lastX === dndPolicyX && drag.lastY === dndPolicyY) return;
     // Var den siste bevegelsen den første inne i en LUKKET kategori, har
@@ -7949,13 +7970,15 @@
     dndSyncIntent(b.manager.dragOperation);
     const over = dragOverCard();
     dndPeekPending = dndPeekTarget(over);
-    const sett = !dndPeekPending && dndRo && dndRoGjelder(dndRo) && dndRo.plass;
-    if (sett && sett.cont.isConnected && (!sett.neste || sett.neste.parentNode === sett.cont)) {
+    const cont = dndPickRowContainer(over);
+    const sett = !dndPeekPending && dndVist;
+    const gjelder = sett && (sett.cont === cont || (dndRuller && !!over && over.contains(sett.cont)));
+    if (gjelder && sett.cont.isConnected
+      && (!sett.neste || sett.neste.parentNode === sett.cont)) {
       if (sett.neste) sett.cont.insertBefore(drag.el, sett.neste);
       else appendToItemsEnd(sett.cont, drag.el);
       return;
     }
-    const cont = dndPickRowContainer(over);
     if (dndPeekPending || !cont || cont === drag.el.parentNode || dndInCollapsedTarget(cont)) return;
     if (!b.registry.accepts(drag.el, cont)) return;
     Smett.insertByPoint(drag.el, cont, b.opts.itemSelector, 'y', { x: drag.lastX, y: drag.lastY });
@@ -9516,7 +9539,7 @@
     queueMicrotask(() => queueMicrotask(() => {
       dndCatchUpOwed = false;
       if (dndEdgeRules()) dndRowPolicy(b, update, true);
-      else dndKategoriskifteCatchUp(b);
+      else dndKategoriskifteCatchUp(b, update);
     }));
   }
   function dndRowPolicy(b, update, catchUp) {
@@ -9599,6 +9622,7 @@
       if (drag.lastX === dndPolicyX && drag.lastY === dndPolicyY) return;
       dndPolicyX = drag.lastX;
       dndPolicyY = drag.lastY;
+      dndPolicyRunde = { b, update, topp: dndInnholdTopp() };
       updatePeek(drag.lastX, drag.lastY);
       update();
       dndPreviewKantHull(b);
