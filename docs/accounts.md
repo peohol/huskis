@@ -805,10 +805,10 @@ samme beskrivelsen brukes når en operasjon tas opp igjen etter en omstart.
   - Er det helt fullt, får de levende fanene valget direkte (`BroadcastChannel`),
     og en ny fane spør dem om valgene de har. Et nytt valg får et høyere nummer
     enn alt fanen kjenner: på enheten, i minnet og mottatt fra de andre. Er
-    numrene like, avgjør tidspunktet.
-  - Grensen: når lagringen er full, kan en fane uten kanalen, eller en som ikke
-    rekker å svare før den nye fanen velger (frosset eller i bakgrunnen), ikke ta
-    hensyn til den andres valg. Da, og når to faner sender i samme øyeblikk,
+    numrene like, avgjør tidspunktet, og til sist id-en.
+  - Grensen, når lagringen er full: en ny fane får ikke vite om valgene til en
+    fane som ikke rekker å svare før den nye velger (frosset eller i bakgrunnen),
+    eller som mangler kanalen. Da, og når to faner sender i samme øyeblikk,
     avgjør serverens rekkefølge, og et eldre valg som gir tilgang, kan vinne.
   - Gjaldt det en annen handling, sier en kort melding hva som ikke ble gjort
     (`reportReplacedOp`). Lås, plassering og lignende slås sammen stille, som i køen.

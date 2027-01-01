@@ -404,7 +404,8 @@ async function kjor() {
   const bok = { type: 'note_project', id: K1 };
   const svar = { invite: id(61), name: 'Felles' };
   const eier = ['invite', Object.assign({ role: 'owner' }, kari)];
-  const nyere = (side) => side.evaluate(() => /nyere valg/.test((document.getElementById('toast') || {}).textContent));
+  // Meldingen samles opp litt før den vises.
+  const nyere = (side) => side.waitForTimeout(400).then(() => side.evaluate(() => /nyere valg/.test((document.getElementById('toast') || {}).textContent)));
   const ventende = (d, epost) => d.share_invites.filter((i) => i.status === 'pending' && i.invitee_email === epost);
   const inne = (d) => d.memberships.some((m) => m.user_id === KARI && m.universe_id === U2);
   const saker = [
@@ -712,6 +713,8 @@ async function kjor() {
   await velg(p, 'deny'); await ro(p);
   await p.evaluate((ME) => localStorage.setItem('hk-ops-last:' + ME + ':policy:gammel',
     JSON.stringify({ policy: { made: { n: 1, at: Date.now() - 8 * 864e5 } } })), ME);
+  // … og en post av et slag denne versjonen ikke kjenner, hindrer det ikke.
+  await p.evaluate((ME) => localStorage.setItem('hk-ops:' + ME + ':ukjent', JSON.stringify({ id: 'ukjent', user: ME, n: 1, at: 1, kind: 'ukjent', args: {} })), ME);
   await ro(p); await ro(p);
   const valg = await p.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('hk-ops-last:')));
   check('15: valg eldre enn sju døgn ryddes, de nyere står', valg.length === 1 && valg[0].endsWith(U1), valg);

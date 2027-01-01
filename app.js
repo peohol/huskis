@@ -31008,8 +31008,8 @@
     const prefix = (userId) => 'hk-ops:' + userId + ':';
     const keys = (userId) => Object.keys(localStorage).filter((k) => k.startsWith(prefix(userId)));
     // Rekkefølgen brukeren valgte i, på tvers av fanene: et løpenummer, for
-    // klokken kan stilles. Klokkeslettet skiller bare to like nummer.
-    const newer = (a, b) => !!a && (!b || ((a.n || 0) - (b.n || 0) || a.at - b.at) > 0);
+    // klokken kan stilles. Klokkeslettet, og til sist id-en, skiller to like nummer.
+    const newer = (a, b) => !!a && (!b || ((a.n || 0) - (b.n || 0) || a.at - b.at || (a.id > b.id ? 1 : a.id < b.id ? -1 : 0)) > 0);
     const later = (a, b) => (newer(a, b) ? a : b);
     /* DET SISTE VALGET per konto, ting (`topic`) og handling — for alle fanene, og
        også når det er utført: `made` er valgt, `done` har serveren svart ja på. En
@@ -31070,7 +31070,7 @@
     function prune(userId) {
       const old = choiceKeys(userId).filter((k) =>
         !stamps(onDisk(k)).some((x) => Math.abs(Date.now() - x.at) <= SHARE_OP_MAX_AGE_MS));
-      if (old.length && !keys(userId).length) old.forEach((k) => localStorage.removeItem(k));
+      if (old.length && !read(userId).length) old.forEach((k) => localStorage.removeItem(k));
     }
     const unkept = new Map();               // id → post som bare ligger i minnet
     const write = (e) => {
@@ -31188,7 +31188,7 @@
     } catch (e) { return false; }
   }
   // Medlem, rolle og invitasjon er samme valg: hvilken tilgang DENNE personen har.
-  const accessTopic = (a) => ['access', a.type, a.id, (a.email || a.user || '').toLowerCase()].join(':');
+  const accessTopic = (a) => ['access', a.type, a.id, (a.email || a.user || '').trim().toLowerCase()].join(':');
   const inviteTopic = (a) => 'invite:' + a.invite;
   const linkTopic = (a) => 'link:' + a.type + ':' + a.id;
   const yes = () => true;
