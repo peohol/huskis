@@ -50,7 +50,8 @@ const [U1, U2, UK, G1, GK, L1, LK, I1, IK] = [11, 12, 13, 21, 23, 31, 33, 41, 43
 function buildDB() {
   const base = (extra) => Object.assign({ trashed: false, locked: false, unlocked: false,
     invite_policy: 'inherit', ts: 1, org: 'a', pos: 0, pos_ts: 0, pos_org: '' }, extra);
-  const person = (pid, email) => ({ id: pid, email, display_name: email.split('@')[0], user_metadata: {} });
+  const person = (pid, email) => ({ id: pid, email, display_name: email.split('@')[0],
+    user_metadata: { onboarding: { v: 99, status: 'done' } } });
   const member = (user_id, universe_id, role) => ({ id: id(900 + Number(universe_id.slice(-2)) * 2 + (user_id === ME ? 1 : 0)),
     user_id, role, universe_id, group_id: null, pos: 0 });
   return {
