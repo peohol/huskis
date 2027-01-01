@@ -110,7 +110,7 @@ async function prøv(p, navn, touch, { idé, lukketB, via, mål, sprang, hvile =
   await G.lift(p, s, touch);
   if (via) {
     await G.travel(p, { x: s.x, y: (await boks(p, kat(via) + ' .cat-head')).y }, touch);
-    await p.waitForTimeout(500);
+    await iRo(p, rot);
   }
   let y = mål === 'mellom C og D' ? ((await boks(p, kat('C'))).bunn + (await boks(p, kat('D'))).topp) / 2
     : (await boks(p, kat(mål) + ' .cat-head')).y;
@@ -130,6 +130,34 @@ async function prøv(p, navn, touch, { idé, lukketB, via, mål, sprang, hvile =
   log(navn, vist.startsWith(fasit + ':') && vist === endte, JSON.stringify({ fasit, vist, endte }));
 }
 
+/* Siden ruller under en finger som står stille nederst på en lav skjerm. Punktet
+   skal lande der hullet sto eller fingeren er — ikke der de var før rullingen. */
+async function rulling(navn) {
+  const browser = await chromium.launch();
+  const p = await (await browser.newContext({ viewport: { width: 390, height: 664 }, isMobile: true, hasTouch: true })).newPage();
+  await register(p);
+  const feil = []; let rullet = 0;
+  for (const hold of [400, 600, 800, 1000, 1200, 1400, 1600, 1800]) {
+    await p.evaluate(() => window.scrollTo(0, 0));
+    await seed(p, false, false);
+    const s = await boks(p, '#board .item[data-id="A0"]'), y = 560;
+    await G.lift(p, s, true);
+    await G.travel(p, { x: s.x, y }, true, { settle: 0 });
+    const før = (await boks(p, '#board .card')).topp;
+    await p.waitForTimeout(hold);
+    if (før - (await boks(p, '#board .card')).topp > 20) rullet++;
+    const vist = await hull(p, '#board'), finger = await under(p, '#board', y);
+    await G.drop(p, undefined, true);
+    const etter = await under(p, '#board', y);
+    await p.waitForTimeout(400);
+    const endte = await lagret(p, false);
+    if (![vist.split(':')[0], finger, etter].includes(endte.split(':')[0])) feil.push({ hold, vist, finger, etter, endte });
+  }
+  log(navn + ': siden rullet i alle forsøkene', rullet === 8, rullet + '/8');
+  log(navn + ': slipp mens siden ruller', !feil.length, JSON.stringify(feil));
+  await browser.close();
+}
+
 async function kjør(touch, idé) {
   const navn = (touch ? 'mobil' : 'desktop') + (idé ? ', idéer' : ', liste');
   const browser = await chromium.launch();
@@ -144,13 +172,15 @@ async function kjør(touch, idé) {
   await prøv(p, navn + ': hodet til en åpen kategori, straks', touch, { idé, mål: 'D', hvile: 30 });
   await prøv(p, navn + ': hodet til en åpen kategori', touch, { idé, mål: 'D' });
   await prøv(p, navn + ': videre fra én kategori til en annen', touch, { idé, via: 'B', mål: 'D' });
+  await prøv(p, navn + ': ro i én kategori, så rett videre', touch, { idé, via: 'C', mål: 'D', hvile: 30 });
   await prøv(p, navn + ': mellomrommet mellom to kategorier', touch, { idé, mål: 'mellom C og D' });
   log(navn + ': ingen JS-feil', !errs.length, errs.slice(0, 3).join(' | '));
   await browser.close();
 }
 
 (async () => {
-  await Promise.all([kjør(false, false), kjør(true, false), kjør(false, true), kjør(true, true)]);
+  await Promise.all([kjør(false, false), kjør(true, false), kjør(false, true), kjør(true, true),
+    rulling('mobil, liste')]);
   const ok = results.filter(Boolean).length;
   console.log('\n==== ' + ok + '/' + results.length + ' PASS ====');
   process.exit(ok === results.length ? 0 : 1);

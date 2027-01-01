@@ -7466,29 +7466,38 @@
      derfor inntil to runder — aldri en løkke. Bare når hullet har skiftet
      kategori siden sist; ellers er plassen dnd-kits. */
   let dndRoTimer = 0;
-  let dndRo = null;               // punktet, og plassen hullet la seg på der
+  let dndRo = null;               // punktet i innholdet, og plassen hullet la seg på der
   let dndSkiftet = false;         // har hullet skiftet kategori siden sist ro?
+  // Hvor innholdet ligger på skjermen. Ruller siden under en finger som står
+  // stille, er det et NYTT punkt, selv om pekerens koordinater er de samme.
+  function dndInnholdTopp() {
+    const root = dragScope().root;
+    return root.getBoundingClientRect().top - root.scrollTop;
+  }
+  const dndSammePunkt = (ro) => drag.lastX === ro.x && drag.lastY === ro.y
+    && Math.abs(dndInnholdTopp() - ro.topp) < 1;
   function dndKategoriskifteVedRo(b) {
     if (drag.kind !== 'item' || dndEdgeRules()) return;
-    const x = drag.lastX, y = drag.lastY;
     // Samme punkt: hullet kan ha flyttet seg, men spørsmålet er stilt.
-    if (dndRo && dndRo.x === x && dndRo.y === y) {
+    if (dndRo && dndSammePunkt(dndRo)) {
       if (!dndRo.plass) return;
       clearTimeout(dndRoTimer);
       dndRoTimer = setTimeout(dndNoterRo, FLIP_MS, dndRo);
       return;
     }
-    dndRo = { x, y, plass: null };
+    dndRo = { x: drag.lastX, y: drag.lastY, topp: dndInnholdTopp(), plass: null };
     dndRoRunde(b, dndRo, 2);
   }
-  const dndRoGjelder = (ro) => drag.active && dndRo === ro && drag.lastX === ro.x && drag.lastY === ro.y;
+  const dndRoGjelder = (ro) => drag.active && dndRo === ro && dndSammePunkt(ro);
   // Glir radene fortsatt? Midt i en glidning ligger de ikke der de ender.
   const dndRaderGlir = () => dragScope().root.getAnimations({ subtree: true })
     .some((a) => a.playState === 'running' && !drag.el.contains(a.effect && a.effect.target));
   function dndRoRunde(b, ro, igjen, vent = 10) {
     clearTimeout(dndRoTimer);
     dndRoTimer = setTimeout(() => {
-      if (!dndRoGjelder(ro) || drag.phMode === 'extract') return;
+      if (!drag.active || dndRo !== ro || drag.phMode === 'extract') return;
+      // Rullingen kan ha stanset uten en ny hendelse: still spørsmålet herfra.
+      if (!dndSammePunkt(ro)) { dndKategoriskifteVedRo(b); return; }
       if (vent && dndRaderGlir()) { dndRoRunde(b, ro, igjen, vent - 1); return; }
       const over = dragOverCard();
       if (!over || dndPeekTarget(over)) return;
@@ -7511,7 +7520,7 @@
      kunne `pointerup` bytte dem om. Har fingeren ligget i ro, gjelder plassen
      hullet viste (`dndSettleAtRelease`). */
   function dndNoterRo(ro) {
-    if (!dndRoGjelder(ro)) return;
+    if (!dndRoGjelder(ro)) return;       // et rullet punkt har ingen plass å love
     const cont = drag.el.parentNode, over = dragOverCard();
     ro.plass = cont && cont === dndPickRowContainer(over)
       ? { cont, neste: dndRowSibling(drag.el, 1) } : null;

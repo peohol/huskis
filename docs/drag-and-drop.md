@@ -416,7 +416,8 @@ står stille, så svaret regnes om når de har lagt seg, inntil to ganger
 (`dndKategoriskifteVedRo`) — og aldri igjen for samme punkt, ellers kunne to like
 gyldige plasser byttet på. Derfor gjelder plassen hullet viste når fingeren har
 ligget i ro (`dndRo.plass`, lest av `dndSettleAtRelease`): det man så, er det man
-får. Vaktes av `dnd-preview-category`.
+får. Ruller siden under fingeren, er det et nytt punkt, og den gamle plassen gjelder
+ikke (`dndSammePunkt`). Vaktes av `dnd-preview-category`.
 
 **Unntaket er en TOM container** — en tom liste, en tom kategori. Der finnes det
 ingen rad å overlappe i det hele tatt, så hullet ville aldri kommet etter, og
