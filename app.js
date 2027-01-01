@@ -30820,8 +30820,9 @@
       write(e);
     }
     const orphan = (e, alive) => (e.tab === me ? !opQueue.holds(e.id) : !alive.has(e.tab));
+    const waiting = (userId) => read(userId).some((e) => orphan(e, new Set()));
     async function claim(userId) {
-      if (!read(userId).some((e) => orphan(e, new Set()))) return [];
+      if (!waiting(userId)) return [];
       const take = (alive) => read(userId).filter((e) => orphan(e, alive))
         .map((e) => { e.tab = me; write(e); return e; });
       if (!locks) return take(new Set());
@@ -30831,7 +30832,7 @@
         return take({ has: (tab) => alive.has(aliveName(tab)) });
       });
     }
-    return { keys, put, drop, markSent, claim };
+    return { keys, put, drop, markSent, waiting, claim };
   })();
 
   /* ---------------- Delings-operasjonene ----------------
@@ -31288,7 +31289,8 @@
     const elsewhere = () => demoActive || !authUser || authUser.id !== user;
     // Det en lukket fane (eller forrige oppstart) ikke rakk, tas opp igjen FØR
     // noe flettes: overlayene må stå når serverens svar leses.
-    await adoptShareOps();
+    // Ellers går pullen ut i samme tikk som det som startet runden.
+    if (opStore.waiting(user)) await adoptShareOps();
     syncStatus.refresh();
     // Nådde HELE runden fram? null = ikke avgjort ennå. Verdikten felles først i
     // `finally`, aldri når pull-en er ferdig: en pull som går gjennom mens hver
