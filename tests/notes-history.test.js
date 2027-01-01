@@ -993,13 +993,15 @@ async function runAvklart() {
       title: 'Felles notat',
       doc: { v: 1, blocks: [{ t: 'p', c: [{ s: 'ET STRANDET UTKAST' }] }] },
     });
+    const bareMinne = window.__huskis.syncStatus.onlyInMemory();
     localStorage.setItem = ekte;
     const snapKey = Object.keys(localStorage).find((k) => k.indexOf('hk-note-crdt:') === 0);
     const snaps = JSON.parse(localStorage.getItem(snapKey) || '{}');
-    return { holdbar: svar, harKopi: !!snaps[x] };
+    return { holdbar: svar, harKopi: !!snaps[x], bareMinne };
   }, ids.N);
   check(navn + ' 19: den lokale kopien til et notat med usendte endringer ryddes ALDRI',
     nektet.harKopi === true && nektet.holdbar === false, nektet);
+  check(navn + ' 19: … og utloggingen vet at utkastet bare ligger i minnet', nektet.bareMinne === true, nektet);
 
   /* … og når raden er levert, ER kopien bare en hurtigbuffer: da kan den ofres
      for utkastet, som ikke finnes noe annet sted. */

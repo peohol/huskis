@@ -757,6 +757,11 @@ samme beskrivelsen brukes når en operasjon tas opp igjen etter en omstart.
 - Lar den seg ikke gjøre etter en omstart, sier en egen beskjed hva som ikke ble
   gjennomført. Kan serveren ha fått den FØR omstarten (`sent`), sier beskjeden i
   stedet at det ikke er bekreftet — et nei kan da bety at den alt var utført.
+- Logger fanen ut, slipper den postene (`release`), så en annen fane på kontoen
+  tar dem over; et kall som alt er ute, slippes først når det er avgjort.
+- Får en post ikke plass på enheten, prøves den igjen hver synk-runde og når
+  brukeren vil logge ut. Ligger den da fortsatt bare i minnet, sier
+  utloggingen at den går tapt (`syncStatus.onlyInMemory`, også for notatkøene).
 - Kontosletting fjerner postene.
 
 **«Forlat» og basen.** Et forlatt objekt tas ut av `cloudBase`/`state._base` i

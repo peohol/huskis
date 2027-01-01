@@ -18,6 +18,10 @@
     8. Direkte kontobytte: den forriges operasjoner og en pull som er i lufta,
        følger ikke med til den nye kontoen.
     7. «Logg ut» sier fra når noe venter, og bare da.
+    9. … og sier at det går tapt når en kø bare ligger i minnet; operasjonen
+       legges på enheten så snart det er plass.
+   10. Logger en fane ut uten å lukkes, tar en annen fane på kontoen over det
+       som ventet — men aldri et kall som ennå er ute.
 
   Kjør:
     python3 -m http.server 8000
@@ -225,6 +229,58 @@ async function kjor() {
   await ro(p);
   m = await utTekst();
   check('7: … og ikke lenger når det er lagret', /beholdes på kontoen/.test(m), m);
+
+  /* 9: hver kø for seg. Lagringen er full for akkurat denne nøkkelen. */
+  const full = (prefiks) => p.evaluate((prefiks) => {
+    const ekte = Storage.prototype.setItem;
+    window.__plass = () => { Storage.prototype.setItem = ekte; };
+    Storage.prototype.setItem = function (k, v) {
+      if (k.startsWith(prefiks)) throw new DOMException('full', 'QuotaExceededError');
+      return ekte.call(this, k, v);
+    };
+  }, prefiks);
+  await start(p); await uten(p); await full('hk-ops:');
+  await p.evaluate((U1) => __huskis.shareOp('invite', { type: 'universe', id: U1, email: 'kari@x.no', role: 'member' }), U1);
+  m = await utTekst();
+  check('9: en operasjon uten plass på enheten — «går tapt», ikke «blir liggende»', /heller ikke på denne enheten/.test(m), m);
+  await p.click('#confirm-cancel');
+  await p.evaluate(() => window.__plass());
+  m = await utTekst();
+  check('9: … og når det er plass igjen, legges den på enheten', /blir det liggende på denne enheten/.test(m) && await poster(p, ME) === 1, m);
+  await p.click('#confirm-cancel');
+
+  /* 10: en fane som logger ut, men står åpen, holder ikke på operasjonene. */
+  const utlogget = async (underveis) => {
+    await start(p);
+    const r = await ctx.newPage();
+    r.on('pageerror', (e) => errs.push('r: ' + e.message));
+    await r.goto(BASE + '/?mock=1'); await inn(r, ME, 'me@x.no'); await omlast(r);
+    await uten(r);
+    await r.evaluate(({ U1, underveis }) => {
+      const H = window.__huskis;
+      if (underveis) { // kallet er ute når det logges ut, og dør i transporten etterpå
+        const ekte = H.client.rpc.bind(H.client);
+        H.client.rpc = (navn, a) => (navn === 'set_locked'
+          ? new Promise((ja, nei) => { window.__dør = () => nei(new TypeError('Failed to fetch')); }) : ekte(navn, a));
+      }
+      H.toggleObjLock('universe', U1, H.state.universes.find((x) => x.id === U1), false);
+    }, { U1, underveis });
+    await r.waitForTimeout(200);
+    await r.evaluate(() => __huskis.logout());
+    if (underveis) {
+      await p.evaluate(() => __huskis.cloudCycle());
+      check('10: … men ikke mens kallet ennå er ute', !(await db(p)).universes.find((u) => u.id === U1).locked && await poster(p, ME) === 1);
+      await r.evaluate(() => window.__dør());
+      await r.waitForTimeout(100);
+    }
+    await p.evaluate(() => __huskis.cloudCycle());
+    await ro(p);
+    check('10: den andre fanen tar over' + (underveis ? ' når kallet døde' : ''),
+      (await db(p)).universes.find((u) => u.id === U1).locked === true && await poster(p, ME) === 0);
+    await r.close();
+  };
+  await utlogget(false);
+  await utlogget(true);
 
   /* 8 */
   await start(p);

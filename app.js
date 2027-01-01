@@ -30608,7 +30608,13 @@
     function unsaved() {
       return rejected.size > 0 || pending() || noteOps.length > 0 || noteDrafts.length > 0;
     }
-    return { refresh: paint, offline, unsaved, onlyInMemory: () => rejected.has(CACHE_REJECT_KEY), noteReachable, noteNetworkFailure, noteRejected,
+    /* … og ligger noe av det ikke engang på enheten? Hver kø skrives for seg, så
+       én kan være uten plass selv om innholdsbufferen gikk. */
+    function onlyInMemory() {
+      return rejected.has(CACHE_REJECT_KEY) || (noteOpsUnsaved && noteOps.length > 0)
+        || noteDraftsUnsaved || !opStore.persist();
+    }
+    return { refresh: paint, offline, unsaved, onlyInMemory, noteReachable, noteNetworkFailure, noteRejected,
       clearRejected, clearServerRejections, beginRetry, endRetry, snapshot, start, stop };
   })();
 
@@ -30702,7 +30708,11 @@
       // Serveren har svart (ja eller nei): da er det ikke noe igjen å ta vare på,
       // heller ikke om brukeren logget ut i mellomtiden.
       if (op.saved && !(err && isNetworkError(err))) opStore.drop(op.saved);
-      if (op._epoch !== epoch) { pump(); return; } // køen ble tømt (utlogging) mens den var i lufta → forkast
+      if (op._epoch !== epoch) { // køen ble tømt (utlogging) mens den var i lufta → forkast
+        if (op.saved) opStore.release(op.saved);
+        pump();
+        return;
+      }
       if (err && isNetworkError(err)) {
         // Offline/nett-glipp: behold rekkefølgen (fremst igjen) og prøv senere.
         queue.unshift(op);
@@ -30755,7 +30765,7 @@
     }
     function clear() {
       epoch++; // forkaster også en ev. operasjon som er i lufta akkurat nå
-      queue.length = 0;
+      queue.splice(0).forEach((op) => { if (op.saved) opStore.release(op.saved); });
       clearTimeout(retryTimer);
       retryDelay = 1000;
     }
@@ -30794,10 +30804,20 @@
     if (locks) locks.request(aliveName(me), () => new Promise(() => {})).catch(() => {});
     let lastAt = 0;
     const keys = (userId) => Object.keys(localStorage).filter((k) => k.startsWith(prefix(userId)));
+    const unkept = new Map();               // id → post som bare ligger i minnet
     const write = (e) => {
-      try { setItemMakingRoom(prefix(e.user) + e.id, () => JSON.stringify(e)); }
-      catch (err) { console.error('[huskis] Kunne ikke ta vare på en ventende operasjon på enheten.', err); }
+      const key = prefix(e.user) + e.id;
+      try { setItemMakingRoom(key, () => JSON.stringify(e)); unkept.delete(e.id); }
+      catch (err) {
+        if (localStorage.getItem(key) === null) unkept.set(e.id, e);
+        console.error('[huskis] Kunne ikke ta vare på en ventende operasjon på enheten.', err);
+      }
     };
+    // Prøv igjen det som ikke fikk plass. Svaret er om alt nå ligger på enheten.
+    function persist() {
+      unkept.forEach(write);
+      return !unkept.size;
+    }
     function read(userId) {
       return keys(userId).map((k) => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } })
         .filter((e) => e && e.id && e.user === userId && SHARE_OPS[e.kind] && e.args)
@@ -30811,7 +30831,18 @@
       write(e);
       return e;
     }
-    const drop = (e) => { try { localStorage.removeItem(prefix(e.user) + e.id); } catch (err) { /* ignore */ } };
+    const drop = (e) => {
+      unkept.delete(e.id);
+      try { localStorage.removeItem(prefix(e.user) + e.id); } catch (err) { /* ignore */ }
+    };
+    // Fanen behandler ikke kontoen lenger, men lever videre: posten står uten
+    // eier, så en annen fane på kontoen tar den over.
+    function release(e) {
+      unkept.delete(e.id);
+      if (localStorage.getItem(prefix(e.user) + e.id) === null) return; // besvart, eller kontoen er slettet
+      e.tab = '';
+      write(e);
+    }
     // Serveren KAN ha fått den herfra: et «nei» etter en omstart kan bety at
     // den alt var utført.
     function markSent(e) {
@@ -30832,7 +30863,7 @@
         return take({ has: (tab) => alive.has(aliveName(tab)) });
       });
     }
-    return { keys, put, drop, markSent, waiting, claim };
+    return { keys, put, drop, release, persist, markSent, waiting, claim };
   })();
 
   /* ---------------- Delings-operasjonene ----------------
@@ -31290,6 +31321,7 @@
     // Det en lukket fane (eller forrige oppstart) ikke rakk, tas opp igjen FØR
     // noe flettes: overlayene må stå når serverens svar leses.
     // Ellers går pullen ut i samme tikk som det som startet runden.
+    opStore.persist();
     if (opStore.waiting(user)) await adoptShareOps();
     syncStatus.refresh();
     // Nådde HELE runden fram? null = ikke avgjort ennå. Verdikten felles først i
