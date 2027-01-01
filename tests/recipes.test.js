@@ -849,6 +849,14 @@ async function runSharing() {
   const på = await merker('false,true,true,false,false,true');
   log('merke: medlemmet ser at kapittelet og oppskriften i det er offentlige, og ikke resten',
     på === 'false,true,true,false,false,true', på);
+  const iKassen = (ja) => b.evaluate(async ([id, ja]) => {
+    const db = window.HK_MOCK._loadDB();
+    db.note_folders.find((f) => f.id === id).trashed = ja;
+    localStorage.setItem('hk-mock-db', JSON.stringify(db));
+    const my = (await window.__huskis.client.rpc('get_my_doc', {})).data;
+    return my.noteFolders.concat(my.notes).filter((x) => x.public).length;
+  }, [ids.C1, ja]);
+  log('merke: … men ikke mens kapittelet ligger i søppelkassen', await iKassen(true) === 0 && await iKassen(false) === 2);
   await b.evaluate((id) => { window.__huskis.closeRecipesNav(); window.__huskis.openRecipe(id); }, ids.R1);
   log('merke: … og i oppskriftsvisningen, med navn',
     await b.isVisible('#recipe-public') && /^Offentlig/.test(await b.getAttribute('#recipe-public', 'aria-label')));

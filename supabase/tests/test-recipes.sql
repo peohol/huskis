@@ -409,6 +409,16 @@ update public.note_folders set trashed = true, ts = 28, org = 'a' where id = :'K
 select public.t_check('… og ikke i søppelkassen',
   not public.t_public('noteFolders', :'KA') and not public.t_public('notes', :'R1'));
 update public.note_folders set trashed = false, ts = 29, org = 'a' where id = :'KA';
+-- En lenkerad fra en uten myndighet (triggerne skal ha fjernet den) åpner ingenting,
+-- og da skal ingenting merkes som offentlig heller.
+reset role;
+insert into public.recipe_links (token, note_project_id, created_by) values (repeat('x', 32), :'K', :'D');
+set role authenticated;
+select public.t_check('en lenke laget av en som ikke styrer medlemmene, gjør ingenting offentlig',
+  not public.t_public('noteProjects', :'K') and not public.t_public('notes', :'R4'));
+reset role;
+delete from public.recipe_links where token = repeat('x', 32);
+set role authenticated;
 select public.recipe_link_create('note_project', :'K') as tok_book \gset
 select public.t_check('den innloggede klienten når ikke tabellen direkte',
   not has_table_privilege('authenticated', 'public.recipe_links', 'SELECT'));

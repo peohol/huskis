@@ -1007,6 +1007,8 @@ Det oppskriftene har i tillegg, er en **offentlig lenke**, og den gir
 * Bare den som kan styre medlemmene (`can_manage_members`) kan lage, se og
   slå av lenken. Klienten viser kontrollen bare når serveren har sagt det
   (feiler lukket).
+* Alle med lesetilgang ser AT et objekt er offentlig — gjennom sin egen lenke
+  eller en lenger opp — som et ja/nei (`public` i `get_my_doc`), aldri nøkkelen.
 * Lenken peker på en nøkkel på 192 tilfeldige bit, laget av serveren.
   Tabellen er ikke lesbar for noen klient; anonym tilgang går bare gjennom
   `recipe_public_get(nøkkel)`, som returnerer navn, titler og
