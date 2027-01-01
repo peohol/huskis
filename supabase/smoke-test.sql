@@ -141,7 +141,7 @@ begin
     'notes:locked', 'notes:unlocked', 'notes:invite_policy',
     'notes:ts', 'notes:org',
     'notes:pos', 'notes:pos_ts', 'notes:pos_org',
-    'notes:kind', 'notes:recipe', 'notes:recipe_base',
+    'notes:kind', 'notes:recipe', 'notes:recipe_base', 'notes:recipe_seen',
 
     -- De offentlige oppskriftslenkene. Klienten når dem bare gjennom
     -- recipe_link_*/recipe_public_get, men kolonnene må finnes.

@@ -416,6 +416,8 @@ async function kjor() {
     ['lenke av, så på', ['unlink', bok], [['unlink', bok], ['link', bok]], (d) => d.recipe_links.length === 1],
     ['invitert, så trukket', ['invite', Object.assign({ role: 'member' }, ola)],
       [['invite', Object.assign({ role: 'member' }, ola)], ['uninvite', ola]], (d) => !ventende(d, 'ola@x.no').length],
+    ['invitert med mellomrom i adressen, så trukket', ['invite', Object.assign({ role: 'member' }, ola, { email: ' Ola@x.no ' })],
+      [['uninvite', ola]], (d) => !d.share_invites.some((i) => i.status === 'pending' && i.invitee_email.trim().toLowerCase() === 'ola@x.no')],
     ['trukket, så invitert', ['uninvite', ola], [['invite', Object.assign({ role: 'member' }, ola)]], (d) => ventende(d, 'ola@x.no').length === 1],
     ['hele biblioteket, så avsluttet', ['library', { fn: 'recipe_library_invite', args: { p_email: 'kari@x.no', p_mutual: true }, email: 'kari@x.no', dir: 'out' }],
       [['library', { fn: 'recipe_library_invite', args: { p_email: 'kari@x.no', p_mutual: true }, email: 'kari@x.no', dir: 'out' }], ['library', { avslutt: true }]],
@@ -564,6 +566,20 @@ async function kjor() {
       const ble = (await db(p)).universes.find((u) => u.id === U1).invite_policy;
       check('15: samme nummer — det seneste valget (' + sist + ', ' + ider + ') gjelder', ble === sist && await poster(p, ME) === 0, ble);
     }
+  }
+
+  // Er også tidspunktet likt, avgjør id-en: den høyeste gjelder.
+  for (const [utført, sen, gjelder] of [['b', 'a', 'deny'], ['a', 'b', 'allow']]) {
+    await start(p);
+    const legg = (valg, at) => p.evaluate(({ ME, U1, id, want, at }) => localStorage.setItem('hk-ops:' + ME + ':' + id, JSON.stringify({
+      id, user: ME, tab: 'borte', n: 1, at, kind: 'policy', args: { type: 'universe', id: U1, want, name: '' } })), Object.assign({ ME, U1, at }, valg));
+    const at = Date.now() - 5000;
+    for (const valg of [{ id: utført, want: 'deny' }, { id: sen, want: 'allow' }]) {
+      await legg(valg, at);
+      await p.evaluate(() => __huskis.cloudCycle()); await ro(p); await ro(p);
+    }
+    const ble = (await db(p)).universes.find((u) => u.id === U1).invite_policy;
+    check('15: samme nummer og tidspunkt — id-en avgjør (' + sen + ' etter ' + utført + ')', ble === gjelder && await poster(p, ME) === 0, ble);
   }
 
   // Klokken er stilt én time tilbake i fanen som velger sist.

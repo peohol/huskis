@@ -330,6 +330,14 @@ async function run(label, vp, mobile) {
     localStorage.setItem('hk-note-draft:uEnAnnen', '["behold"]');
     return window.HK_MOCK._edit((db) => { db.profiles = db.profiles.filter((x) => x.id !== uid); });
   }, ids.uA);
+  // Noe som alt var på vei, kan skrives mens utloggingen pågår.
+  await p.evaluate((uid) => {
+    const fjern = Storage.prototype.removeItem;
+    Storage.prototype.removeItem = function (k) {
+      fjern.call(this, k);
+      if (k === 'hk-note-rescued:' + uid && !window.__sen) { window.__sen = 1; queueMicrotask(() => localStorage.setItem('hk-sen:' + uid, '1')); }
+    };
+  }, ids.uA);
   await p.evaluate(() => window.__huskis.cloudCycle());
   await p.waitForFunction(() => !window.__huskis.authUser, null, { timeout: 8000 }).catch(() => {});
   await p.waitForTimeout(300);

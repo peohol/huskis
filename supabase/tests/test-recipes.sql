@@ -177,8 +177,10 @@ select public.t_fails('innholdet må være et objekt',
 -- RS (i den private kokeboken K2) skrives av tre «enheter»: a, b og c.
 -- `recipe_base` er stempelet (ts:org) til versjonen skrivingen er flettet mot.
 \set RS '7e000000-7777-0000-0000-0000000000c1'
-insert into public.notes (id, owner_id, project_id, title, recipe, ts, org, pos, pos_ts, pos_org)
-  values (:'RS', :'A', :'K2', 'Pannekaker', '{"v":1,"desc":"Første"}', 10, 'a', 9, 1, 'a');
+insert into public.notes (id, owner_id, project_id, title, recipe, recipe_seen, ts, org, pos, pos_ts, pos_org)
+  values (:'RS', :'A', :'K2', 'Pannekaker', '{"v":1,"desc":"Første"}', '{"falsk": 1}', 10, 'a', 9, 1, 'a');
+select public.t_check('en ny rad bygger ikke på noen versjon, uansett hva klienten sier',
+  (select recipe_seen = '{}' from public.notes where id = :'RS'));
 select public.t_fails('recipe_base er et argument, aldri en lagret verdi — heller ikke ved opprettelse',
   format('insert into public.notes (id, owner_id, project_id, title, recipe_base) values (%L, %L, %L, %L, %L)',
          '7e000000-7777-0000-0000-0000000000fe', :'A', :'K2', 'x', '1:a'));
@@ -191,6 +193,9 @@ select public.t_check('en skriving flettet mot gjeldende versjon tas imot, og ar
 
 select public.t_check('raden husker hvilken versjon den bygger på (svaret en klient kan ha mistet)',
   (select recipe_seen = '{"a": 10}' from public.notes where id = :'RS'));
+select public.t_check('… bare de 20 nyeste',
+  (select count(*) = 20 and min(value::text::bigint) = 6 and max(value::text::bigint) = 25 from jsonb_each(
+    public.recipe_seen_add((select jsonb_object_agg('e' || i, i) from generate_series(1, 24) i), 'ny', 25))));
 update public.notes set recipe_seen = '{"falsk": 1}' where id = :'RS';
 select public.t_check('… og bare databasen skriver den',
   (select recipe_seen = '{"a": 10}' from public.notes where id = :'RS'));

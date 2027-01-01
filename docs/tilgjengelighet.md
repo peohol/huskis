@@ -122,10 +122,10 @@ på kontroller — `aria-label`, `title`, `placeholder` og opplesningene i
 `announce()` — kommer fra den samme ordboken som resten av UI-et, så et
 språkbytte treffer dem også. Se `sprak.md`.
 
-Det gjelder også opplesningene UNDER et drag i nav-modalen, som dnd-kit sier
-fram i sitt eget live-område: motoren snakker fra `phrases`, en ordbok vi gir
-den, og hver setning bygges av `tr()` (`dnd.a11y*`). Biblioteket har engelske
-standardsetninger, og ingen av dem når brukeren. Se
+Det gjelder også opplesningene UNDER et drag: setningene bygges av `tr()`
+(`dnd.a11y*`), og appen leser dem opp selv med `announce()` (`dndSpeakSelf`) —
+underveis først når pekeren har stanset i et halvt sekund. Bibliotekets eget
+live-område, med engelske standardsetninger, er slått av. Se
 [`drag-and-drop.md`](drag-and-drop.md).
 
 ## Tastatur

@@ -646,13 +646,12 @@
   let bufferSeenFor = null;
   function noteAccountGone() {
     if (bufferSeenFor === authUser.id && !(cacheKey() in localStorage)) goneAccount = authUser.id;
+    return goneAccount === authUser.id;
   }
   /* Innholdet skrives som det synkes (`docFromMyState`): personlig rekkefølge og
      de virtuelle beholderne er visning, og finnes ikke på serveren. */
   function handOffUnsynced() {
-    if (!authUser || demoActive || saveSeq === syncedSeq) return;
-    noteAccountGone();
-    if (goneAccount === authUser.id) return;
+    if (!authUser || demoActive || saveSeq === syncedSeq || noteAccountGone()) return;
     try {
       localStorage.setItem(ownHandoffKey(), JSON.stringify({
         doc: docFromMyState(), foreign: [...foreignIds()], _tomb: state._tomb,
@@ -21313,6 +21312,7 @@
     if (!noteEditorOpen()) return;
     const n = noteOpenId ? findNoteById(noteOpenId) : null;
     const on = noteEditable(n);
+    if (!on) noteLiveFlush();
     if (noteDocEl) noteDocEl.contentEditable = on ? 'true' : 'false';
     if (noteTitleInput) noteTitleInput.readOnly = !on;
     if (noteEditorEl) noteEditorEl.classList.toggle('is-readonly', !on);
@@ -21445,6 +21445,7 @@
     catch (e) { return fallback; }
   }
   function writeJsonStore(key, value) {
+    if (authUser && noteAccountGone()) return false;
     try { setItemMakingRoom(key, () => JSON.stringify(value)); return true; }
     catch (e) { return false; }
   }
@@ -21481,14 +21482,16 @@
   /* FANENS EGEN POST. To faner som skriver den felles posten i samme øyeblikk,
      kan ta hverandres siste rad. En levende fane legger sin inn igjen ved neste
      skriving, men en som lukkes, gjør ikke det. På vei ut legger den derfor sine
-     egne uleverte rader i en post bare den skriver. */
+     egne uleverte rader i en post bare den skriver. Det samme gjelder den som går
+     ut av kontoen. Posten er ny for hver innlasting av kontoen (`handoffTab`),
+     så den som kommer tilbake, skriver ikke over den forrige. */
   const readRows = (key) => { const v = readJsonStore(key, []); return Array.isArray(v) ? v : []; };
   const noteTabPosts = (key) => Object.keys(localStorage).filter((k) => k.startsWith(key + ':tab:'));
   function leaveNoteRows() {
-    if (!authUser || goneAccount === authUser.id) return;
+    if (!authUser) return;
     [[noteOpsKey(), noteOps], [noteDraftKey(), noteDrafts]].forEach(([key, rows]) => {
       const own = rows.filter((o) => noteRowsOwn.has(o.id));
-      if (own.length) writeJsonStore(key + ':tab:' + thisTab.id, own);
+      if (own.length) writeJsonStore(key + ':tab:' + handoffTab, own);
     });
   }
 
@@ -21519,8 +21522,16 @@
     const lost = rows.filter((o) => !o.seed && !(state._tomb.notes || {})[o.note]);
     if (!lost.length) return;
     const n = findVersioned(lost[0].note);
-    showToast(tr('notes.textLost', { name: quoted((n && n.title) || tr('common.theObject')) }),
-      { label: tr('common.ok'), fn: hideToast }, { sticky: true, tip: true });
+    textLost = tr('notes.textLost', { name: quoted((n || lost[0]).title || tr('common.theObject')) });
+    showTextLost(textLost);
+  }
+  let textLost = '';
+  const showTextLost = (msg) => showToast(msg, { label: tr('common.ok'), fn: hideToast }, { sticky: true, tip: true });
+  // Står beskjeden der ennå, skal den neste ikke legge seg over den, men foran.
+  function showKeepingTextLost(msg) {
+    const t = document.getElementById('toast');
+    const står = textLost && t && t.classList.contains('show') && t.firstChild.textContent === textLost;
+    if (står) showTextLost(msg + '. ' + textLost); else showToast(msg);
   }
   // Radenes bytes; en rad som ikke lar seg lese, hoppes over.
   const noteRowBytes = (rows) => rows.map((o) => {
@@ -21529,7 +21540,8 @@
   const noteOpsFor = (id) => noteOps.filter((o) => o.note === id);
   const dropNoteOpsFor = (id) => dropNoteOps((o) => o.note === id);
   function queueNoteOp(noteId, bytes, seed) {
-    const row = { id: uid(), note: noteId, u: bytesB64url(bytes) };
+    // Tittelen er til beskjeden om notatet skulle forsvinne (`tellNoteTextLost`).
+    const row = { id: uid(), note: noteId, title: (findNoteById(noteId) || {}).title, u: bytesB64url(bytes) };
     if (seed) row.seed = true;
     noteRowsOwn.add(row.id);
     loadNoteOps();
@@ -21734,15 +21746,17 @@
      som alt hadde nådd fram ikke legges inn to ganger. Kontosletting fjerner dem
      (`forgetAccount`).
 
-     Fanen lever videre uten kontoen. Utkastene slippes derfor fri, ellers ville
-     en annen fane på kontoen ventet på at denne skulle lukkes. */
+     Fanen lever videre uten kontoen, men det er siste gang den kan legge igjen
+     radene sine (`leaveNoteRows`). Utkastene slippes fri, ellers ville en annen
+     fane på kontoen ventet på at denne skulle lukkes. */
   function clearNoteCollabStore() {
-    if (authUser && goneAccount !== authUser.id) {
+    if (authUser) {
       loadNoteDrafts();
       const mine = noteDrafts.filter((d) => d.tab === thisTab.id);
       mine.forEach((d) => { d.tab = ''; });
       // Direkte: `saveNoteDrafts` leser posten på nytt, og da vinner den gamle eieren.
       if (mine.length) writeJsonStore(noteDraftKey(), noteDrafts);
+      leaveNoteRows();
     }
     noteOps = []; noteOpsBlocked = false; noteOpsUnsaved = false; noteDrafts = []; noteDraftsUnsaved = false;
     noteRowsOwn = new Set(); noteRowsSettled = new Set(); noteRowsAtPull = new Set();
@@ -22088,7 +22102,8 @@
     if (!s.log.size && !kø.length) {
       ferdig();
       const n = findNoteById(s.id);
-      if (noteEditable(n)) { queueNoteOp(s.id, Y.encodeStateAsUpdate(s.ydoc), !skrev); releaseKeptDraft(); }
+      // Har brukeren skrevet, avgjør serveren om det er lov — ikke det vi tror her.
+      if (skrev || noteEditable(n)) { queueNoteOp(s.id, Y.encodeStateAsUpdate(s.ydoc), !skrev); releaseKeptDraft(); }
       refreshNoteSaveStatus();
       /* Her BEHOLDES det foreløpige dokumentet — og det inneholder alt brukeren
          rakk å skrive mens hentingen sto på. Åpningsbildet må derfor tas av
@@ -22364,7 +22379,9 @@
        den. Endringen kommer med i flushen `compositionend` bestiller. */
     if (noteComposing) return false;
     const n = findNoteById(s.id);
-    if (!noteEditable(n)) return false;   // lesemodus skriver ingenting
+    // Lesemodus skriver ingenting. Men kom låsen mens noen skrev, skal det som
+    // alt står i arket, med: serveren avgjør om det er lov.
+    if (!noteEditable(n) && noteDocEl.contentEditable !== 'true') return false;
     return noteYWriteFlat(s.ydoc, noteDocToFlat(noteDocFromEl(noteDocEl)), 'local');
   }
   function scheduleNoteFlush() {
@@ -22445,15 +22462,20 @@
      og `closeNoteEditorIfGone` rydder resten (`forgetNoteCollab`). */
   function noteLiveDenied() {
     const id = noteLive ? noteLive.id : noteOpenId;
-    if (id) dropNoteOpsFor(id);
+    noteLiveFlush();
+    if (id) tellNoteTextLost(dropNoteOpsFor(id));
     applyNoteEditorAccess();
     refreshNoteSaveStatus();
   }
   // Tilgangen til notatet er borte HELT: ingen spor av innholdet skal bli
   // liggende igjen i enhetens lagring.
   function forgetNoteCollab(id) {
-    if (noteLive && noteLive.id === id) closeNoteLive();
-    tellNoteTextLost([...dropNoteOpsFor(id), ...dropNoteDraftsFor(id)]);
+    const s = noteLive && noteLive.id === id ? noteLive : null;
+    if (s) noteLiveFlush();
+    // Skrevet oppå et foreløpig frø: teksten står ikke i noen kø ennå.
+    const loose = s && s.seedPending && s.dirty ? [{ note: id, title: s.seedTitle }] : [];
+    if (s) closeNoteLive();
+    tellNoteTextLost([...dropNoteOpsFor(id), ...dropNoteDraftsFor(id), ...loose]);
     dropNoteSnap(id);
   }
   /* …og det gjelder de LUKKEDE notatene like mye. Et notat man leste i går, og
@@ -30217,7 +30239,7 @@
       closeNoteHistoryIfGone();
     }
     if (RECIPE_KINDS[kind]) closeRecipeViewIfGone();
-    showToast(tr(ACCESS_LOSS_KEY[kind] || 'access.lostUniverse'));
+    showKeepingTextLost(tr(ACCESS_LOSS_KEY[kind] || 'access.lostUniverse'));
   }
 
   /* ---------------- Push: rad-CRUD mot tabellene ---------------- */
@@ -31112,8 +31134,7 @@
         .sort((a, b) => (newer(a, b) ? 1 : -1));
     }
     function put(kind, args) {
-      noteAccountGone();
-      if (!authUser || goneAccount === authUser.id) return null;
+      if (!authUser || noteAccountGone()) return null;
       const user = authUser.id;
       // Høyere enn alt enheten og fanene har sett, også det som bare ligger i minnet.
       const known = choiceKeys(user).map(onDisk).concat([...choices.values()]).flatMap(stamps).concat(read(user));
@@ -36087,7 +36108,7 @@
     get recipeOpenId() { return recipeOpenId; },
     addNoteProject, addNoteFolder, addNote,
     setActiveProject, setActiveNoteFolder,
-    openNoteEditor, closeNoteEditor, flushNoteSave, runNoteCommand,
+    openNoteEditor, closeNoteEditor, applyNoteEditorAccess, flushNoteSave, runNoteCommand,
     /* SANNTIDS SAMSKRIVING (docs/notater-plan.md). Broen mellom
        dokumentmodellen og CRDT-en, og selve økten. Testene bruker dem til å
        kjøre runden deterministisk — flush, hent, komprimer — i stedet for å

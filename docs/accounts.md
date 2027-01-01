@@ -609,14 +609,17 @@ skriving, og fanen legger bare til og fjerner enkeltrader (`mergeNoteQueue`).
 
 - Skriver to faner i nøyaktig samme øyeblikk, kan den ene legge seg over den
   andres rad. Raden står i minnet til fanen som lagde den, og den legges i en
-  egen post på vei ut (`leaveNoteRows`), så den kommer fram likevel.
+  egen post på vei ut av siden eller kontoen (`leaveNoteRows`), så den kommer
+  fram likevel.
 - Et utkast tilhører fanen som skrev det så lenge den lever: får den svar fra
   serveren, havner teksten i notatet og ikke i historikken. Er fanen borte
   eller gått ut av kontoen, sender en annen det.
 - Havner teksten i historikken, får brukeren beskjed neste gang notatet åpnes, med
   en vei dit. Nekter serveren å ta imot en rad, sies det fra med en gang at
   teksten ikke ble lagret (`tellNoteTextLost`); klientens egen antakelse om
-  rettigheter er aldri grunn nok til å kaste den.
+  rettigheter er aldri grunn nok til å kaste den. Forsvinner notatet samtidig,
+  står begge beskjedene sammen, med navnet notatet hadde. Teksten tilbys ikke som
+  kopi: den er flettet med innhold brukeren ikke lenger har tilgang til.
 - En rad fra en annen fane leveres av den fanen som først får gjort det. At to
   faner leverer den samme, er ufarlig: serveren kjenner id-en.
 - Står notatet åpent, flettes raden inn i økten FØR den sendes
