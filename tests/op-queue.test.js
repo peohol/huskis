@@ -541,6 +541,30 @@ async function kjor() {
     await q.close();
   }
 
+  // Nummeret fortsetter fra valgene på enheten, også når alt er utført og fanen er lastet på nytt.
+  await start(p, medDeling);
+  for (const want of ['allow', 'deny', 'allow']) { await velg(p, want); await ro(p); }
+  await gjør(p, ['kick', kari]); await ro(p);
+  await omlast(p);
+  await gjør(p, eier); await ro(p);
+  check('15: et nytt valg etter en omlasting er nyere enn de som alt er utført',
+    ventende(await db(p), 'kari@x.no').length === 1 && !await nyere(p), [ventende(await db(p), 'kari@x.no').length, await nyere(p)]);
+
+  // Fikk to valg samme nummer, avgjør tidspunktet — uansett rekkefølgen på enheten.
+  for (const [først, sist] of [['allow', 'deny'], ['deny', 'allow']]) {
+    for (const ider of [['a', 'b'], ['b', 'a']]) {
+      await start(p);
+      await p.evaluate(({ ME, U1, valg }) => {
+        const nå = Date.now();
+        valg.forEach(([id, want, sekunder]) => localStorage.setItem('hk-ops:' + ME + ':' + id, JSON.stringify({
+          id, user: ME, tab: 'borte', n: 1, at: nå - sekunder * 1000, kind: 'policy', args: { type: 'universe', id: U1, want, name: '' } })));
+      }, { ME, U1, valg: [[ider[0], først, 20], [ider[1], sist, 10]] });
+      await p.evaluate(() => __huskis.cloudCycle()); await ro(p); await ro(p);
+      const ble = (await db(p)).universes.find((u) => u.id === U1).invite_policy;
+      check('15: samme nummer — det seneste valget (' + sist + ', ' + ider + ') gjelder', ble === sist && await poster(p, ME) === 0, ble);
+    }
+  }
+
   // Klokken er stilt én time tilbake i fanen som velger sist.
   {
     await start(p);

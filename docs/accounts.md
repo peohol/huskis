@@ -774,10 +774,16 @@ samme beskrivelsen brukes når en operasjon tas opp igjen etter en omstart.
     etter den.
   - Et valg som ikke fikk plass på enheten, kan gå tapt ved en omlasting. Det
     stopper likevel et eldre valg om noe annet, så «fjern» ikke ender med at en
-    eldre «gjør til medeier» blir sendt. Er det helt fullt, får de levende fanene
-    valget direkte (`BroadcastChannel`); uten den, eller når to faner sender i
-    samme øyeblikk, avgjør serverens rekkefølge. Et eldre, likt valg og et eldre valg som
+    eldre «gjør til medeier» blir sendt. Et eldre, likt valg og et eldre valg som
     tar bort tilgang, står da fortsatt.
+  - Er det helt fullt, får de levende fanene valget direkte (`BroadcastChannel`),
+    og en ny fane spør dem om valgene de har. Et nytt valg får et høyere nummer
+    enn alt fanen kjenner: på enheten, i minnet og mottatt fra de andre. Er
+    numrene like, avgjør tidspunktet.
+  - Grensen: når lagringen er full, kan en fane uten kanalen, eller en som ikke
+    rekker å svare før den nye fanen velger (frosset eller i bakgrunnen), ikke ta
+    hensyn til den andres valg. Da, og når to faner sender i samme øyeblikk,
+    avgjør serverens rekkefølge, og et eldre valg som gir tilgang, kan vinne.
   - Gjaldt det en annen handling, sier en kort melding hva som ikke ble gjort
     (`reportReplacedOp`). Lås, plassering og lignende slås sammen stille, som i køen.
   - Notatene ryddes etter sju døgn, når ingen operasjon venter (`opStore.prune`).
