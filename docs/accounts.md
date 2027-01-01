@@ -773,8 +773,10 @@ samme beskrivelsen brukes når en operasjon tas opp igjen etter en omstart.
     personens til meg). En overtatt operasjon settes inn foran det som er valgt
     etter den.
   - Et valg som ikke fikk plass på enheten, kan gå tapt ved en omlasting. Det
-    stopper likevel et eldre valg om noe annet, så «fjern» aldri ender med at en
-    eldre «gjør til medeier» blir sendt. Et eldre, likt valg og et eldre valg som
+    stopper likevel et eldre valg om noe annet, så «fjern» ikke ender med at en
+    eldre «gjør til medeier» blir sendt. Er det helt fullt, får de levende fanene
+    valget direkte (`BroadcastChannel`); uten den, eller når to faner sender i
+    samme øyeblikk, avgjør serverens rekkefølge. Et eldre, likt valg og et eldre valg som
     tar bort tilgang, står da fortsatt.
   - Gjaldt det en annen handling, sier en kort melding hva som ikke ble gjort
     (`reportReplacedOp`). Lås, plassering og lignende slås sammen stille, som i køen.

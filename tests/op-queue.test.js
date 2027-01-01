@@ -247,7 +247,7 @@ async function kjor() {
   check('7: … og ikke lenger når det er lagret', /beholdes på kontoen/.test(m), m);
 
   /* 9: hver kø for seg. Lagringen er full for akkurat denne nøkkelen. */
-  const full = (prefiks) => p.evaluate((prefiks) => {
+  const full = (prefiks, side = p) => side.evaluate((prefiks) => {
     const ekte = Storage.prototype.setItem;
     window.__plass = () => { Storage.prototype.setItem = ekte; };
     Storage.prototype.setItem = function (k, v) {
@@ -379,6 +379,12 @@ async function kjor() {
       Object.assign({ id: id(72), owner_id: KARI, invitee_email: 'me@x.no', member_id: ME, mutual: felles, status: 'pending' }, s)];
     return db;
   };
+  const medFelles = (starter) => (db) => {
+    medDeling(db);
+    db.recipe_library_shares = [{ id: id(73), owner_id: starter, member_id: starter === ME ? KARI : ME,
+      invitee_email: starter === ME ? 'kari@x.no' : 'me@x.no', mutual: true, status: 'accepted', responded_at: 1, created_at: 1 }];
+    return db;
+  };
   const bib = (fn, n, dir, mer) => ['library', { fn: 'recipe_library_' + fn, args: Object.assign({ p_share: id(n) }, mer), email: 'kari@x.no', dir }];
   const S = (d, n) => d.recipe_library_shares.find((x) => x.id === id(n)).status;
   const medEierinvitasjon = (db) => {
@@ -398,6 +404,7 @@ async function kjor() {
   const bok = { type: 'note_project', id: K1 };
   const svar = { invite: id(61), name: 'Felles' };
   const eier = ['invite', Object.assign({ role: 'owner' }, kari)];
+  const nyere = (side) => side.evaluate(() => /nyere valg/.test((document.getElementById('toast') || {}).textContent));
   const ventende = (d, epost) => d.share_invites.filter((i) => i.status === 'pending' && i.invitee_email === epost);
   const inne = (d) => d.memberships.some((m) => m.user_id === KARI && m.universe_id === U2);
   const saker = [
@@ -421,6 +428,8 @@ async function kjor() {
     // To ulike ting om samme person: begge skal gjøres.
     ['eierinvitasjon trukket, så nedgradert', ['uninvite', kari], [['demote', kari]],
       (d) => inne(d) && !ventende(d, 'kari@x.no').length, medEierinvitasjon],
+    ['eierinvitasjon trukket, så fjernet', ['uninvite', Object.assign({ invite: id(61) }, kari)], [['kick', kari]],
+      (d) => !inne(d) && !ventende(d, 'kari@x.no').length, medEierinvitasjon],
     ['fjernet som medlem, så invitasjon trukket', ['kick', kari], [['uninvite', Object.assign({ invite: id(61) }, kari)]],
       (d) => !inne(d) && !ventende(d, 'kari@x.no').length, medEierinvitasjon],
     ['fjernet, så nedgradert', ['kick', kari], [['demote', kari]], (d) => inne(d)],
@@ -430,6 +439,17 @@ async function kjor() {
       (d) => S(d, 71) === 'revoked' && S(d, 72) === 'accepted', medBibliotek(false)],
     ['min deling avsluttet, og det samme igjen', bib('end', 71, 'out'), [bib('end', 71, 'out')],
       (d) => S(d, 71) === 'revoked', medBibliotek(false)],
+    // Et felles bibliotek avsluttes begge veier, uansett hvem som startet det.
+    ...[ME, KARI].flatMap((starter) => [false, true].map((mutual) => ['delt, så felles bibliotek startet av ' + (starter === ME ? 'meg' : 'Kari') + ' avsluttet (' + mutual + ')',
+      ['library', { fn: 'recipe_library_invite', args: { p_email: 'kari@x.no', p_mutual: mutual }, email: 'Kari@X.no', dir: 'out' }], [bib('end', 73, 'both')],
+      (d) => S(d, 73) === 'revoked' && !d.recipe_library_shares.some((x) => x.status === 'pending'), medFelles(starter)])),
+    ['Karis deling avsluttet, så felles godtatt', bib('end', 71, 'in'), [bib('accept', 72, 'in', { p_mutual: true })],
+      (d) => S(d, 72) === 'accepted', (db) => {
+        medBibliotek(true)(db);
+        Object.assign(db.recipe_library_shares[0], { owner_id: KARI, member_id: ME, invitee_email: 'me@x.no' });
+        return db;
+      }],
+    ['lenke av, så på (uten lenke fra før)', ['unlink', bok], [['link', bok]], (d) => d.recipe_links.length === 1],
     // Et felles bibliotek ville gitt Kari bøkene mine tilbake.
     ['felles bibliotek godtatt, så min deling avsluttet', bib('accept', 72, 'in', { p_mutual: true }), [bib('end', 71, 'out')],
       (d) => S(d, 71) === 'revoked' && S(d, 72) === 'pending', medBibliotek(true)],
@@ -454,6 +474,7 @@ async function kjor() {
       await p.waitForTimeout(400); // en beskjed samles opp litt før den vises
       const utfall = [sant(await db(p)), await poster(p, ME), await melding(p)];
       check('15: ' + navn + ' ' + måte, utfall[0] && utfall[1] === 0 && utfall[2] === null, utfall);
+      if (/det samme igjen/.test(navn)) check('15: … uten å si at noe annet gjelder (' + måte + ')', !await nyere(p));
     }
   }
 
@@ -560,6 +581,43 @@ async function kjor() {
     d = await db(p);
     check('15: «Fjern» uten plass stopper den eldre «Gjør til medeier», og det sies fra' + (altErFullt ? ' (helt fullt)' : ''),
       !ventende(d, 'kari@x.no').length && sagt && await poster(p, ME) === 0, [ventende(d, 'kari@x.no').length, sagt]);
+  }
+
+  // To levende faner, og ingenting får plass: valget når den eldre fanen direkte.
+  {
+    await start(p, medDeling);
+    const q = await nyFane();
+    await uten(q); await full('hk-ops', q); await gjør(q, eier);
+    await full('hk-ops'); await gjør(p, ['kick', kari]);
+    await p.waitForFunction(() => !__huskis.opQueue.busy());
+    await nett(q); await q.waitForFunction(() => !__huskis.opQueue.busy());
+    await q.waitForTimeout(400);
+    d = await db(p);
+    check('15: helt fullt, og den eldre fanen lever — «Gjør til medeier» sendes ikke, og det sies fra', !inne(d) && !ventende(d, 'kari@x.no').length && await nyere(q));
+    await q.close();
+  }
+
+  // Var invitasjonen godtatt da den ble trukket tilbake, skal det ikke se ut som om det gikk.
+  await start(p, medEierinvitasjon);
+  await p.evaluate(({ KARI, U2 }) => HK_MOCK._edit((db) => {
+    db.share_invites[0].status = 'accepted';
+    db.memberships.find((m) => m.user_id === KARI && m.universe_id === U2).role = 'owner';
+  }), { KARI, U2 });
+  await gjør(p, ['uninvite', Object.assign({ invite: id(61) }, kari)]);
+  check('15: en invitasjon som alt er godtatt, meldes ikke som trukket tilbake',
+    await p.waitForFunction(() => /ventende invitasjon/.test((document.getElementById('toast') || {}).textContent), null, { timeout: 4000 }).then(() => true, () => false),
+    await p.evaluate(() => (document.getElementById('toast') || {}).textContent));
+
+  // «Trekk tilbake» står når et nyere «Fjern» gikk tapt, og uten falsk melding.
+  {
+    await start(p, medEierinvitasjon);
+    const q = await nyFane();
+    await uten(q); await gjør(q, ['uninvite', Object.assign({ invite: id(61) }, kari)]);
+    await uten(p); await full('hk-ops:'); await gjør(p, ['kick', kari]);
+    await omlast(p); await q.close(); await p.waitForTimeout(200);
+    await p.evaluate(() => __huskis.cloudCycle()); await ro(p); await ro(p); await p.waitForTimeout(400);
+    d = await db(p);
+    check('15: «Trekk tilbake» utføres når et nyere «Fjern» gikk tapt, uten falsk melding', !ventende(d, 'kari@x.no').length && await melding(p) === null, await melding(p));
   }
 
   // En nedgradering som gikk tapt, tar ikke med seg et eldre «Fjern».

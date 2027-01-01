@@ -30859,13 +30859,18 @@
     function noteChoice(e, done) {
       const key = choiceOf(e), label = labelOf(e);
       const at = { n: e.n, at: e.at, id: e.id, sig: sigOf(e) };
-      const merged = (c) => {
-        const own = c[label] || {};
-        return Object.assign({}, c, { [label]: { made: later(own.made, at), done: done ? later(own.done, at) : own.done } });
-      };
-      choices.set(key, merged(choices.get(key) || {}));
-      try { setItemMakingRoom(key, () => JSON.stringify(merged(onDisk(key)))); } catch (err) { /* minnet har det */ }
+      const note = { key, label, at, done };
+      choices.set(key, withChoice(choices.get(key) || {}, note));
+      if (otherTabs) otherTabs.postMessage(note);
+      try { setItemMakingRoom(key, () => JSON.stringify(withChoice(onDisk(key), note))); } catch (err) { /* minnet har det */ }
     }
+    const withChoice = (c, { label, at, done }) => {
+      const own = c[label] || {};
+      return Object.assign({}, c, { [label]: { made: later(own.made, at), done: done ? later(own.done, at) : own.done } });
+    };
+    // Er det helt fullt, står ikke valget på enheten. De levende fanene får det direkte.
+    const otherTabs = typeof BroadcastChannel !== 'undefined' && new BroadcastChannel('hk-ops');
+    if (otherTabs) otherTabs.onmessage = ({ data }) => choices.set(data.key, withChoice(choices.get(data.key) || {}, data));
     /* Det nyere som slår `e`. Et valg som ennå ikke er gjennomført, kan gå tapt
        (ikke plass på enheten). Da står et eldre, LIKT valg, og det som tar bort
        tilgang — mens et eldre valg som gir noe annet, ikke skal komme tilbake.
@@ -31110,14 +31115,16 @@
       topic: accessTopic, removes: yes,
       yields: (a, by, done) => by === 'uninvite' || (done && by === 'invite'),
       send: async (a) => {
-        let invite = a.invite;
-        if (!invite) {
-          const info = await must(acli().rpc('get_members', { p_type: a.type, p_id: a.id }));
-          const hit = ((info && info.pendingInvites) || []).find((i) => (i.email || '').toLowerCase() === a.email);
-          if (!hit) return {};
-          invite = hit.id;
-        }
-        return acli().rpc('revoke_share_invite', { p_invite: invite });
+        const info = async () => (await must(acli().rpc('get_members', { p_type: a.type, p_id: a.id }))) || {};
+        const mine = (list) => (list || []).find((x) => (x.email || '').toLowerCase() === a.email.toLowerCase());
+        const invite = a.invite || (mine((await info()).pendingInvites) || {}).id;
+        if (!invite) return {};
+        const res = await acli().rpc('revoke_share_invite', { p_invite: invite });
+        if (!res.error || isNetworkError(res.error)) return res;
+        // Borte av seg selv («Fjern» tar også invitasjonen)? Da er det gjort. Er den
+        // godtatt i mellomtiden, skal brukeren få vite det.
+        const now = await info();
+        return mine(now.pendingInvites) || mine(now.members) ? res : {};
       },
     },
     demote: {
@@ -31142,7 +31149,7 @@
     },
     library: {
       // Min deling til en person (`out`) og personens deling til meg (`in`) er to
-      // ulike. Et felles bibliotek gir tilgang begge veier.
+      // ulike. Et felles bibliotek (`both`) er samme deling uansett hvem som startet.
       topic: (a) => 'library:' + a.email.toLowerCase(),
       label: (a) => ({ recipe_library_invite: 'invite', recipe_library_decline: 'decline',
         recipe_library_accept: a.args.p_mutual ? 'accept:mutual' : 'accept' })[a.fn]
@@ -31151,12 +31158,12 @@
       yields: (a, by, done) => {
         const accept = by.startsWith('accept'), mutual = by === 'accept:mutual';
         switch (a.fn) {
-          case 'recipe_library_invite': return by === 'invite' || mutual || by.startsWith('end:out:');
+          case 'recipe_library_invite': return by === 'invite' || mutual || /^end:(out|both):/.test(by);
           case 'recipe_library_accept': return accept || by === 'decline'
-            || by.startsWith(a.args.p_mutual ? 'end:' : 'end:in:');
+            || (a.args.p_mutual ? /^end:/ : /^end:(in|both):/).test(by);
           case 'recipe_library_decline': return accept || by === 'decline';
           default: return by === 'end:' + a.dir + ':' + a.args.p_share
-            || (done && (mutual || by === (a.dir === 'in' ? 'accept' : 'invite')));
+            || (done && (mutual || (a.dir !== 'out' && accept) || (a.dir !== 'in' && by === 'invite')));
         }
       },
       hold: (a) => { if (a.args.p_share) suppressInvite(a.args.p_share, true); },
@@ -31254,7 +31261,7 @@
     if (lostOps.length === 1) setTimeout(showLostOps, 300); // samle dem som kommer sammen
   }
   const opsText = (list, key) => (list.length ? tr(key, {
-    what: list.map((e) => tr('ops.' + e.kind, {
+    what: list.map((e) => tr('ops.' + (e.kind === 'library' ? e.args.fn.replace('recipe_', '') : e.kind), {
       name: quoted(e.args.name || tr('common.theObject')), who: e.args.who || e.args.email || '',
     })).join(', '),
   }) : '');
@@ -33565,7 +33572,7 @@
     if (/e-postadresse/.test(m)) return tr('library.errEmail');
     return friendlyAuthError(e);
   }
-  // `share` er delingen slik den står i listen: hvem den er med, og hvilken vei.
+  // Hvem delingen er med, og hvilken vei: `out`, `in` eller `both` (felles).
   function libraryRpc(fn, args, { email, dir }, ui) {
     shareOp('library', { fn, args, email, dir }, ui);
   }
@@ -33616,7 +33623,7 @@
         okLabel: tr('library.endOk'),
       })) return;
     }
-    libraryRpc('recipe_library_end', { p_share: s.id }, s, {
+    libraryRpc('recipe_library_end', { p_share: s.id }, { email: s.email, dir: !pending && s.mutual ? 'both' : s.dir }, {
       done: () => { if (!pending) showToast(tr('library.ended')); },
       fail: libraryFailed,
     });
