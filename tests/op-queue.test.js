@@ -646,6 +646,7 @@ async function kjor() {
   await start(p); await full('hk-ops:');
   await p.evaluate(() => { __huskis.shareOp('invite', { type: 'universe', id: 'ikke-på-serveren', email: 'x@x.no', role: 'member' }); window.__plass(); });
   await p.evaluate(() => { __huskis.logout(); });
+  await p.waitForFunction(() => !__huskis.authUser);
   check('13: utloggingen gjør et siste forsøk på å legge det på enheten', await poster(p, ME) === 1, await poster(p, ME));
 
   /* 14 */
