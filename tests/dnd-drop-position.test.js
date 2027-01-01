@@ -186,7 +186,9 @@ const FL = { g: 'c1000000-0000-4000-8000-000000000001', l1: 'c1000000-0000-4000-
   l2: 'c1000000-0000-4000-8000-000000000003', X: 'c1000000-0000-4000-8000-000000000010',
   C1: 'c1000000-0000-4000-8000-000000000011', C2: 'c1000000-0000-4000-8000-000000000012',
   Y: 'c1000000-0000-4000-8000-000000000013', Z: 'c1000000-0000-4000-8000-000000000014' };
-async function flerbruker() {
+/* `hva`: hva B gjør mens A er frakoblet. «likt» = Bs flytting har nøyaktig det
+   stempelet raden som viker, får hos A; en ekte flytting vinner også da. */
+async function flerbruker(hva) {
   const browser = await chromium.launch();
   const ctx = await browser.newContext({ viewport: { width: 600, height: 900 } });
   const a = await ctx.newPage(); await register(a);
@@ -218,18 +220,20 @@ async function flerbruker() {
 
   await a.bringToFront();
   await a.evaluate(() => { document.activeElement && document.activeElement.blur(); window.HK_MOCK.setOffline(true); });
-  await b.evaluate((FL) => {
+  if (hva !== 'ingenting') await b.evaluate(([FL, hva]) => {
     const H = window.__huskis;
     const cs = H.state.universes.flatMap((u) => u.groups).flatMap((g) => g.cards);
     const l1 = cs.find((c) => c.id === FL.l1), l2 = cs.find((c) => c.id === FL.l2);
     const finn = (id) => l1.items.find((i) => i.id === id);
     const stemple = (i) => { i.posTs = Date.now(); i.posOrg = 'b'; };
     const c2 = finn(FL.C2), z = finn(FL.Z);
+    const likt = (c2.posTs || 0) + 1;
     c2.pos = -5; stemple(c2);
+    if (hva === 'likt') c2.posTs = likt;
     l1.items = l1.items.filter((i) => i !== z); l2.items.push(z); z.home = FL.l2; stemple(z);
     H.render();
-  }, FL);
-  await til(b, (FL) => window.HK_MOCK._loadDB().items.some((i) => i.id === FL.Z && i.card_id === FL.l2));
+  }, [FL, hva]);
+  if (hva !== 'ingenting') await til(b, (FL) => window.HK_MOCK._loadDB().items.some((i) => i.id === FL.Z && i.card_id === FL.l2));
 
   const sel = (n) => '#board .item[data-id="' + FL[n] + '"]';
   await G.lift(a, await punkt(a, sel('X')), false);
@@ -247,10 +251,16 @@ async function flerbruker() {
     const d = window.__huskis.docFromMyState().items; const navn = (i) => Object.keys(FL).find((k) => FL[k] === i.id);
     return [FL.l1, FL.l2].map((l) => d.filter((i) => i.home === l).sort((x, y) => x.pos - y.pos).map(navn).join(' ')).join(' | ');
   }, FL);
-  const hosA = await se(a), hosB = await se(b);
-  log('to brukere: As slipp står riktig hos A mens A er frakoblet', klar && lokalt);
-  log('to brukere: Bs flyttinger står hos begge når A kobler til igjen',
-    hosA === 'C2 C1 X Y | Z' && hosB === hosA, JSON.stringify({ hosA, hosB }));
+  if (hva === 'ingenting') {   // raden som viker, må NÅ serveren: en omlasting hos begge ser det samme
+    for (const p of [a, b]) {
+      await p.reload();
+      await p.waitForFunction(() => window.__huskis && window.__huskis.authUser && window.__huskis.lastMy, null, { timeout: 20000 });
+    }
+  }
+  const hosA = await se(a), hosB = await se(b), fasit = hva === 'ingenting' ? 'C1 X C2 Y Z | ' : 'C2 C1 X Y | Z';
+  log('to brukere (' + hva + '): As slipp står riktig hos A mens A er frakoblet', klar && lokalt);
+  log('to brukere (' + hva + '): begge ser det samme, og en ekte flytting vinner over en rad som bare vek',
+    hosA === fasit && hosB === hosA, JSON.stringify({ hosA, hosB }));
   await browser.close();
 }
 
@@ -306,7 +316,7 @@ async function kjør(touch) {
 }
 
 (async () => {
-  await Promise.all([kjør(false), kjør(true), flerbruker()]);
+  await Promise.all([kjør(false), kjør(true), ...['ingenting', 'flytter', 'likt'].map(flerbruker)]);
   const ok = results.filter(Boolean).length;
   console.log('\n==== ' + ok + '/' + results.length + ' PASS ====');
   process.exit(ok === results.length ? 0 : 1);

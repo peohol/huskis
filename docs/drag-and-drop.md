@@ -460,7 +460,7 @@ noe tall mellom seg. `dndDropPos` lar da det slupne og de LIKE radene under dele
 rommet fram til neste ledige plass; en rad med egen plass skrives aldri. Radene
 som viker, stemples bare ett hakk nyere enn før (`dndSkyvPlass`): posisjonen
 reiser sammen med forelderen, og en ekte flytting fra en annen enhet skal alltid
-vinne. Kan en av dem ikke flyttes av meg, røres ingen. Alle slipp i rekkene, av
+vinne, også med likt stempel (`DND_VIKER_ORG`). Kan en av dem ikke flyttes av meg, røres ingen. Alle slipp i rekkene, av
 rader og kort, og uttrekk til en ny liste eller et nytt område regner `pos` der.
 **Svaret på «hvilken kategori?» regnes om der fingeren slapp**
 (`dndSettleAtRelease`): politikken kan være én bevegelse gammel. Begge vaktes av

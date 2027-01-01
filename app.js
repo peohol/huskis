@@ -8330,11 +8330,14 @@
      sammen med forelderen, så et ferskt stempel ville latt mitt gamle bilde av
      raden vinne over en flytting noen andre gjorde mens jeg var frakoblet.
      Stempelet er derfor bare ett hakk nyere enn det raden alt hadde: nok til å
-     lagres, aldri nok til å slå en ekte flytting. */
+     lagres, aldri nok til å slå en ekte flytting. Har den ekte flyttingen
+     nøyaktig samme stempel, avgjør avsenderen — og DND_VIKER_ORG sorterer før
+     alle andre, på klienten og i `reg_newer`. */
+  const DND_VIKER_ORG = '-';
   function dndSkyvPlass(obj, kind, np) {
     const ts = obj.posTs || 0;
     commitPos(obj, kind, np);
-    if (!obj._canon) obj.posTs = ts + 1;
+    if (!obj._canon) { obj.posTs = ts + 1; obj.posOrg = DND_VIKER_ORG; }
   }
   // Radene: listepunkter, mapper, idéer, notatbøker, kapitler og kategoriene.
   function dndDropRowPos(el, kind) {
