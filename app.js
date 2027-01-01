@@ -6221,33 +6221,7 @@
       });
       if (!ok) { revertGroupMove(g, from); return; }
     }
-    pendingGroupMoves.set(g.id, Object.assign({}, from, { toUni, toCat, toPos }));
-    const key = 'move:' + g.id;
-    opQueue.enqueue({
-      key,
-      waitFor: () => rowKnownToServer(g.id) && rowKnownToServer(toUni),
-      run: async () => {
-        const { data, error } = await acli().rpc('move_group',
-          { p_group: g.id, p_universe: toUni, p_cat: toCat, p_pos: toPos });
-        if (error) throw error;
-        return data;
-      },
-      onDone: (res) => {
-        pendingGroupMoves.delete(g.id);
-        // Kryssdomene: serveren laget et NYTT undertre. Bytt id-ene lokalt med
-        // den returnerte mappingen, så den optimistiske visningen glir over uten
-        // flimmer, og gravlegg de gamle (serveren har allerede gjort det).
-        if (res && res.mode === 'copy' && res.mapping) applyIdMapping(res.mapping);
-        cloudBase = null;
-        scheduleCloud(0);
-      },
-      onError: (e) => {
-        pendingGroupMoves.delete(g.id);
-        revertGroupMove(g, from);
-        showToast(friendlyAuthError(e));
-        scheduleCloud(0); // server-sannheten gjenoppretter visningen
-      },
-    });
+    shareOp('move', Object.assign({ id: g.id, toUni, toCat, toPos }, from));
   }
   function revertGroupMove(g, from) {
     const live = findGroupAnywhere(g.id) || g;
@@ -9967,6 +9941,7 @@
     confirmMsgEl.textContent = opts.message || '';
     confirmOkBtn.textContent = opts.okLabel || 'OK';
     confirmCancelBtn.textContent = opts.cancelLabel || tr('common.cancel');
+    confirmCancelBtn.hidden = !!opts.notice; // en beskjed har bare «OK»
     // Grønn OK når handlingen ikke er destruktiv (danger: false), ellers rød.
     confirmOkBtn.className = 'btn btn-solid ' + (opts.danger === false ? 'btn-accent' : 'btn-red');
     confirmModalEl.hidden = false;
@@ -25497,31 +25472,8 @@
   function dissolveRecipeChapter(id) {
     const c = findRecipeChapter(id);
     if (!canDissolveRecipeChapter(c)) return;
-    const key = 'dissolve:' + id;
-    if (opQueue.hasPending(key)) return;
-    const name = c.name;
-    const stamp = tick();
-    opQueue.enqueue({
-      key,
-      // Kapittelet og oppskriftene i det må finnes på serveren først — ellers
-      // avviser den («finnes ikke»), eller lar en ny oppskrift stå igjen.
-      waitFor: () => {
-        const live = findRecipeChapter(id);
-        return !live || (rowKnownToServer(id) && chapterMembers(live).every((n) => rowKnownToServer(n.id)));
-      },
-      run: async () => {
-        const { data, error } = await acli().rpc('recipe_chapter_dissolve',
-          { p_folder: id, p_ts: stamp, p_org: deviceId });
-        if (error) throw error;
-        return data;
-      },
-      onDone: (rows) => applyRecipeChapterDissolved(id, Array.isArray(rows) ? rows : [], name),
-      onError: (e) => {
-        // Serveren sa nei, og ingenting ble endret — verken der eller her.
-        showToast(tr(e && e.code === '42501' ? 'recipes.dissolveDenied' : 'recipes.dissolveFailed'));
-        scheduleCloud(0); // hent de nye rettighetene, så menyen viser dem
-      },
-    });
+    if (opQueue.hasPending('dissolve:' + id)) return;
+    shareOp('dissolve', { id, stamp: tick() });
   }
   // Serveren har løst opp kapittelet: speil nøyaktig det den gjorde.
   function applyRecipeChapterDissolved(id, rows, name) {
@@ -27104,8 +27056,15 @@
      Synken går fortløpende i bakgrunnen; ingen egen synk-knapp trengs.
      Ved fjern-endringer vises et lite «oppdatert»-varsel (showToast). */
   logoutBtn.addEventListener('click', async () => {
-    if (await askConfirm({ title: tr('account.logout'), message: tr('account.logoutMsg'),
-      okLabel: tr('account.logout') })) logout();
+    flushEditors(); // det siste som er skrevet, teller med
+    const unsaved = syncStatus.unsaved();
+    if (await askConfirm({
+      title: tr('account.logout'),
+      message: tr(!unsaved ? 'account.logoutMsg'
+        : syncStatus.onlyInMemory() ? 'account.logoutLost' : 'account.logoutUnsaved'),
+      okLabel: tr(unsaved ? 'account.logoutAnyway' : 'account.logout'),
+      focusCancel: unsaved,
+    })) logout();
   });
 
   const LOGOUT_UNSUB_MS = 3000;   // så lenge utloggingen venter på avmeldingen
@@ -28478,7 +28437,7 @@
     try {
       localStorage.removeItem(cache);
       localStorage.removeItem('hk-migrated:' + uid);
-      noteKeys.concat(handoffKeys(uid)).forEach((k) => localStorage.removeItem(k));
+      noteKeys.concat(handoffKeys(uid), opStore.keys(uid)).forEach((k) => localStorage.removeItem(k));
       remindForget(uid);
     } catch (e) { /* ignore */ }
   }
@@ -29294,24 +29253,34 @@
     });
     return { supU, supG, supC, supNP, supNF, supN };
   }
-  function contentDocFromMy(my) {
-    const { supU, supG, supC, supNP, supNF, supN } = suppressedSetsFor(my);
+  // Doc-et uten de forlatte objektene og alt under dem.
+  function withoutSuppressed(doc) {
+    const { supU, supG, supC, supNP, supNF, supN } = suppressedSetsFor(doc);
+    const keep = (key, dropped) => (doc[key] || []).filter((r) => !dropped(r));
+    return Object.assign({}, doc, {
+      universes: keep('universes', (r) => supU.has(r.id)),
+      groups: keep('groups', (r) => supG.has(r.id)),
+      cards: keep('cards', (r) => supC.has(r.id)),
+      items: keep('items', (r) => supC.has(r.home)),
+      noteProjects: keep('noteProjects', (r) => supNP.has(r.id)),
+      noteFolders: keep('noteFolders', (r) => supNF.has(r.id)),
+      notes: keep('notes', (r) => supN.has(r.id)),
+    });
+  }
+  function contentDocFromMy(full) {
+    const my = withoutSuppressed(full);
     let maxTs = 0;
     const bump = (r) => { maxTs = Math.max(maxTs, r.ts || 0, r.posTs || 0, r.labTs || 0); };
-    const universes = (my.universes || []).filter((u) => !supU.has(u.id)).map((u) => { const r = cleanUniverse(u); bump(r); return r; });
-    const groups = (my.groups || []).filter((g) => !supG.has(g.id)).map((g) => { const r = cleanGroup(g); bump(r); return r; });
-    const cards = (my.cards || []).filter((c) => !supC.has(c.id)).map((c) => { const r = cleanCard(c); bump(r); return r; });
-    const items = (my.items || []).filter((it) => !supC.has(it.home)).map((it) => { const r = cleanItem(it, it.home); bump(r); return r; });
+    const clean = (list, fn) => (list || []).map((x) => { const r = fn(x); bump(r); return r; });
+    const universes = clean(my.universes, cleanUniverse);
+    const groups = clean(my.groups, cleanGroup);
+    const cards = clean(my.cards, cleanCard);
+    const items = clean(my.items, (it) => cleanItem(it, it.home));
     // Idéene deles aldri, så ingen forlatt-deling kan undertrykke dem.
-    const ideas = (my.ideas || []).map((d) => { const r = cleanIdea(d); bump(r); return r; });
-    // Notatene DELES nå (docs/rettigheter-og-deling.md del 14), så de har den
-    // samme undertrykkingen som områdene og mappene.
-    const noteProjects = (my.noteProjects || []).filter((p) => !supNP.has(p.id))
-      .map((p) => { const r = cleanNoteProject(p); bump(r); return r; });
-    const noteFolders = (my.noteFolders || []).filter((f) => !supNF.has(f.id))
-      .map((f) => { const r = cleanNoteFolder(f); bump(r); return r; });
-    const notes = (my.notes || []).filter((n) => !supN.has(n.id))
-      .map((n) => { const r = cleanNote(n); bump(r); return r; });
+    const ideas = clean(my.ideas, cleanIdea);
+    const noteProjects = clean(my.noteProjects, cleanNoteProject);
+    const noteFolders = clean(my.noteFolders, cleanNoteFolder);
+    const notes = clean(my.notes, cleanNote);
     // Koblingene: eierens egne rader, uten register å bumpe utover `ts`.
     const links = (my.links || []).map((l) => { const r = cleanLink(l); bump(r); return r; })
       .filter(linkUsable);
@@ -30634,7 +30603,12 @@
     // straks, i stedet for å vente ut pollet.
     window.addEventListener('online', () => { netFailures = 0; paint(); scheduleCloud(0); });
     window.addEventListener('offline', paint);
-    return { refresh: paint, noteReachable, noteNetworkFailure, noteRejected,
+    /* Har brukeren gjort noe serveren ikke har bekreftet? Også notatkøene, som
+       har sin egen status i editoren. */
+    function unsaved() {
+      return rejected.size > 0 || pending() || noteOps.length > 0 || noteDrafts.length > 0;
+    }
+    return { refresh: paint, offline, unsaved, onlyInMemory: () => rejected.has(CACHE_REJECT_KEY), noteReachable, noteNetworkFailure, noteRejected,
       clearRejected, clearServerRejections, beginRetry, endRetry, snapshot, start, stop };
   })();
 
@@ -30660,7 +30634,7 @@
      forrige er ferdig, så to skrivinger på samme rad aldri kan lande i feil
      rekkefølge — uansett hvor fort brukeren klikker.
 
-       • `key` + `merge`: en operasjon med samme nøkkel som en som VENTER i køen
+       • `key`: en operasjon med samme nøkkel som en som VENTER i køen
          koalesceres inn i den (siste tilstand vinner — lås-spam og gjentatte
          mount-flytt blir én skriving). En kjørende operasjon røres ikke.
        • Nettverksfeil (offline): operasjonen legges fremst igjen og prøves på
@@ -30678,6 +30652,8 @@
          først (f.eks. «del en nettopp opprettet liste»: invitasjonen ligger i
          kø til kort-raden finnes på serveren). Gir opp med onError etter en
          romslig frist, så en rad som aldri dukker opp ikke låser køen evig.
+       • `saved`: operasjonens kopi på enheten (`opStore`), så den overlever at
+         appen lukkes. Operasjonene som endrer noe lages av `shareOp`.
      Optimistisk lokal visning holdes stabil over synk-rebuilds med overlayene
      under (lockOverrides/posOverrides/suppressedRows) til operasjonen har
      landet — se applyMyDoc/contentDocFromMy. */
@@ -30692,7 +30668,7 @@
     // aldri kjører videre under en ny konto.
     let epoch = 0;
     const WAIT_POLL_MS = 400;
-    const WAIT_MAX_POLLS = 150; // ≈ 60 s
+    let waitMaxPolls = 150; // ≈ 60 s
 
     function hasPending(key) {
       return (running && running.key === key) || queue.some((o) => o.key === key);
@@ -30703,23 +30679,29 @@
       // prøv igjen om litt (rekkefølgen bevares).
       const head = queue[0];
       if (head.waitFor && !head.waitFor()) {
-        head._waited = (head._waited || 0) + 1;
-        if (head._waited <= WAIT_MAX_POLLS) {
+        // Uten svar fra serveren sier ventetiden ingenting om raden.
+        if (lastMy && !syncStatus.offline()) head._waited = (head._waited || 0) + 1;
+        if ((head._waited || 0) <= waitMaxPolls) {
           clearTimeout(retryTimer);
           retryTimer = setTimeout(pump, WAIT_POLL_MS);
           return;
         }
         queue.shift();
+        if (head.saved) opStore.drop(head.saved);
         try { if (head.onError) head.onError(new Error(tr('sync.notSaved'))); }
         catch (e) { /* callback-feil skal ikke stoppe køen */ }
         pump();
         return;
       }
       const op = running = queue.shift();
+      if (op.saved) opStore.markSent(op.saved);
       let value, err = null;
       try { value = await op.run(); }
       catch (e) { err = e; }
       running = null;
+      // Serveren har svart (ja eller nei): da er det ikke noe igjen å ta vare på,
+      // heller ikke om brukeren logget ut i mellomtiden.
+      if (op.saved && !(err && isNetworkError(err))) opStore.drop(op.saved);
       if (op._epoch !== epoch) { pump(); return; } // køen ble tømt (utlogging) mens den var i lufta → forkast
       if (err && isNetworkError(err)) {
         // Offline/nett-glipp: behold rekkefølgen (fremst igjen) og prøv senere.
@@ -30751,8 +30733,9 @@
       if (op.key) {
         const dup = queue.find((o) => o.key === op.key);
         if (dup) {
-          if (dup.merge) dup.merge(op);
-          else { dup.run = op.run; dup.onDone = op.onDone; dup.onError = op.onError; }
+          // Siste tilstand vinner, på plassen den første hadde i køen.
+          if (dup.saved) opStore.drop(dup.saved);
+          Object.assign(dup, op);
           return dup;
         }
       }
@@ -30764,8 +30747,11 @@
     // Kontrollert avbrudd: fjerner en operasjon som ennå ikke har startet.
     function cancel(op) {
       const i = queue.indexOf(op);
-      if (i > -1) { queue.splice(i, 1); return true; }
-      return false;
+      if (i < 0) return false;
+      queue.splice(i, 1);
+      if (op.saved) opStore.drop(op.saved);
+      syncStatus.refresh();
+      return true;
     }
     function clear() {
       epoch++; // forkaster også en ev. operasjon som er i lufta akkurat nå
@@ -30786,8 +30772,289 @@
     // i en delings-/lås-skriving.
     function busy() { return !!running || queue.length > 0; }
     window.addEventListener('online', retryNow);
-    return { enqueue, cancel, clear, hasPending, busy, retryNow };
+    // Ligger denne lagrede operasjonen i DENNE fanens kø?
+    function holds(savedId) {
+      return [running, ...queue].some((o) => o && o.saved && o.saved.id === savedId);
+    }
+    return { enqueue, cancel, clear, hasPending, holds, busy, retryNow,
+      waitLimit(n) { waitMaxPolls = n; } }; // testkrok
   })();
+
+  /* ---------------- Operasjonene på enheten (`opStore`) ----------------
+     Hver ventende operasjon har sin egen post, `hk-ops:<konto>:<id>`, til
+     serveren har svart på den — ellers ville en invitasjon eller en lås gjort
+     uten nett forsvunnet når appen ble lukket. Posten sier hvilken FANE som har
+     den i køen. Fanen holder en Web Lock så lenge den lever, og en post uten
+     levende fane tas over av den neste som synker (`adoptShareOps`). */
+  const opStore = (() => {
+    const me = uid();                       // denne innlastingen av siden
+    const prefix = (userId) => 'hk-ops:' + userId + ':';
+    const aliveName = (tab) => 'hk-ops-tab:' + tab;
+    const locks = typeof navigator !== 'undefined' && navigator.locks;
+    if (locks) locks.request(aliveName(me), () => new Promise(() => {})).catch(() => {});
+    let lastAt = 0;
+    const keys = (userId) => Object.keys(localStorage).filter((k) => k.startsWith(prefix(userId)));
+    const write = (e) => {
+      try { setItemMakingRoom(prefix(e.user) + e.id, () => JSON.stringify(e)); }
+      catch (err) { console.error('[huskis] Kunne ikke ta vare på en ventende operasjon på enheten.', err); }
+    };
+    function read(userId) {
+      return keys(userId).map((k) => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } })
+        .filter((e) => e && e.id && e.user === userId && SHARE_OPS[e.kind] && e.args)
+        .sort((a, b) => a.at - b.at);
+    }
+    function put(kind, args) {
+      noteAccountGone();
+      if (!authUser || goneAccount === authUser.id) return null;
+      lastAt = Math.max(Date.now(), lastAt + 1); // rekkefølgen er køens
+      const e = { id: uid(), user: authUser.id, tab: me, at: lastAt, kind, args };
+      write(e);
+      return e;
+    }
+    const drop = (e) => { try { localStorage.removeItem(prefix(e.user) + e.id); } catch (err) { /* ignore */ } };
+    // Serveren KAN ha fått den herfra: et «nei» etter en omstart kan bety at
+    // den alt var utført.
+    function markSent(e) {
+      if (e.sent || navigator.onLine === false) return;
+      e.sent = true;
+      write(e);
+    }
+    const orphan = (e, alive) => (e.tab === me ? !opQueue.holds(e.id) : !alive.has(e.tab));
+    async function claim(userId) {
+      if (!read(userId).some((e) => orphan(e, new Set()))) return [];
+      const take = (alive) => read(userId).filter((e) => orphan(e, alive))
+        .map((e) => { e.tab = me; write(e); return e; });
+      if (!locks) return take(new Set());
+      return locks.request('hk-ops-claim:' + userId, async () => {
+        const { held } = await locks.query();
+        const alive = new Set((held || []).map((l) => l.name));
+        return take({ has: (tab) => alive.has(aliveName(tab)) });
+      });
+    }
+    return { keys, put, drop, markSent, claim };
+  })();
+
+  /* ---------------- Delings-operasjonene ----------------
+     ÉN beskrivelse per slags operasjon, brukt både når brukeren gjør den og når
+     den tas opp igjen etter en omstart. `args` er rene data. Feltene:
+       key(a)      samme nøkkel = samme ting; siste tilstand vinner i køen
+       needs(a)    id-er serveren må kjenne først (`rowKnownToServer`)
+       hold(a)     optimistisk overlay på plass; release(a) tar det bort
+       send(a)     kallet (RPC-navnene står som LITERALER: db-kontrakt-testen
+                   leser dem ut av app.js)
+       done(a, v)  etter et ja, fail(a) ruller tilbake etter et nei
+     En ny operasjon legges til her og med teksten `ops.<kind>` i i18n.js. */
+  const must = async (query) => {
+    const { data, error } = await query;
+    if (error) throw error;
+    return data;
+  };
+  const SHARE_OPS = {
+    lock: {
+      key: (a) => (a.exception ? 'unlock:' : 'lock:') + a.type + ':' + a.id,
+      needs: (a) => [a.id],
+      hold: (a) => (a.exception ? unlockOverrides : lockOverrides).set(a.id, a.want),
+      release: (a) => (a.exception ? unlockOverrides : lockOverrides).delete(a.id),
+      send: (a) => (a.exception
+        ? acli().rpc('set_unlocked', { p_type: a.type, p_id: a.id, p_unlocked: a.want })
+        : acli().rpc('set_locked', { p_type: a.type, p_id: a.id, p_locked: a.want })),
+    },
+    policy: {
+      key: (a) => 'policy:' + a.type + ':' + a.id,
+      needs: (a) => [a.id],
+      hold: (a) => policyOverrides.set(a.id, a.want),
+      release: (a) => policyOverrides.delete(a.id),
+      send: (a) => acli().rpc('set_invite_policy', { p_type: a.type, p_id: a.id, p_policy: a.want }),
+    },
+    // Personlig rekkefølge: rask omrokkering blir én skriving.
+    pos: {
+      key: (a) => 'pos:' + a.id,
+      hold: (a) => posOverrides.set(a.id, a.pos),
+      release: (a) => posOverrides.delete(a.id),
+      send: (a) => acli().from('memberships').update({ pos: a.pos })
+        .eq('user_id', authUser.id).eq(PERSONAL_POS_COL[a.type] || 'group_id', a.id),
+      error: () => tr('sync.orderNotSaved'),
+    },
+    /* Objektet holdes ute av pull-ene, og tas ut av BASEN i samme slengen: sto
+       det igjen der, ville en omstart før `leave_share` landet lest «finnes i
+       basen, ikke lokalt» som en sletting — og slettet det for de andre eierne. */
+    leave: {
+      key: (a) => 'leave:' + a.type + ':' + a.id,
+      hold: (a) => {
+        suppressedRows.add(a.id);
+        removeSharedLocally(a.id);
+        if (!cloudBase) return;
+        cloudBase = withoutSuppressed(cloudBase);
+        if (state._base) { state._base = cloudBase; persistedBaseSig = canonical(cloudBase); }
+      },
+      release: (a) => suppressedRows.delete(a.id),
+      send: (a) => acli().rpc('leave_share', { p_type: a.type, p_id: a.id }),
+    },
+    move: {
+      key: (a) => 'move:' + a.id,
+      needs: (a) => [a.id, a.toUni],
+      hold: (a) => pendingGroupMoves.set(a.id, a),
+      release: (a) => pendingGroupMoves.delete(a.id),
+      send: (a) => acli().rpc('move_group',
+        { p_group: a.id, p_universe: a.toUni, p_cat: a.toCat, p_pos: a.toPos }),
+      done: (a, res) => {
+        // Kryssdomene: serveren laget et NYTT undertre. Bytt id-ene lokalt med
+        // den returnerte mappingen, så den optimistiske visningen glir over uten
+        // flimmer, og gravlegg de gamle (serveren har allerede gjort det).
+        if (res && res.mode === 'copy' && res.mapping) applyIdMapping(res.mapping);
+        cloudBase = null;
+      },
+      fail: (a) => { const g = findGroupAnywhere(a.id); if (g) revertGroupMove(g, a); },
+    },
+    dissolve: {
+      key: (a) => 'dissolve:' + a.id,
+      // Kapittelet og oppskriftene i det må finnes på serveren først — ellers
+      // avviser den («finnes ikke»), eller lar en ny oppskrift stå igjen.
+      needs: (a) => (findRecipeChapter(a.id)
+        ? [a.id, ...chapterMembers(findRecipeChapter(a.id)).map((n) => n.id)] : []),
+      send: (a) => acli().rpc('recipe_chapter_dissolve', { p_folder: a.id, p_ts: a.stamp, p_org: deviceId }),
+      done: (a, rows) => applyRecipeChapterDissolved(a.id, Array.isArray(rows) ? rows : [], a.name),
+      error: (e) => tr(e && e.code === '42501' ? 'recipes.dissolveDenied' : 'recipes.dissolveFailed'),
+    },
+    accept: {
+      hold: (a) => suppressInvite(a.invite, true),
+      release: (a, failed) => suppressInvite(a.invite, false, !failed),
+      send: (a) => acli().rpc('accept_share_invite', { p_invite: a.invite }),
+      done: () => { cloudBase = null; },
+    },
+    decline: {
+      hold: (a) => suppressInvite(a.invite, true),
+      release: (a, failed) => suppressInvite(a.invite, false, !failed),
+      send: (a) => acli().rpc('decline_share_invite', { p_invite: a.invite }),
+    },
+    invite: {
+      needs: (a) => [a.id],
+      send: (a) => acli().rpc('create_share_invite',
+        { p_type: a.type, p_id: a.id, p_email: a.email, p_role: a.role }),
+    },
+    /* Trekk tilbake. Var invitasjonen ikke besvart av serveren da raden ble
+       tegnet, er id-en ukjent — og finnes ikke noen, er det ingenting å trekke. */
+    uninvite: {
+      send: async (a) => {
+        let invite = a.invite;
+        if (!invite) {
+          const info = await must(acli().rpc('get_members', { p_type: a.type, p_id: a.id }));
+          const hit = ((info && info.pendingInvites) || []).find((i) => (i.email || '').toLowerCase() === a.email);
+          if (!hit) return {};
+          invite = hit.id;
+        }
+        return acli().rpc('revoke_share_invite', { p_invite: invite });
+      },
+    },
+    demote: {
+      send: (a) => acli().rpc('set_member_role', { p_type: a.type, p_id: a.id, p_user: a.user, p_role: 'member' }),
+    },
+    kick: {
+      send: (a) => acli().rpc('revoke_share', { p_type: a.type, p_id: a.id, p_user: a.user }),
+    },
+    link: {
+      needs: (a) => [a.id],
+      send: (a) => acli().rpc('recipe_link_create', { p_type: a.type, p_id: a.id }),
+    },
+    unlink: {
+      send: (a) => acli().rpc('recipe_link_revoke', { p_type: a.type, p_id: a.id }),
+    },
+    library: {
+      hold: (a) => { if (a.args.p_share) suppressInvite(a.args.p_share, true); },
+      release: (a, failed) => { if (a.args.p_share) suppressInvite(a.args.p_share, false, !failed); },
+      send: (a) => acli().rpc(a.fn, a.args),
+      done: (a) => { if (a.fn === 'recipe_library_accept') cloudBase = null; },
+      error: (e) => libraryError(e),
+    },
+  };
+
+  /* Gjør en operasjon: optimistisk med én gang, på serveren når køen når fram.
+     `ui` er kallstedets egne reaksjoner (`done`, `fail` i stedet for toasten,
+     `settled` uansett utfall) og gjelder bare så lenge siden lever. */
+  function shareOp(kind, args, ui) {
+    if (demoActive) return null; // simulering — ingen bakgrunnsoperasjoner
+    const target = args.name == null && args.id ? findAnyById(args.id) : null;
+    args = Object.assign({ name: target ? nameOfAny(target.obj) : '' }, args);
+    return opQueue.enqueue(buildShareOp(kind, args, opStore.put(kind, args), ui || {}));
+  }
+  function buildShareOp(kind, args, saved, ui) {
+    const spec = SHARE_OPS[kind];
+    const key = spec.key && spec.key(args);
+    if (spec.hold) spec.hold(args);
+    // En nyere operasjon på det samme eier overlayet — og utfallet.
+    const settle = (failed) => {
+      const newer = !!key && opQueue.hasPending(key);
+      if (!newer && spec.release) spec.release(args, failed);
+      return !newer;
+    };
+    return {
+      key, saved,
+      waitFor: spec.needs && (() => spec.needs(args).every(rowKnownToServer)),
+      run: () => must(spec.send(args)),
+      onDone: (value) => {
+        if (settle() && spec.done) spec.done(args, value);
+        if (ui.done) ui.done(value);
+        if (ui.settled) ui.settled();
+        scheduleCloud(0);
+      },
+      onError: (e) => {
+        if (settle(true) && spec.fail) spec.fail(args);
+        if (ui.fail) ui.fail(e);
+        else showToast(spec.error ? spec.error(e) : friendlyAuthError(e));
+        if (ui.settled) ui.settled();
+        scheduleCloud(0); // server-sannheten gjenoppretter visningen
+      },
+    };
+  }
+
+  /* Ta opp igjen operasjonene en lukket fane (eller forrige oppstart) ikke fikk
+     svar på. En som har ligget lenge, kjøres ikke: verden har gått videre, og en
+     gammel lås skal ikke slå en nyere. Det som ikke blir gjort, meldes. */
+  const SHARE_OP_MAX_AGE_MS = 7 * 864e5;
+  async function adoptShareOps() {
+    const user = authUser.id;
+    let entries = [];
+    try { entries = await opStore.claim(user); }
+    catch (e) { console.error('[huskis] Kunne ikke hente ventende operasjoner.', e); }
+    // Byttet kontoen eller startet demoen imens, tas postene opp i en senere runde.
+    if (!entries.length || demoActive || !authUser || authUser.id !== user) return;
+    entries.forEach((e) => {
+      const op = buildShareOp(e.kind, e.args, e, { fail: () => reportLostOp(e) });
+      if (Date.now() - e.at > SHARE_OP_MAX_AGE_MS) {
+        e.sent = false;
+        opStore.drop(e);
+        op.onError();
+      } else opQueue.enqueue(op);
+    });
+    render();
+    saveLocal();
+  }
+  // Kontoen er på vei ut. Køen og overlayene i minnet tilhørte den; postene på
+  // enheten står til den er tilbake.
+  function resetShareOps() {
+    opQueue.clear();
+    [lockOverrides, unlockOverrides, policyOverrides, posOverrides, pendingGroupMoves,
+      suppressedRows, suppressedInvites].forEach((overlay) => overlay.clear());
+    lostOps = [];
+  }
+  let lostOps = [];
+  function reportLostOp(e) {
+    lostOps.push(e);
+    if (lostOps.length === 1) setTimeout(showLostOps, 300); // samle dem som kommer sammen
+  }
+  function showLostOps() {
+    if (!authUser) { lostOps = []; return; }
+    if (!confirmModalEl.hidden) { setTimeout(showLostOps, 1000); return; } // en annen bekreftelse står åpen
+    const text = (list, key) => (list.length ? tr(key, {
+      what: list.map((e) => tr('ops.' + e.kind, {
+        name: quoted(e.args.name || tr('common.theObject')), who: e.args.who || e.args.email || '',
+      })).join(', '),
+    }) : '');
+    const message = [text(lostOps.filter((e) => !e.sent), 'ops.lost'), text(lostOps.filter((e) => e.sent), 'ops.unsure')]
+      .filter(Boolean).join(' ');
+    lostOps = [];
+    askConfirm({ title: tr('ops.title'), message, notice: true, danger: false });
+  }
 
   /* ---------------- Optimistiske overlays (til operasjonen har landet) ----------------
      applyMyDoc bygger state fra SERVERENS metadata hver synk-runde; uten
@@ -30807,33 +31074,10 @@
      `repaint` males på nytt både med én gang og etter et evt. tilbakerull. */
   function toggleObjLock(type, id, obj, isException, repaint) {
     const field = isException ? '_unlocked' : '_locked';
-    const overrides = isException ? unlockOverrides : lockOverrides;
-    const key = (isException ? 'unlock:' : 'lock:') + type + ':' + id;
     obj[field] = !obj[field];
-    overrides.set(id, obj[field]);
+    shareOp('lock', { type, id, exception: !!isException, want: obj[field] },
+      { fail: (e) => { obj[field] = !obj[field]; showToast(friendlyAuthError(e)); }, settled: repaint });
     if (repaint) repaint();
-    opQueue.enqueue({
-      key,
-      waitFor: () => rowKnownToServer(id),
-      // RPC-navnene står som LITERALER i begge grenene: db-kontrakt-testen
-      // leser `.rpc('…')` ut av app.js for å holde smoke-testen i takt, og et
-      // navn bygget i en variabel ville vært usynlig for den.
-      run: async () => {
-        const want = overrides.has(id) ? overrides.get(id) : obj[field];
-        const res = isException
-          ? await acli().rpc('set_unlocked', { p_type: type, p_id: id, p_unlocked: want })
-          : await acli().rpc('set_locked', { p_type: type, p_id: id, p_locked: want });
-        if (res.error) throw res.error;
-      },
-      onDone: () => { if (!opQueue.hasPending(key)) { overrides.delete(id); scheduleCloud(0); } },
-      onError: (e) => {
-        overrides.delete(id);
-        obj[field] = !obj[field];
-        if (repaint) repaint();
-        showToast(friendlyAuthError(e));
-        scheduleCloud(0);
-      },
-    });
   }
   const posOverrides = new Map();    // id → ønsket PERSONLIG pos (membership-skriving i kø)
   const suppressedRows = new Set();  // id-er fjernet lokalt (leave_share i kø)
@@ -30857,55 +31101,11 @@
      Områdenes rekkefølge på toppnivå og de frie mappenes rekkefølge er
      PERSONLIGE: de ligger på brukerens egen medlemskapsrad og endrer aldri hva
      andre ser. Skrivingen koalesceres i køen (rask omrokkering blir én skriving). */
-  function cloudPersonalPos(type, id, pos) {
-    posOverrides.set(id, pos);
-    const key = 'pos:' + id;
-    const col = PERSONAL_POS_COL[type] || 'group_id';
-    const op = {
-      key,
-      pos,
-      merge: (next) => { op.pos = next.pos; },
-      run: async () => {
-        const client = acli();
-        if (!client || !authUser) return;
-        const { error } = await client.from('memberships').update({ pos: op.pos })
-          .eq('user_id', authUser.id).eq(col, id);
-        if (error) throw error;
-      },
-      onDone: () => {
-        if (!opQueue.hasPending(key)) { posOverrides.delete(id); scheduleCloud(0); }
-      },
-      onError: () => {
-        posOverrides.delete(id);
-        showToast(tr('sync.orderNotSaved'));
-        scheduleCloud(0); // server-sannheten gjenoppretter visningen
-      },
-    };
-    opQueue.enqueue(op);
-  }
-  // Forlat en deling: objektet er allerede fjernet lokalt (optimistisk);
-  // undertrykkes fra pull-ene til leave har landet, så det verken gjenoppstår
-  // lokalt eller (verre) får reconcile til å pushe delete på andres rader.
+  function cloudPersonalPos(type, id, pos) { shareOp('pos', { type, id, pos }); }
+  // Forlat en deling: objektet er allerede fjernet lokalt (optimistisk) og
+  // holdes ute til leave har landet (`SHARE_OPS.leave`).
   function cloudLeave(type, id) {
-    if (demoActive) return; // simulering — ingen bakgrunnsoperasjoner
-    suppressedRows.add(id);
-    const key = 'leave:' + type + ':' + id;
-    if (opQueue.hasPending(key)) return;
-    opQueue.enqueue({
-      key,
-      run: async () => {
-        const client = acli();
-        if (!client || !authUser) return;
-        const { error } = await client.rpc('leave_share', { p_type: type, p_id: id });
-        if (error) throw error;
-      },
-      onDone: () => { suppressedRows.delete(id); scheduleCloud(0); },
-      onError: (e) => {
-        suppressedRows.delete(id);
-        showToast(friendlyAuthError(e));
-        scheduleCloud(0); // objektet kommer tilbake fra serveren hvis vi fortsatt har tilgang
-      },
-    });
+    if (!opQueue.hasPending('leave:' + type + ':' + id)) shareOp('leave', { type, id });
   }
   // Fjern et objekt fra det lokale treet (optimistisk «forlat»).
   function removeSharedLocally(id) {
@@ -31082,6 +31282,13 @@
     pushNoteDrafts();
     if (cloudRunning) { cloudAgain = true; return; }
     cloudRunning = true;
+    // Runden gjelder kontoen og tilstanden den startet med. Byttes en av dem
+    // mens et kall er i lufta, skal svaret ikke flettes inn i det nye.
+    const user = authUser.id;
+    const elsewhere = () => demoActive || !authUser || authUser.id !== user;
+    // Det en lukket fane (eller forrige oppstart) ikke rakk, tas opp igjen FØR
+    // noe flettes: overlayene må stå når serverens svar leses.
+    await adoptShareOps();
     syncStatus.refresh();
     // Nådde HELE runden fram? null = ikke avgjort ennå. Verdikten felles først i
     // `finally`, aldri når pull-en er ferdig: en pull som går gjennom mens hver
@@ -31093,14 +31300,14 @@
       markNoteRowsAtPull();
       const my = await rpcMyDoc();
       reached = true; // pull-en kom fram — skrivingene er ikke prøvd ennå
-      if (!my) return;
+      if (!my || !authUser || authUser.id !== user) return;
       /* Demoen kan ha startet MENS pullen var i lufta. Da peker `state` på
          kulissen, og alt under — fletting, `applyMyDoc`, push — ville lest den
          som brukerens innhold: serverens rader ville dukket opp midt i demoen,
          og fletteren lest brukerens ekte rader som slettet og pushet DELETE.
          Vakten på toppen fanger bare runder som ikke har begynt; denne fanger
          den som allerede var i gang. Runden tas igjen når demoen er ferdig. */
-      if (demoActive) return;
+      if (elsewhere()) return;
       const first = !lastMy;
       lastMy = my;
       if (first) refreshFavoritesModal();   // «Henter …» er ikke sant lenger
@@ -31160,7 +31367,7 @@
               hits.forEach((h) => tombFromServer(h.resource_type, h.resource_id));
               saveLocal();
             }
-            if (demoActive) return; // demoen startet mens oppslaget var i lufta
+            if (elsewhere()) return; // demoen startet mens oppslaget var i lufta
             unknownHistory.clear();
             r = mergeRound();
           } catch (e) {
@@ -31178,7 +31385,7 @@
          det den tapte. Den legges i historikken FØR fletteresultatet tas i bruk
          og skrives; går det ikke, venter runden og prøver igjen. */
       if (r.recipeKeep.length && !(await keepLosingRecipes(r.recipeKeep))) return;
-      if (demoActive) return;
+      if (elsewhere()) return;
       // Bruk fletteresultatet lokalt — men ikke avbryt aktiv redigering/draging,
       // og bare når visningen faktisk endrer seg (ellers tegner hvert poll / hver
       // runde i en push-retry-løkke board-et på nytt → hover-flimmer).
@@ -31203,8 +31410,9 @@
       }
       let allPushed = true;
       if (ops.length) {
-        if (demoActive) return; // siste sjanse før skrivingene forlater klienten
+        if (elsewhere()) return; // siste sjanse før skrivingene forlater klienten
         const { rejected: failed, netFailed } = await pushOps(ops);
+        if (elsewhere()) return;
         if (netFailed) reached = false; // skrivingene kom ikke fram
         // Bekreftelses-pull straks etter push: lastMy/metadata friskes opp, så
         // køede operasjoner som venter på en nypushet rad (rowKnownToServer)
@@ -32443,43 +32651,19 @@
   // Aksept krever INGEN plassering: et område havner i «Mine områder» eller
   // «Områder delt med meg» etter rolle, og en mappe enten inne i området
   // (hvis man er områdemedlem) eller i «Mapper delt med meg».
+  // `quiet`: svaret landet — raden er borte i neste pull, ikke i den vi har.
+  function suppressInvite(id, on, quiet) {
+    if (on) suppressedInvites.add(id); else suppressedInvites.delete(id);
+    if (quiet) return;
+    updateInbox(lastMy);
+    refreshOpenShare();
+  }
+  const inviteArgs = (inv) => ({ invite: inv.id, name: inv.name || '' });
   function acceptInvite(inv) {
-    suppressedInvites.add(inv.id);
-    updateInbox(lastMy);
     showToast(tr(inv.role === 'owner' ? 'invite.ownershipAccepted' : 'invite.shareAccepted'));
-    opQueue.enqueue({
-      run: async () => {
-        const { error } = await acli().rpc('accept_share_invite', { p_invite: inv.id });
-        if (error) throw error;
-      },
-      onDone: () => {
-        suppressedInvites.delete(inv.id);
-        cloudBase = null;
-        scheduleCloud(0);
-      },
-      onError: (e) => {
-        suppressedInvites.delete(inv.id);
-        updateInbox(lastMy); // raden kommer tilbake
-        showToast(friendlyAuthError(e));
-      },
-    });
+    shareOp('accept', inviteArgs(inv));
   }
-  function declineInvite(inv) {
-    suppressedInvites.add(inv.id);
-    updateInbox(lastMy);
-    opQueue.enqueue({
-      run: async () => {
-        const { error } = await acli().rpc('decline_share_invite', { p_invite: inv.id });
-        if (error) throw error;
-      },
-      onDone: () => { suppressedInvites.delete(inv.id); scheduleCloud(0); },
-      onError: (e) => {
-        suppressedInvites.delete(inv.id);
-        updateInbox(lastMy);
-        showToast(friendlyAuthError(e));
-      },
-    });
-  }
+  function declineInvite(inv) { shareOp('decline', inviteArgs(inv)); }
 
   /* ---------------- Del-modal (område/mappe) ----------------
      ÉN visning for alle: medlemslisten er synlig for enhver med tilgang, mens
@@ -32745,22 +32929,11 @@
       const prev = obj._invitePolicy || 'inherit';
       const want = policyCb.checked ? 'allow' : 'deny';
       obj._invitePolicy = want; inviteEffective = policyCb.checked;
-      policyOverrides.set(id, want);
-      const key = 'policy:' + type + ':' + id;
-      opQueue.enqueue({
-        key,
-        waitFor: () => rowKnownToServer(id),
-        run: async () => {
-          const w = policyOverrides.has(id) ? policyOverrides.get(id) : want;
-          const { error } = await acli().rpc('set_invite_policy', { p_type: type, p_id: id, p_policy: w });
-          if (error) throw error;
-        },
-        onDone: () => { if (!opQueue.hasPending(key)) { policyOverrides.delete(id); scheduleCloud(0); } },
-        onError: (e) => {
-          policyOverrides.delete(id);
+      shareOp('policy', { type, id, want }, {
+        fail: (e) => {
           obj._invitePolicy = prev; inviteEffective = prev !== 'deny';
           if (policyCb.isConnected) applyPerm();
-          showToast(friendlyAuthError(e)); scheduleCloud(0);
+          showToast(friendlyAuthError(e));
         },
       });
     });
@@ -32875,17 +33048,12 @@
             okLabel: tr('share.promoteOk'),
           })) return;
           promote.disabled = true; optimisticEdit();
-          opQueue.enqueue({
-            run: async () => {
-              const { error } = await acli().rpc('create_share_invite',
-                { p_type: type, p_id: id, p_email: mbr.email, p_role: 'owner' });
-              if (error) throw error;
-            },
-            onDone: () => {
+          shareOp('invite', { type, id, email: mbr.email, role: 'owner' }, {
+            done: () => {
               showToast(tr('share.promoteSent', { name: personName(mbr) }));
               refreshMembers();
             },
-            onError: (e) => { showToast(friendlyAuthError(e)); refreshMembers(); },
+            fail: (e) => { showToast(friendlyAuthError(e)); refreshMembers(); },
           });
         });
         row.appendChild(promote);
@@ -32902,16 +33070,11 @@
             message: me ? tr('share.stepDownMsg') : tr('share.demoteMsg', { name: personName(mbr) }),
             okLabel: tr(me ? 'share.stepDownOk' : 'share.demote'),
           })) return;
-          opQueue.enqueue({
-            run: async () => {
-              const { error } = await acli().rpc('set_member_role',
-                { p_type: type, p_id: id, p_user: mbr.id, p_role: 'member' });
-              if (error) throw error;
-            },
-            onDone: () => { refreshMembers(); scheduleCloud(0); },
+          shareOp('demote', { type, id, user: mbr.id, who: personName(mbr) }, {
+            done: refreshMembers,
             // libraryError: et eierskap fra et felles kokebokbibliotek kan ikke
             // nedgraderes her — beskjeden sier hvor det tas bort.
-            onError: (e) => { showToast(libraryError(e)); refreshMembers(); },
+            fail: (e) => { showToast(libraryError(e)); refreshMembers(); },
           });
         });
         row.appendChild(demote);
@@ -32929,18 +33092,21 @@
             okLabel: tr('common.remove'),
           })) return;
           row.remove(); optimisticEdit(); // refreshMembers gjenoppretter hvis serveren avviser
-          opQueue.enqueue({
-            run: async () => {
-              const { error } = await acli().rpc('revoke_share', { p_type: type, p_id: id, p_user: mbr.id });
-              if (error) throw error;
-            },
-            onDone: () => { refreshMembers(); scheduleCloud(0); },
-            onError: (e) => { showToast(friendlyAuthError(e)); refreshMembers(); },
+          shareOp('kick', { type, id, user: mbr.id, who: personName(mbr) }, {
+            done: refreshMembers,
+            fail: (e) => { showToast(friendlyAuthError(e)); refreshMembers(); },
           });
         });
         row.appendChild(kick);
       }
       return row;
+    }
+
+    function withdrawInvite(email, invite) {
+      shareOp('uninvite', { type, id, email, invite }, {
+        done: refreshMembers,
+        fail: (e) => { showToast(friendlyAuthError(e)); refreshMembers(); },
+      });
     }
 
     function renderMembers(inf) {
@@ -32979,14 +33145,7 @@
           cancel.className = 'btn btn-small btn-ghost'; cancel.type = 'button'; cancel.textContent = tr('share.withdraw');
           cancel.addEventListener('click', () => {
             row.remove(); optimisticEdit(); // optimistisk
-            opQueue.enqueue({
-              run: async () => {
-                const { error } = await acli().rpc('revoke_share_invite', { p_invite: inv.id });
-                if (error) throw error;
-              },
-              onDone: refreshMembers,
-              onError: (e) => { showToast(friendlyAuthError(e)); refreshMembers(); },
-            });
+            withdrawInvite(inv.email, inv.id);
           });
           row.appendChild(cancel);
         }
@@ -33134,21 +33293,14 @@
       row.append(avatarFor({ email }, false), box, cancel);
       optimisticRows.add(row);
       membersWrap.appendChild(row);
-      const op = opQueue.enqueue({
-        waitFor: () => rowKnownToServer(id), // et nyopprettet objekt må først være pushet
-        run: async () => {
-          const { data, error } = await acli().rpc('create_share_invite',
-            { p_type: type, p_id: id, p_email: email, p_role: role });
-          if (error) throw error;
-          return data;
-        },
-        onDone: () => {
+      const op = shareOp('invite', { type, id, email, role }, {
+        done: () => {
           optimisticRows.delete(row);
           msg.textContent = tr('share.inviteSent', { email: email }); msg.classList.add('ok'); msg.hidden = false;
           sentEmail = email;
           refreshMembers();
         },
-        onError: (e) => {
+        fail: (e) => {
           optimisticRows.delete(row);
           row.remove(); optimisticEdit();
           sentEmail = null;
@@ -33158,17 +33310,7 @@
       cancel.addEventListener('click', () => {
         optimisticRows.delete(row);
         row.remove(); optimisticEdit();
-        if (opQueue.cancel(op)) return;
-        opQueue.enqueue({
-          run: async () => {
-            const inv = op.value;
-            if (!inv || !inv.id) return; // opprettelsen feilet → ingenting å trekke tilbake
-            const { error } = await acli().rpc('revoke_share_invite', { p_invite: inv.id });
-            if (error) throw error;
-          },
-          onDone: refreshMembers,
-          onError: (e) => { showToast(friendlyAuthError(e)); refreshMembers(); },
-        });
+        if (!opQueue.cancel(op)) withdrawInvite(email);
       });
     });
 
@@ -33207,15 +33349,7 @@
     return friendlyAuthError(e);
   }
   function libraryRpc(fn, args, onDone, onError) {
-    opQueue.enqueue({
-      run: async () => {
-        const { data, error } = await acli().rpc(fn, args);
-        if (error) throw error;
-        return data;
-      },
-      onDone: (v) => { if (onDone) onDone(v); },
-      onError: (e) => { if (onError) onError(e); else showToast(libraryError(e)); scheduleCloud(0); },
-    });
+    shareOp('library', { fn, args }, { done: onDone, fail: onError });
   }
   // Invitasjonen er endret eller trukket tilbake siden den ble vist.
   function libraryChanged(e) {
@@ -33235,30 +33369,21 @@
       danger: false,
     });
     if (!ok) return;
-    suppressedInvites.add(s.id);
-    updateInbox(lastMy); refreshOpenShare();
     libraryRpc('recipe_library_accept', { p_share: s.id, p_mutual: mutual },
       () => {
-        suppressedInvites.delete(s.id);
         showToast(tr(mutual ? 'library.acceptedMutual' : 'library.accepted', { name }));
-        cloudBase = null; scheduleCloud(0);
       },
-      (e) => libraryFailed(s, e));
+      libraryFailed);
   }
   // Et avvist svar: raden kommer tilbake, og er invitasjonen endret, hentes
   // den nye med en gang i stedet for ved neste synk-runde.
-  function libraryFailed(s, e) {
-    suppressedInvites.delete(s.id);
-    updateInbox(lastMy); refreshOpenShare();
+  function libraryFailed(e) {
     showToast(libraryError(e));
-    if (libraryChanged(e)) { cloudBase = null; scheduleCloud(0); }
+    if (libraryChanged(e)) cloudBase = null;
   }
   function declineLibraryInvite(s) {
-    suppressedInvites.add(s.id);
-    updateInbox(lastMy); refreshOpenShare();
     libraryRpc('recipe_library_decline', { p_share: s.id },
-      () => { suppressedInvites.delete(s.id); scheduleCloud(0); },
-      (e) => libraryFailed(s, e));
+      null, libraryFailed);
   }
   // Avslutt (eller trekk tilbake / forlat) — med en bekreftelse som sier hva
   // som forsvinner, og at ingen oppskrifter slettes.
@@ -33275,15 +33400,11 @@
         okLabel: tr('library.endOk'),
       })) return;
     }
-    suppressedInvites.add(s.id);
-    updateInbox(lastMy); refreshOpenShare();
     libraryRpc('recipe_library_end', { p_share: s.id },
       () => {
-        suppressedInvites.delete(s.id);
         if (!pending) showToast(tr('library.ended'));
-        scheduleCloud(0);
       },
-      (e) => libraryFailed(s, e));
+      libraryFailed);
   }
 
   function openLibraryShare(backTo) {
@@ -33465,18 +33586,24 @@
       b.addEventListener('click', fn);
       return b;
     };
-    const call = (rpc, then) => {
+    const call = (kind, then) => {
       if (busy) return;
       busy = true; paint();
+      const ui = {
+        done: (data) => { busy = false; then(data); paint(); },
+        fail: (e) => { busy = false; paint(); showToast(friendlyAuthError(e)); },
+      };
+      if (kind) { shareOp(kind, { type, id }, ui); return; }
+      // Ren lesing: ingenting å ta vare på over en omstart.
       opQueue.enqueue({
         waitFor: () => rowKnownToServer(id), // et nytt objekt må først være pushet
         run: async () => {
-          const { data, error } = await acli().rpc(rpc, { p_type: type, p_id: id });
+          const { data, error } = await acli().rpc('recipe_link_get', { p_type: type, p_id: id });
           if (error) throw error;
           return data;
         },
-        onDone: (data) => { busy = false; then(data); paint(); },
-        onError: (e) => { busy = false; paint(); showToast(friendlyAuthError(e)); },
+        onDone: ui.done,
+        onError: ui.fail,
       });
     };
     function paint() {
@@ -33484,7 +33611,7 @@
       if (!loaded) return;
       if (!token) {
         row.appendChild(btn(tr('recipes.publicLinkCreate'), 'btn-solid btn-green',
-          () => call('recipe_link_create', (t) => { token = t || null; scheduleCloud(0); })));
+          () => call('link', (t) => { token = t || null; })));
       } else {
         const url = document.createElement('input');
         url.className = 'field share-public-url'; url.readOnly = true;
@@ -33502,7 +33629,7 @@
               message: tr('recipes.publicLinkRevokeMsg'),
               okLabel: tr('recipes.publicLinkRevoke'),
             })) return;
-            call('recipe_link_revoke', () => { token = null; scheduleCloud(0); showToast(tr('recipes.publicLinkRevoked')); });
+            call('unlink', () => { token = null; showToast(tr('recipes.publicLinkRevoked')); });
           }));
       }
       row.querySelectorAll('button').forEach((b) => { b.disabled = busy; });
@@ -33512,7 +33639,7 @@
       sync(caps) {
         el.hidden = !caps.manageMembers;
         if (el.hidden || loaded || busy) return;
-        call('recipe_link_get', (t) => { token = t || null; loaded = true; });
+        call(null, (t) => { token = t || null; loaded = true; });
       },
     };
   }
@@ -33709,12 +33836,7 @@
     resetDevices();
     devicesOpen = false;
     sessionTouchedAt = 0;
-    // Køede operasjoner tilhører den utloggede sesjonen — dropp dem (de ville
-    // uansett blitt avvist uten sesjon) og nullstill de optimistiske overlayene.
-    opQueue.clear();
-    lockOverrides.clear(); unlockOverrides.clear(); policyOverrides.clear();
-    posOverrides.clear(); pendingGroupMoves.clear(); suppressedRows.clear();
-    suppressedInvites.clear();
+    resetShareOps();
     // Skrivefeilene gjaldt den utloggede sesjonen — la en ny sesjon melde fra
     // på nytt hvis databasen fortsatt henger etter. Avvisnings-tellerne er
     // per rad, og en ny konto kan ha helt andre rettigheter på samme rad, så de
@@ -34213,7 +34335,10 @@
         // Samskrivingen tømmes fra minnet: køen ligger i den forriges egen post.
         if (authUser) {
           flushEditors(); closeNoteLive(); clearNoteCollabStore();
-          resetTourState(); flushCacheWrite(); handOffUnsynced();
+          try { resetTourState(); } catch (e) { console.error('[huskis] Kunne ikke avslutte demonstrasjonen.', e); }
+          flushCacheWrite(); handOffUnsynced();
+          resetShareOps();
+          lastMy = null;
         }
         authUser = { id: user.id, email: user.email, meta: user.user_metadata || {} };
         cloudStart();
@@ -35543,7 +35668,8 @@
     // Oppskriftene (docs/oppskrifter.md) — oppsett og inspeksjon i testene.
     openRecipesNav, closeRecipesNav, openRecipe, closeRecipe, setRecipeEditing, flushRecipeSave,
     addRecipeBook, addRecipeChapter, addRecipe, setRecipePlace, dissolveRecipeChapter, recipePublicUrl,
-    deleteRecipeObject, findRecipe, findRecipeChapter, recipesIn,
+    deleteRecipeObject, shareOp, askConfirm, stampContent, toggleObjLock, commitGroupMove, cloudLeave, removeSharedLocally, opQueue,
+    findRecipe, findRecipeChapter, recipesIn,
     get recipeOpenId() { return recipeOpenId; },
     addNoteProject, addNoteFolder, addNote,
     setActiveProject, setActiveNoteFolder,

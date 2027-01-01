@@ -1,0 +1,254 @@
+/*
+  Nettlesertest for OPERASJONSKØEN over en omstart og for utloggings-
+  bekreftelsen (mot mock-backend, ?mock=1). docs/accounts.md,
+  «Bakgrunns-operasjonskøen».
+
+  Verifiserer:
+    1. Lås, invitasjon og mappeflytting gjort UTEN NETT og etterfulgt av en
+       omlasting, blir utført når nettet er der igjen — i rekkefølge, én gang.
+    2. Regresjon: «Forlat» uten nett + omlasting sletter ALDRI innholdet for de
+       andre eierne. Tilgangen min blir borte, radene deres står.
+    3. Det som ikke lot seg gjøre etter omstarten, meldes tydelig, og for en
+       gammel operasjon (over fristen) også uten at den kjøres.
+    4. Operasjonene overlever en utlogging, tilhører kontoen sin og kjøres ikke
+       under en annen.
+    5. To faner: en levende fanes operasjoner kjøres ikke av naboen; en lukket
+       fanes operasjoner overtas.
+    6. Å være uten nett lenge ruller ikke tilbake en operasjon på et nytt objekt.
+    8. Direkte kontobytte: den forriges operasjoner og en pull som er i lufta,
+       følger ikke med til den nye kontoen.
+    7. «Logg ut» sier fra når noe venter, og bare da.
+
+  Kjør:
+    python3 -m http.server 8000
+    NODE_PATH=$(npm root -g) node tests/op-queue.test.js
+*/
+const { chromium } = require(require('path').join(process.env.NODE_PATH || require('child_process').execSync('npm root -g').toString().trim(), 'playwright'));
+const BASE = process.env.HUSKIS_URL || 'http://localhost:8000';
+
+let passed = 0, failed = 0;
+function check(name, cond, evidence) {
+  if (cond) { passed++; console.log('PASS —', name); return; }
+  failed++;
+  console.log('FAIL —', name, evidence === undefined ? '' : '→ ' + JSON.stringify(evidence));
+}
+const id = (n) => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
+const ME = id(1), KARI = id(2);
+const [U1, U2, UK, G1, GK, L1, LK, I1, IK] = [11, 12, 13, 21, 23, 31, 33, 41, 43].map(id);
+
+function buildDB() {
+  const base = (extra) => Object.assign({ trashed: false, locked: false, unlocked: false,
+    invite_policy: 'inherit', ts: 1, org: 'a', pos: 0, pos_ts: 0, pos_org: '' }, extra);
+  const person = (pid, email) => ({ id: pid, email, display_name: email.split('@')[0], user_metadata: {} });
+  const member = (user_id, universe_id, role) => ({ id: id(900 + Number(universe_id.slice(-2)) * 2 + (user_id === ME ? 1 : 0)),
+    user_id, role, universe_id, group_id: null, pos: 0 });
+  return {
+    profiles: [person(ME, 'me@x.no'), person(KARI, 'kari@x.no')],
+    universes: [base({ id: U1, owner_id: ME, name: 'Hjemme' }), base({ id: U2, owner_id: ME, name: 'Jobb', pos: 1 }),
+      base({ id: UK, owner_id: KARI, name: 'Felles', pos: 2 })],
+    groups: [base({ id: G1, owner_id: ME, universe_id: U1, name: 'Mat' }),
+      base({ id: GK, owner_id: KARI, universe_id: UK, name: 'Karis mappe' })],
+    cards: [base({ id: L1, owner_id: ME, group_id: G1, title: 'Handle', k: true, p: true, lab_ts: 0, lab_org: '' }),
+      base({ id: LK, owner_id: KARI, group_id: GK, title: 'Karis liste', k: true, p: true, lab_ts: 0, lab_org: '' })],
+    items: [base({ id: I1, owner_id: ME, card_id: L1, text: 'Melk' }),
+      base({ id: IK, owner_id: KARI, card_id: LK, text: 'Karis punkt' })],
+    memberships: [member(ME, U1, 'owner'), member(ME, U2, 'owner'), member(KARI, UK, 'owner'), member(ME, UK, 'owner')],
+    share_invites: [], tombstones: [],
+  };
+}
+
+const inn = (p, uid, email) => p.evaluate(({ uid, email }) => {
+  sessionStorage.setItem('hk-mock-session', JSON.stringify({ id: uid, email,
+    user_metadata: { onboarding: { v: 99, status: 'done' } } }));
+}, { uid, email });
+const klar = (p) => p.waitForFunction(() => window.__huskis && __huskis.authUser && __huskis.lastMy, null, { polling: 50, timeout: 15000 });
+async function start(p) {
+  await p.goto(BASE + '/?mock=1');
+  await p.evaluate((db) => { localStorage.clear(); localStorage.setItem('hk-mock-db', JSON.stringify(db)); }, buildDB());
+  await inn(p, ME, 'me@x.no');
+  await p.goto(BASE + '/?mock=1');
+  await klar(p);
+  await p.evaluate(() => __huskis.tour && __huskis.tour.skipAll());
+  await p.waitForFunction(() => __huskis.syncStatus.snapshot().state === 'saved', null, { polling: 50, timeout: 10000 });
+}
+const db = (p) => p.evaluate(() => JSON.parse(localStorage.getItem('hk-mock-db')));
+const uten = (p) => p.evaluate(() => HK_MOCK.setOffline(true));
+async function omlast(p) { await p.reload(); await klar(p); }
+// Vent til køen er tom og alt er lagret.
+const ro = (p) => p.waitForFunction(() => __huskis.syncStatus.snapshot().state === 'saved', null, { polling: 100, timeout: 15000 })
+  .then(() => p.evaluate(() => __huskis.cloudCycle()));
+const poster = (p, uid) => p.evaluate((uid) => Object.keys(localStorage).filter((k) => k.startsWith('hk-ops:' + uid)).length, uid);
+const melding = (p) => p.evaluate(() => (document.getElementById('confirm-modal').hidden ? null
+  : document.getElementById('confirm-msg').textContent));
+
+async function kjor() {
+  const b = await chromium.launch();
+  const ctx = await b.newContext({ viewport: { width: 1200, height: 900 } });
+  const p = await ctx.newPage();
+  const errs = [];
+  p.on('pageerror', (e) => errs.push(e.message));
+  let d;
+
+  /* 1 */
+  await start(p); await uten(p);
+  await p.evaluate(({ U1, U2, G1 }) => {
+    const H = window.__huskis;
+    const u = H.state.universes.find((x) => x.id === U1);
+    H.shareOp('invite', { type: 'universe', id: U1, email: 'kari@x.no', role: 'member' });
+    H.toggleObjLock('universe', U1, u, false);
+    H.toggleObjLock('universe', U1, u, false);
+    H.toggleObjLock('universe', U1, u, false);
+    const g = u.groups.find((x) => x.id === G1);
+    u.groups.splice(u.groups.indexOf(g), 1);
+    const to = H.state.universes.find((x) => x.id === U2);
+    g.uni = U2; g._parent = to; to.groups.push(g);
+    H.commitGroupMove(g, U1, U2, null, 1);
+    H.render(); H.save();
+  }, { U1, U2, G1 });
+  await p.waitForTimeout(300);
+  check('1: tre operasjoner (låsen slått sammen) ligger på enheten', await poster(p, ME) === 3, await poster(p, ME));
+  await omlast(p); await ro(p);
+  d = await db(p);
+  check('1: låsen er utført med sluttilstanden', d.universes.find((u) => u.id === U1).locked === true);
+  check('1: invitasjonen er sendt, én gang', d.share_invites.length === 1 && d.share_invites[0].invitee_email === 'kari@x.no', d.share_invites);
+  check('1: mappen er flyttet', d.groups.find((g) => g.id === G1).universe_id === U2);
+  check('1: … også i visningen', await p.evaluate(({ U2, G1 }) => __huskis.state.universes.find((u) => u.id === U2).groups.some((g) => g.id === G1), { U2, G1 }));
+  check('1: ingenting ligger igjen, og ingen feilmelding', await poster(p, ME) === 0 && await melding(p) === null, await melding(p));
+
+  /* 2 */
+  await start(p); await uten(p);
+  await p.evaluate((UK) => {
+    __huskis.removeSharedLocally(UK); __huskis.cloudLeave('universe', UK);
+    __huskis.render(); __huskis.save();
+  }, UK);
+  await p.waitForTimeout(300);
+  await omlast(p); await ro(p); await ro(p);
+  d = await db(p);
+  check('2: eierens område, mappe, liste og punkt står', d.universes.some((u) => u.id === UK) && d.groups.some((g) => g.id === GK)
+    && d.cards.some((c) => c.id === LK) && d.items.some((i) => i.id === IK),
+  [d.universes.length, d.groups.length, d.cards.length, d.items.length]);
+  check('2: jeg har forlatt det', !d.memberships.some((m) => m.user_id === ME && m.universe_id === UK));
+  check('2: og det er ikke i visningen', await p.evaluate((UK) => !__huskis.state.universes.some((u) => u.id === UK), UK));
+
+  /* 3 */
+  await start(p); await uten(p);
+  await p.evaluate(({ U1, UK }) => {
+    const H = window.__huskis;
+    H.toggleObjLock('universe', U1, H.state.universes.find((x) => x.id === U1), false);
+    H.toggleObjLock('universe', UK, H.state.universes.find((x) => x.id === UK), false);
+  }, { U1, UK });
+  await p.evaluate(({ ME, UK, U1 }) => {
+    const db = JSON.parse(localStorage.getItem('hk-mock-db'));
+    db.memberships = db.memberships.filter((m) => !(m.user_id === ME && m.universe_id === UK));
+    localStorage.setItem('hk-mock-db', JSON.stringify(db));
+    Object.keys(localStorage).filter((k) => k.startsWith('hk-ops:')).forEach((k) => {
+      const e = JSON.parse(localStorage.getItem(k));
+      if (e.args.id === U1) { e.at -= 30 * 864e5; localStorage.setItem(k, JSON.stringify(e)); }
+    });
+  }, { ME, UK, U1 });
+  await p.reload(); await klar(p);
+  await p.waitForFunction(() => !document.getElementById('confirm-modal').hidden, null, { polling: 100, timeout: 10000 });
+  let m = await melding(p);
+  check('3: den gamle operasjonen meldes og kjøres ikke', /Hjemme/.test(m) && !(await db(p)).universes.find((u) => u.id === U1).locked, m);
+  check('3: meldingen har bare én knapp', await p.locator('#confirm-modal button:visible').count() === 1);
+  await p.click('#confirm-ok');
+  await p.evaluate(() => __huskis.opQueue.waitLimit(2));
+  await p.waitForFunction(() => /Felles/.test(document.getElementById('confirm-msg').textContent)
+    && !document.getElementById('confirm-modal').hidden, null, { polling: 100, timeout: 10000 }).catch(() => {});
+  m = await melding(p);
+  check('3: det serveren ikke lenger lar meg gjøre, meldes også', /Felles/.test(m), m);
+  await p.click('#confirm-ok');
+  check('3: ingenting ligger igjen', await poster(p, ME) === 0);
+  check('3: knappene er tilbake i neste bekreftelse', await p.evaluate(async () => {
+    const s = __huskis.askConfirm({ title: 'x' }); const v = !document.getElementById('confirm-cancel').hidden;
+    document.getElementById('confirm-cancel').click(); await s; return v;
+  }));
+
+  /* 4 */
+  await start(p); await uten(p);
+  await p.evaluate((U1) => { const H = window.__huskis; H.toggleObjLock('universe', U1, H.state.universes.find((x) => x.id === U1), false); }, U1);
+  await p.evaluate(() => __huskis.logout());
+  check('4: operasjonen ligger på enheten etter utlogging', await poster(p, ME) === 1);
+  await inn(p, KARI, 'kari@x.no'); await omlast(p); await ro(p);
+  check('4: en annen konto kjører den ikke', !(await db(p)).universes.find((u) => u.id === U1).locked && await poster(p, ME) === 1);
+  await inn(p, ME, 'me@x.no'); await omlast(p); await ro(p);
+  check('4: … men den utføres når kontoen er tilbake', (await db(p)).universes.find((u) => u.id === U1).locked === true && await poster(p, ME) === 0);
+
+  /* 5 */
+  await start(p);
+  const q = await ctx.newPage();
+  q.on('pageerror', (e) => errs.push('q: ' + e.message));
+  await q.goto(BASE + '/?mock=1'); await inn(q, ME, 'me@x.no'); await omlast(q);
+  await uten(q);
+  await q.evaluate((U1) => { const H = window.__huskis; H.toggleObjLock('universe', U1, H.state.universes.find((x) => x.id === U1), false); }, U1);
+  await p.evaluate(async () => { await __huskis.cloudCycle(); await __huskis.cloudCycle(); });
+  await p.waitForTimeout(500);
+  check('5: en levende fanes operasjon får stå', !(await db(p)).universes.find((u) => u.id === U1).locked && await poster(p, ME) === 1);
+  await q.close();
+  await p.waitForTimeout(300);
+  await p.evaluate(async () => { await __huskis.cloudCycle(); });
+  await ro(p);
+  check('5: en lukket fanes operasjon overtas', (await db(p)).universes.find((u) => u.id === U1).locked === true && await poster(p, ME) === 0);
+
+  /* 6 */
+  await start(p);
+  await uten(p);
+  await p.waitForFunction(() => { __huskis.cloudCycle(); return __huskis.syncStatus.snapshot().offline; }, null, { polling: 300 });
+  await p.evaluate(() => {
+    const H = window.__huskis;
+    const u = H.addUniverse ? H.addUniverse() : null;
+    window.__ny = (u || H.state.universes[H.state.universes.length - 1]).id;
+    H.opQueue.waitLimit(3);
+    H.shareOp('invite', { type: 'universe', id: window.__ny, email: 'kari@x.no', role: 'member' });
+  });
+  await p.waitForTimeout(2500);
+  check('6: venter fortsatt etter fristen, for nettet er borte', await poster(p, ME) === 1);
+  await p.evaluate(() => { HK_MOCK.setOffline(false); window.dispatchEvent(new Event('online')); });
+  await ro(p);
+  check('6: invitasjonen til det nye området er sendt', await p.evaluate(() =>
+    JSON.parse(localStorage.getItem('hk-mock-db')).share_invites.some((i) => i.universe_id === window.__ny)));
+
+  /* 7 */
+  await start(p);
+  const utTekst = async () => { await p.evaluate(() => document.getElementById('logout-btn').click()); await p.waitForTimeout(100); return melding(p); };
+  m = await utTekst();
+  check('7: alt lagret — ingen advarsel', /beholdes på kontoen/.test(m), m);
+  await p.click('#confirm-cancel');
+  await uten(p);
+  await p.evaluate((L1) => { const H = window.__huskis; const c = H.state.universes.flatMap((u) => u.groups).flatMap((g) => g.cards).find((x) => x.id === L1); c.title = 'Endret'; H.stampContent(c); H.save(); }, L1);
+  m = await utTekst();
+  check('7: noe venter — det sies fra', /ikke lagret på kontoen/.test(m) && /denne enheten/.test(m), m);
+  check('7: «Logg ut likevel»', await p.textContent('#confirm-ok') === 'Logg ut likevel');
+  await p.click('#confirm-cancel');
+  check('7: avbryt beholder innloggingen', await p.evaluate(() => !!__huskis.authUser));
+  await p.evaluate(() => { HK_MOCK.setOffline(false); });
+  await ro(p);
+  m = await utTekst();
+  check('7: … og ikke lenger når det er lagret', /beholdes på kontoen/.test(m), m);
+
+  /* 8 */
+  await start(p);
+  await p.evaluate(async (U1) => {
+    const H = window.__huskis;
+    await HK_MOCK._edit((db) => { db.otp = { 'kari@x.no': { code: '123456', expires: Date.now() + 60000 } }; });
+    HK_MOCK.failRpc('set_locked', '08006', 1, 'Failed to fetch');
+    H.toggleObjLock('universe', U1, H.state.universes.find((x) => x.id === U1), false);
+    HK_MOCK.holdRpc('get_my_doc');
+    H.cloudCycle();
+    await new Promise((r) => setTimeout(r, 50));
+    await H.client.auth.verifyOtp({ email: 'kari@x.no', token: '123456', type: 'email' });
+  }, U1);
+  await p.waitForFunction((k) => __huskis.authUser.id === k, KARI);
+  await p.evaluate(() => HK_MOCK.releaseRpc('get_my_doc'));
+  await p.evaluate(() => { __huskis.tour.skipAll(); __huskis.cloudCycle(); });
+  await ro(p);
+  check('8: den nye kontoen ser bare sitt eget', await p.evaluate(() => __huskis.state.universes.map((u) => u.name).join()) === 'Felles',
+    await p.evaluate(() => __huskis.state.universes.map((u) => u.name)));
+  check('8: den forriges operasjon venter på kontoen sin', await poster(p, ME) === 1 && !(await db(p)).universes.find((u) => u.id === U1).locked, await poster(p, ME));
+
+  check('ingen JS-feil', errs.length === 0, errs.slice(0, 3));
+  await b.close();
+  console.log('\n==== ' + passed + '/' + (passed + failed) + ' PASS ====');
+  process.exit(failed ? 1 : 0);
+}
+kjor().catch((e) => { console.error(e); process.exit(1); });
