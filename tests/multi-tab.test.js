@@ -52,7 +52,8 @@
    22. En rad for et notat den andre fanen ennå ikke kjenner, ryddes ikke bort
        av et eldre svar fra serveren.
    23. Rett fra en konto til en annen: den forriges notatkøer blir liggende i
-       dens egen post, og sendes ikke av den nye.
+       dens egen post, og sendes ikke av den nye. En annen fane som fortsatt er
+       på kontoen, leverer utkastet (23b).
    24. Kolliderer to faner i den felles notatkøen, ligger raden i den lukkede
        fanens egen post og leveres likevel.
    25. Et utkast fra en fane som lever, sendes ikke av naboen. Er fanen borte,
@@ -814,6 +815,28 @@ let browser;
     check('23: den nye kontoen har ingenting fra den forrige', !s.ops && !s.økt && !s.utkast && !s.sendt && !s.b.length, s);
     check('23: … og den forriges køer ligger i dens egen post',
       await queue(page) > 0 && await queue(page, 'hk-note-draft') === 1, [await queue(page), await queue(page, 'hk-note-draft')]);
+    await ctx.close();
+  });
+
+  parts.push(async () => { // 23b)
+    // Fanen som skrev utkastet, går over til en annen konto, men lukkes ikke.
+    const db = fullDB();
+    db.profiles.push({ id: 'uB', email: 'b@x.no', display_name: 'Bo', user_metadata: SESSION.user_metadata });
+    const { ctx, one, two } = await pair(db);
+    await one.evaluate((n) => window.__huskis.queueNoteDraft(n,
+      { title: 'forlatt', doc: { v: 1, blocks: [{ t: 'p', c: [{ s: 'x' }] }] } }), N1);
+    await one.evaluate(async () => {
+      window.HK_MOCK.setOffline(false);
+      // Byttet gjelder bare denne fanen.
+      const c = window.__huskis.client;
+      await c.auth.signInWithOtp({ email: 'b@x.no' });
+      await c.auth.verifyOtp({ email: 'b@x.no', token: window.HK_MOCK.otp('b@x.no'), type: 'email' });
+    });
+    await one.waitForFunction(() => window.__huskis.authUser && window.__huskis.authUser.id === 'uB', null, { timeout: 15000, polling: 100 });
+    const fortsatt = await two.evaluate(() => window.__huskis.authUser.id);
+    await two.evaluate(async () => { window.HK_MOCK.setOffline(false); await window.__huskis.pushNoteDrafts(); });
+    const titler = await two.evaluate(() => JSON.parse(localStorage.getItem('hk-mock-db')).note_versions.map((v) => v.title));
+    check('23b: utkastet til en fane som har byttet konto, leveres av naboen', fortsatt === 'uMe' && titler.includes('forlatt'), { fortsatt, titler });
     await ctx.close();
   });
 

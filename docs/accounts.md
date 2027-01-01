@@ -611,8 +611,8 @@ skriving, og fanen legger bare til og fjerner enkeltrader (`mergeNoteQueue`).
   andres rad. Raden står i minnet til fanen som lagde den, og den legges i en
   egen post på vei ut (`leaveNoteRows`), så den kommer fram likevel.
 - Et utkast tilhører fanen som skrev det så lenge den lever: får den svar fra
-  serveren, havner teksten i notatet og ikke i historikken. Er fanen borte,
-  sender en annen det.
+  serveren, havner teksten i notatet og ikke i historikken. Er fanen borte
+  eller gått ut av kontoen, sender en annen det.
 - Havner teksten i historikken, får brukeren beskjed neste gang notatet åpnes, med
   en vei dit. Nekter serveren å ta imot en rad, sies det fra med en gang at
   teksten ikke ble lagret (`tellNoteTextLost`); klientens egen antakelse om

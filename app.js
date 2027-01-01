@@ -21732,8 +21732,18 @@
      fjern-utlogging skal ikke kunne bli et datatap — samme konto får dem igjen
      ved neste innlogging (`cloudStart`), og radene bærer sine egne id-er, så det
      som alt hadde nådd fram ikke legges inn to ganger. Kontosletting fjerner dem
-     (`forgetAccount`). */
+     (`forgetAccount`).
+
+     Fanen lever videre uten kontoen. Utkastene slippes derfor fri, ellers ville
+     en annen fane på kontoen ventet på at denne skulle lukkes. */
   function clearNoteCollabStore() {
+    if (authUser && goneAccount !== authUser.id) {
+      loadNoteDrafts();
+      const mine = noteDrafts.filter((d) => d.tab === thisTab.id);
+      mine.forEach((d) => { d.tab = ''; });
+      // Direkte: `saveNoteDrafts` leser posten på nytt, og da vinner den gamle eieren.
+      if (mine.length) writeJsonStore(noteDraftKey(), noteDrafts);
+    }
     noteOps = []; noteOpsBlocked = false; noteOpsUnsaved = false; noteDrafts = []; noteDraftsUnsaved = false;
     noteRowsOwn = new Set(); noteRowsSettled = new Set(); noteRowsAtPull = new Set();
     clearTimeout(noteOpsTimer); noteOpsTimer = null;
