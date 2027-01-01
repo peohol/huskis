@@ -239,7 +239,14 @@ async function nederst(y, mål) {
     for (let n = 0; n < 8; n++) await G.touchMove(p, s.x + (n % 3) * 3, y - (n % 2) * 4);   // en hånd skjelver
     const rullet = await p.evaluate(() => document.scrollingElement.scrollTop), ventet = await på();
     if (videre) await G.travel(p, { x: s.x + 25, y }, true);
-    const flyttet = await på(), vist = videre ? '' : await hull(p, '#board');
+    // Skjelvingen kan ta fingeren over kanten av lista, og da flytter hullet seg.
+    let vist = '', ro = 0;
+    while (!videre && ro < 10) {
+      const nå = await hull(p, '#board');
+      ro = nå === vist ? ro + 1 : 0; vist = nå;
+      await p.waitForTimeout(50);
+    }
+    const flyttet = await på();
     await G.drop(p, undefined, true);
     await p.waitForTimeout(400);
     const endte = await p.evaluate(() => {

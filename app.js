@@ -8025,18 +8025,18 @@
     const b = activeRowBoard();
     if (drag.kind !== 'item' || !drag.el || !b) return;
     dndSyncIntent(b.manager.dragOperation);
+    // Hullet legges tilbake FØR det måles: den siste runden kan ha gjort lista
+    // høyere, og da lå fingeren plutselig i en liste den sto utenfor.
+    const sett = dndVist && dndVist.cont.isConnected
+      && (!dndVist.neste || dndVist.neste.parentNode === dndVist.cont) ? dndVist : null;
+    if (sett && sett.neste) sett.cont.insertBefore(drag.el, sett.neste);
+    else if (sett) appendToItemsEnd(sett.cont, drag.el);
     const over = dragOverCard();
     dndPeekPending = dndPeekTarget(over);
     const cont = dndPickRowContainer(over);
-    const sett = !dndPeekPending && dndVist;
     // Uten noen liste under fingeren, og uten «ny liste», er hullet det eneste svaret.
-    const gjelder = sett && (sett.cont === cont || !over || (dndRuller && over.contains(sett.cont)));
-    if (gjelder && sett.cont.isConnected
-      && (!sett.neste || sett.neste.parentNode === sett.cont)) {
-      if (sett.neste) sett.cont.insertBefore(drag.el, sett.neste);
-      else appendToItemsEnd(sett.cont, drag.el);
-      return;
-    }
+    if (sett && !dndPeekPending
+      && (sett.cont === cont || !over || (dndRuller && over.contains(sett.cont)))) return;
     if (dndPeekPending || !cont || cont === drag.el.parentNode || dndInCollapsedTarget(cont)) return;
     if (!b.registry.accepts(drag.el, cont)) return;
     Smett.insertByPoint(drag.el, cont, b.opts.itemSelector, 'y', { x: drag.lastX, y: drag.lastY });
