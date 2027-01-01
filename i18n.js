@@ -231,6 +231,8 @@
        du skrev er ikke borte — det ligger i historikken. */
     'notes.textLost': ['Det siste du skrev i {name}, ble ikke lagret. Enten er det slettet, eller så kan du ikke lenger redigere det.',
                        'The last thing you wrote in {name} was not saved. Either it has been deleted, or you can no longer edit it.'],
+    'notes.textLostMany': ['Det siste du skrev i {name}, ble ikke lagret. Enten er de slettet, eller så kan du ikke lenger redigere dem.',
+                           'The last things you wrote in {name} were not saved. Either they have been deleted, or you can no longer edit them.'],
     'notes.rescued': ['Det du skrev sist, kunne ikke settes rett inn her. Det ligger i Historikk.',
                       'What you wrote last could not be put straight in here. You will find it in History.'],
     'notes.rescuedOpen': ['Vis historikk', 'Show history'],

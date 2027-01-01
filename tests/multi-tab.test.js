@@ -68,6 +68,9 @@
        som er skrevet, sendes.
    31. Et svar om én konto gjelder ikke kontoen fanen har byttet til: hverken
        «kontoen er slettet» eller et utkast på vei.
+   32. Avviser serveren teksten i et låst notat, bygger det som skrives etter at
+       låsen er tatt av, på det serveren har — også i en annen åpen fane.
+   33. Er nettleserdataene tømt, men kontoen finnes, lagres det på enheten igjen.
 
   Ett viewport: ren lagringslogikk, uten avhengighet av layout eller pekertype.
 
@@ -515,10 +518,11 @@ let browser;
       await two.evaluate(() => window.HK_MOCK.setOffline(true));
       await two.evaluate(() => Object.keys(localStorage)
         .filter((k) => k.startsWith('mine-lister-v1:uMe')).forEach((k) => localStorage.removeItem(k)));
+      await one.waitForFunction(() => !localStorage.getItem('mine-lister-v1:uMe'), null, { timeout: 8000, polling: 20 });
       if (senere) { await tick(one, ID.b); await one.waitForTimeout(300); }
       await close(one);
-      check('15: ingenting av en slettet konto legges igjen' + (senere ? ', heller ikke etter en ny endring' : ''),
-        await handoffs(two) === 0, await handoffs(two));
+      const poster = await two.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('mine-lister-v1:uMe')));
+      check('15: ingenting av en slettet konto legges igjen' + (senere ? ', heller ikke etter en ny endring' : ''), !poster.length, poster);
       await ctx.close();
     }
     const { ctx, one, two } = await pair(fullDB());
@@ -803,17 +807,26 @@ let browser;
     await ctx.close();
   });
 
-  const byttTil = async (page) => {   // gjelder bare denne fanen
-    await page.evaluate(async () => {
+  const byttTil = async (page, uid = 'uB') => {   // gjelder bare denne fanen
+    await page.evaluate(async (email) => {
       const a = window.__huskis.client.auth;
-      await a.signInWithOtp({ email: 'b@x.no' });
-      await a.verifyOtp({ email: 'b@x.no', token: window.HK_MOCK.otp('b@x.no'), type: 'email' });
-    });
-    await page.waitForFunction(() => window.__huskis.authUser && window.__huskis.authUser.id === 'uB', null, { timeout: 15000, polling: 100 });
+      await a.signInWithOtp({ email });
+      await a.verifyOtp({ email, token: window.HK_MOCK.otp(email), type: 'email' });
+    }, uid === 'uB' ? 'b@x.no' : 'me@x.no');
+    await page.waitForFunction((u) => window.__huskis.authUser && window.__huskis.authUser.id === u, uid, { timeout: 15000, polling: 100 });
   };
   const medBo = () => {
     const db = fullDB();
+    db.profiles[0].user_metadata = SESSION.user_metadata;
     db.profiles.push({ id: 'uB', email: 'b@x.no', display_name: 'Bo', user_metadata: SESSION.user_metadata });
+    return db;
+  };
+  // Bo eier bokhylla, og jeg er medlem.
+  const hosBo = () => {
+    const db = medBo(), P = db.note_projects[0].id;
+    [db.note_projects[0], db.note_folders[0]].concat(db.notes.slice(0, 2)).forEach((o) => { o.owner_id = 'uB'; });
+    ['uB', 'uMe'].forEach((u) => db.memberships.push({ id: 'm-' + u, user_id: u, universe_id: null, group_id: null,
+      note_project_id: P, note_folder_id: null, note_id: null, role: u === 'uB' ? 'owner' : 'member', pos: 0, created_at: 1 }));
     return db;
   };
   const toastText = (page) => page.evaluate(() => { const t = document.getElementById('toast'); return t && t.classList.contains('show') ? t.textContent : ''; });
@@ -893,6 +906,35 @@ let browser;
     await ctx.close();
   });
 
+  parts.push(async () => { // 24) … og kommer fanen tilbake til kontoen, står den første raden fortsatt
+    const { ctx, one, two } = await pair(medBo());
+    await one.evaluate(() => {
+      window.HK_MOCK.setOffline(false);
+      const c = window.__huskis.client, rpc = c.rpc.bind(c);
+      c.rpc = (n, p) => (n === 'note_crdt_push' && window.__nei ? Promise.reject(new TypeError('Failed to fetch')) : rpc(n, p));
+    });
+    await openNote(one, N1);
+    await two.evaluate(() => window.HK_MOCK.setOffline(true));
+    const skrivOgMist = async (t) => {
+      await one.evaluate(() => { window.__nei = true; });
+      await type(one, t);
+      await one.waitForFunction((t) => (window.__huskis.noteLiveInfo.ops > 0) && document.getElementById('note-doc').innerText.includes(t.trim()), t, { timeout: 8000, polling: 50 });
+      await one.waitForTimeout(400);
+      await two.evaluate(() => localStorage.setItem('hk-note-ops:uMe', '[]'));
+    };
+    await skrivOgMist(' EN');
+    await byttTil(one);
+    await byttTil(one, 'uMe');
+    await one.evaluate((n) => window.__huskis.openNoteEditor(n), N1);
+    await one.waitForFunction(() => !window.__huskis.noteLiveInfo.seedPending, null, { timeout: 15000, polling: 100 });
+    await skrivOgMist(' TO');
+    await close(one);
+    await two.evaluate(async () => { window.HK_MOCK.setOffline(false); await window.__huskis.pushNoteOps(); });
+    await two.waitForTimeout(300);
+    check('24: begge radene leveres når fanen har vært innom en annen konto', await logText(two, N1) === 'Litt tekst EN TO', await logText(two, N1));
+    await ctx.close();
+  });
+
   parts.push(async () => { // 25)
     const { ctx, one, two } = await pair(fullDB());
     const ukjent = '00000000-0000-4000-8000-000000000238';
@@ -959,6 +1001,151 @@ let browser;
     });
   }
 
+  parts.push(async () => { // 26b) … et lukket og et åpent i samme runde
+    const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 } });
+    const page = await open(ctx, hosBo());
+    await openNote(page, N1); await openNote(page, N2);
+    await page.evaluate(() => window.HK_MOCK.setOffline(true));
+    for (const n of [N1, N2]) {
+      await page.evaluate((n) => window.__huskis.openNoteEditor(n), n);
+      await type(page, ' TAPT');
+      await page.waitForTimeout(400);
+    }
+    await page.evaluate(() => {
+      window.HK_MOCK.setOffline(false);
+      return window.HK_MOCK._edit((db) => { db.memberships = db.memberships.filter((m) => m.user_id !== 'uMe'); });
+    });
+    await page.evaluate(() => window.__huskis.cloudCycle());
+    await page.waitForFunction((n) => !window.__huskis.state.notes.some((x) => x.id === n), N1, { timeout: 15000, polling: 100 });
+    await page.waitForTimeout(500);
+    const t = await toastText(page);
+    check('26b: flere notater mistet tekst: alle nevnes, sammen med tilgangen',
+      /ikke lenger tilgang/.test(t) && t.includes('«Notat»') && t.includes('«Fritt»') && /ble ikke lagret/.test(t), t);
+    await ctx.close();
+  });
+
+  for (const vei of ['hentingen av notatet nektes', 'notatet er borte fra kontoen']) parts.push(async () => { // 26b) … det aller siste
+    const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 } });
+    const page = await open(ctx, fullDB());
+    await openNote(page, N1);
+    await page.click('#note-doc');
+    await page.evaluate(([n, nektes]) => {
+      const c = window.__huskis.client, rpc = c.rpc.bind(c);
+      let skrevet = false;
+      // Tegnene kommer i samme øyeblikk som svaret, før arket er lest.
+      const skriv = () => { if (!skrevet) { skrevet = true; document.execCommand('insertText', false, 'SIST'); } };
+      c.rpc = async (navn, p) => {
+        if (navn === 'note_crdt_push') throw new TypeError('Failed to fetch');
+        if (nektes && navn === 'note_crdt_since') { skriv(); return { data: null, error: { code: '42501', message: 'mangler lesetilgang' } }; }
+        const svar = await rpc(navn, p);
+        if (!nektes && navn === 'get_my_doc') { svar.data = JSON.parse(JSON.stringify(svar.data)); svar.data.notes = svar.data.notes.filter((x) => x.id !== n); skriv(); }
+        return svar;
+      };
+      if (!nektes) window.__huskis.cloudCycle();
+    }, [N1, /nektes/.test(vei)]);
+    await page.waitForFunction(() => /ble ikke lagret/.test((document.getElementById('toast') || {}).textContent), null, { timeout: 8000, polling: 50 }).catch(() => {});
+    check('26b: også det som ennå bare sto i arket, meldes (' + vei + ')', /«Notat»[^]*ble ikke lagret/.test(await toastText(page)), await toastText(page));
+    await ctx.close();
+  });
+
+  for (const [navn, sådd, lukk, faner] of [['åpent', true, false, 1], ['åpent, aldri samskrevet', false, false, 1],
+    ['lukket og åpnet igjen', true, true, 1], ['åpent i to faner', true, false, 2]]) parts.push(async () => { // 32)
+    const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 } });
+    const page = await open(ctx, hosBo());
+    const lås = (på) => page.evaluate(([id, på]) => window.HK_MOCK._edit((db) => {
+      Object.assign(db.notes.find((n) => n.id === id), { locked: på });
+      db.note_mark = (db.note_mark || 1) + 1;
+    }), [N1, på]);
+    const annen = faner > 1 ? await open(ctx) : null;
+    if (sådd) await openNote(page, N1);
+    else {
+      await page.evaluate(() => {
+        const c = window.__huskis.client, rpc = c.rpc.bind(c);
+        c.rpc = (n, p) => (n === 'note_crdt_push' && !window.__slipp ? Promise.reject(new TypeError('Failed to fetch')) : rpc(n, p));
+      });
+      await page.evaluate((n) => window.__huskis.openNoteEditor(n), N1);
+      await page.waitForFunction(() => !window.__huskis.noteLiveInfo.seedPending, null, { timeout: 15000, polling: 100 });
+    }
+    if (annen) await openNote(annen, N1);
+    for (const p of [page, annen].filter(Boolean)) await p.evaluate(() => window.HK_MOCK.setOffline(true));
+    await type(page, ' AVVIST');
+    await page.waitForTimeout(500);
+    // Den andre fanen fletter inn raden fra køen før serveren har svart.
+    if (annen) await annen.waitForFunction(() => document.getElementById('note-doc').innerText.includes('AVVIST')
+      || (window.__huskis.pushNoteOps(), false), null, { timeout: 8000, polling: 100 });
+    await lås(true);
+    await page.evaluate(() => { window.__slipp = true; window.HK_MOCK.setOffline(false); return window.__huskis.pushNoteOps(); });
+    await page.waitForFunction(() => /ble ikke lagret/.test((document.getElementById('toast') || {}).textContent), null, { timeout: 15000, polling: 50 }).catch(() => {});
+    const beskjed = await toastText(page);
+    await page.evaluate(() => window.__huskis.cloudCycle());
+    await page.waitForFunction(() => !document.getElementById('note-doc').innerText.includes('AVVIST'), null, { timeout: 8000, polling: 100 }).catch(() => {});
+    const ark = await page.evaluate(() => document.getElementById('note-doc').innerText.trim());
+    check('32: avvist i et låst notat (' + navn + '): meldes, og arket viser det serveren har', /ble ikke lagret/.test(beskjed) && ark === 'Litt tekst', [beskjed, ark]);
+    if (lukk) await page.evaluate(() => window.__huskis.closeNoteEditor());
+    if (annen) {
+      await annen.evaluate(() => window.HK_MOCK.setOffline(false));
+      await annen.waitForFunction(() => !document.getElementById('note-doc').innerText.includes('AVVIST'), null, { timeout: 8000, polling: 100 }).catch(() => {});
+    }
+    await lås(false);
+    const skriver = annen || page;
+    await skriver.evaluate(() => window.__huskis.cloudCycle());
+    if (lukk) await openNote(skriver, N1);
+    await skriver.waitForFunction(() => document.getElementById('note-doc').contentEditable === 'true', null, { timeout: 15000, polling: 100 });
+    await type(skriver, ' ETTER');
+    await skriver.waitForTimeout(400);
+    await skriver.waitForFunction(() => !window.__huskis.noteLiveInfo.seedPending, null, { timeout: 15000, polling: 100 });
+    await delivered(skriver);
+    await skriver.waitForTimeout(300);
+    check('32: … det som skrives etterpå, når serveren (' + navn + ')', await logText(skriver, N1) === 'Litt tekst ETTER', await logText(skriver, N1));
+    await ctx.close();
+  });
+
+  for (const navn of ['avvist mens det var lukket', 'åpnet mens det var låst']) parts.push(async () => { // 32)
+    const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 } });
+    const db = hosBo(), lukket = /lukket/.test(navn);
+    db.notes[0].locked = !lukket;
+    const page = await open(ctx, db);
+    const lås = (på) => page.evaluate(([id, på]) => window.HK_MOCK._edit((db) => {
+      db.notes.find((n) => n.id === id).locked = på;
+    }), [N1, på]);
+    if (lukket) {
+      await openNote(page, N1);
+      await page.evaluate(() => window.HK_MOCK.setOffline(true));
+      await type(page, ' AVVIST');
+      await page.waitForTimeout(400);
+      await page.evaluate(() => window.__huskis.closeNoteEditor());
+      await lås(true);
+      await page.evaluate(async () => { window.HK_MOCK.setOffline(false); await window.__huskis.pushNoteOps(); await window.__huskis.cloudCycle(); });
+      check('32: … og det meldes (' + navn + ')', /«Notat»[^]*ble ikke lagret/.test(await toastText(page)), await toastText(page));
+    } else {
+      await page.evaluate((n) => window.__huskis.openNoteEditor(n), N1);
+      await page.waitForTimeout(800);   // hentingen har svart: loggen er tom
+    }
+    await lås(false);
+    await page.evaluate(() => window.__huskis.cloudCycle());
+    if (lukket) await openNote(page, N1);
+    await page.waitForFunction(() => document.getElementById('note-doc').contentEditable === 'true', null, { timeout: 15000, polling: 100 });
+    await type(page, ' ETTER');
+    await page.waitForTimeout(400);
+    await page.waitForFunction(() => { const i = window.__huskis.noteLiveInfo; return !i.seedPending && !i.ops; }, null, { timeout: 15000, polling: 100 });
+    await page.waitForTimeout(300);
+    check('32: … det som skrives etter at låsen er tatt av, når serveren (' + navn + ')', await logText(page, N1) === 'Litt tekst ETTER', await logText(page, N1));
+    await ctx.close();
+  });
+
+  parts.push(async () => { // 33)
+    const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 } });
+    const page = await open(ctx, buildDB());
+    await tick(page, ID.a);
+    await page.waitForTimeout(400);
+    await page.evaluate(() => localStorage.removeItem('mine-lister-v1:uMe'));
+    await tick(page, ID.b);
+    await page.evaluate(() => window.__huskis.cloudCycle());
+    await page.waitForFunction(() => (localStorage.getItem('mine-lister-v1:uMe') || '').includes('Liste'), null, { timeout: 15000, polling: 100 }).catch(() => {});
+    check('33: kontoen finnes, så bufferen kommer tilbake', (await buffer(page) || '').includes('Liste'));
+    await ctx.close();
+  });
+
   parts.push(async () => { // 26c)
     const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 } });
     const page = await open(ctx, fullDB());
@@ -1019,6 +1206,27 @@ let browser;
     await page.waitForTimeout(300);
     const s = await page.evaluate(() => ({ sendt: window.__sendt, bo: Object.keys(localStorage).filter((k) => /^hk-note-(draft|rescued):uB/.test(k)) }));
     check('31: svaret på den forrige kontoens utkast gjelder bare den', s.sendt.join() === 'uMe' && !s.bo.length, s);
+    await ctx.close();
+  });
+
+  parts.push(async () => { // 31) … og byttet skjer mens fanen sjekker hvem som lever
+    const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 } });
+    const page = await open(ctx, hosBo());
+    await page.evaluate((n) => {
+      const h = window.__huskis, c = h.client, rpc = c.rpc.bind(c), spør = navigator.locks.query.bind(navigator.locks);
+      window.__sendt = [];
+      c.rpc = (navn, p) => { if (navn === 'note_version_save') window.__sendt.push(h.authUser.id); return rpc(navn, p); };
+      navigator.locks.query = () => new Promise((ok) => { window.__svar = () => spør().then(ok); });
+      localStorage.setItem('hk-note-draft:uMe', JSON.stringify([{ id: crypto.randomUUID(), note: n, title: 'A', doc: { v: 1, blocks: [] }, tab: 'borte' }]));
+      h.pushNoteDrafts();
+    }, N1);
+    await page.waitForFunction(() => window.__svar);
+    await byttTil(page);
+    await page.waitForFunction((n) => window.__huskis.state.notes.some((x) => x.id === n), N1, { timeout: 15000, polling: 100 });
+    await page.evaluate(() => window.__svar());
+    await page.waitForTimeout(400);
+    const sendt = await page.evaluate(() => window.__sendt);
+    check('31: et utkast sendes ikke av den fanen har byttet til, selv om notatet er delt', !sendt.includes('uB'), sendt);
     await ctx.close();
   });
 

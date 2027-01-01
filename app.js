@@ -557,7 +557,7 @@
     saveTimer = null; // «ingen skriving venter» — leses av updateSafety()/syncStatus
     const key = pendingCacheKey || (authUser ? (STORAGE_KEY + ':' + authUser.id) : STORAGE_KEY);
     pendingCacheKey = null;
-    if (authUser && key === cacheKey()) noteAccountGone();
+    if (authUser && key === cacheKey() && noteAccountGone()) { syncStatus.refresh(); return; }
     try {
       // Ryddes det plass, kan overleveringene ha flyttet både gravsteinene og klokken.
       setItemMakingRoom(key, () => { state._hlc = hlc; return JSON.stringify(state, stateReplacer); });
@@ -642,11 +642,19 @@
   /* Kontoen er slettet: ingenting av den skal igjen på disken. Fanen som
      sletter, vet det selv. De andre ser det på at bufferen de har lest eller
      skrevet, er borte — det må sjekkes FØR en skriving legger den tilbake. */
+  /* Bufferen kan også være borte fordi nettleserdataene ble tømt. Sier serveren
+     at kontoen finnes, lagres det igjen (`accountStands`). */
   let goneAccount = null;
   let bufferSeenFor = null;
   function noteAccountGone() {
     if (bufferSeenFor === authUser.id && !(cacheKey() in localStorage)) goneAccount = authUser.id;
     return goneAccount === authUser.id;
+  }
+  function accountStands() {
+    goneAccount = bufferSeenFor = null;
+    saveNoteOps();
+    saveNoteDrafts();
+    scheduleCacheWrite();
   }
   /* Innholdet skrives som det synkes (`docFromMyState`): personlig rekkefølge og
      de virtuelle beholderne er visning, og finnes ikke på serveren. */
@@ -21521,17 +21529,30 @@
   function tellNoteTextLost(rows) {
     const lost = rows.filter((o) => !o.seed && !(state._tomb.notes || {})[o.note]);
     if (!lost.length) return;
-    const n = findVersioned(lost[0].note);
-    textLost = tr('notes.textLost', { name: quoted((n || lost[0]).title || tr('common.theObject')) });
-    showTextLost(textLost);
+    if (!textLostStands()) textLost = { names: {}, first: '', shown: '' };
+    lost.forEach((o) => {
+      textLost.names[o.note] = quoted((findVersioned(o.note) || o).title || textLost.names[o.note] || tr('common.theObject'));
+    });
+    showTextLost();
   }
-  let textLost = '';
-  const showTextLost = (msg) => showToast(msg, { label: tr('common.ok'), fn: hideToast }, { sticky: true, tip: true });
-  // Står beskjeden der ennå, skal den neste ikke legge seg over den, men foran.
-  function showKeepingTextLost(msg) {
+  /* Beskjeden SAMLER: flere notater kan miste tekst i samme runde, og tilgangen
+     meldes i tillegg. Ingen av dem skal legge seg over en som ikke er lest. */
+  let textLost = null;                // { names: {notat: navn}, first, shown }
+  function textLostStands() {
     const t = document.getElementById('toast');
-    const står = textLost && t && t.classList.contains('show') && t.firstChild.textContent === textLost;
-    if (står) showTextLost(msg + '. ' + textLost); else showToast(msg);
+    return !!textLost && !!t && t.classList.contains('show') && t.firstChild.textContent === textLost.shown;
+  }
+  function showTextLost() {
+    const names = Object.values(textLost.names);
+    const list = new Intl.ListFormat(I18N.lang() === 'en' ? 'en' : 'nb').format(names);
+    textLost.shown = (textLost.first ? textLost.first + '. ' : '')
+      + tr(names.length > 1 ? 'notes.textLostMany' : 'notes.textLost', { name: list });
+    showToast(textLost.shown, { label: tr('common.ok'), fn: hideToast }, { sticky: true, tip: true });
+  }
+  function showKeepingTextLost(msg) {
+    if (!textLostStands()) { showToast(msg); return; }
+    textLost.first = msg;
+    showTextLost();
   }
   // Radenes bytes; en rad som ikke lar seg lese, hoppes over.
   const noteRowBytes = (rows) => rows.map((o) => {
@@ -21646,8 +21667,6 @@
     const user = authUser.id;
     const alive = noteDrafts.some((d) => d.tab !== thisTab.id) ? await thisTab.alive() : null;
     for (const d of noteDrafts.slice()) {
-      // Kontoen kan være byttet mens et kall var i lufta: resten er den forriges.
-      if (!authUser || authUser.id !== user) return;
       // Skriver noen fortsatt på det, avgjør økten om det trengs — her eller i
       // fanen som skrev det.
       if (noteLive && noteLive.keptDraft === d.id && !noteDraftsUnsaved) continue;
@@ -21674,15 +21693,15 @@
       } catch (e) {
         return;                        // nett — neste runde prøver igjen
       }
+      // Kontoen kan være byttet mens kallet var i lufta: resten er den forriges.
+      if (!authUser || authUser.id !== user) return;
       if (res && res.error) {
-        if (!authUser || authUser.id !== user) return;
         // Skriveretten er borte (serverens svar, ikke fanens egen antakelse):
         // raden kan aldri leveres, og å beholde den ville vært en evig retry OG
         // en kopi av innhold vi ikke lenger har.
         if (noteWriteDenied(res.error)) { tellNoteTextLost(dropNoteDraft(d.id)); continue; }
         return;                        // forbigående — behold raden og prøv igjen
       }
-      if (!authUser || authUser.id !== user) return;
       dropNoteDraft(d.id);
       noteRescued(d.note);
     }
@@ -21802,8 +21821,8 @@
           if (noteWriteDenied(res.error)) {
             // Retten er borte. Radene kan aldri leveres; å beholde dem ville
             // vært en evig retry OG en kopi av innhold vi ikke lenger har.
-            tellNoteTextLost(dropNoteOpsFor(noteId));
-            if (noteLive && noteLive.id === noteId) noteLiveDenied();
+            if (noteTabs) noteTabs.postMessage({ user: authUser.id, denied: noteId });
+            noteDenied(noteId);
             continue;
           }
           noteOpsBlocked = true;      // nett eller forbigående feil — prøv igjen
@@ -21953,9 +21972,11 @@
          inn i det. Se `noteLiveSettleSeed`. */
       seedPending: false,
       seedBase: null,     // dokumentet frøet ble sådd FRA (se noteLiveSettleSeed)
+      name: '',           // det notatet het ved åpning
       seedTitle: null,    // tittelen notatet hadde da økten åpnet (åpningsbildet)
       dirty: false,       // noen skrev mens frøet fortsatt var foreløpig
       keptDraft: null,    // utkastet av det, lagt i køen da siden ble skjult
+      denied: false,      // serveren avviste noe i dokumentet (`noteDenied`)
       pending: [],        // fjern-endringer som venter på at en komposisjon tar slutt
       mark: null,
       adopted: new Set(),  // rader fra den delte køen som alt er flettet inn
@@ -22000,7 +22021,7 @@
     /* TITTELEN VED ÅPNING huskes alltid, ikke bare når vi sår: åpningsbildet
        skal pare dokumentet med tittelen slik den var i det SAMME øyeblikket,
        uansett hvilken vei dokumentet kommer fra. */
-    s.seedTitle = String(note.title || '');
+    s.name = s.seedTitle = String(note.title || '');
     if (seedPending) s.seedBase = JSON.stringify(sanitizeNoteDoc(note.doc));
     noteLive = s;
     noteLiveBindDoc(s, ydoc);
@@ -22040,7 +22061,7 @@
       queueNoteOp(s.id, update);
       s.snapTimer = s.snapTimer || setTimeout(() => {
         s.snapTimer = null;
-        if (noteLive === s && !s.seedPending) writeNoteSnap(s.id, Y.encodeStateAsUpdate(s.ydoc));
+        if (noteLive === s && !s.seedPending && !s.denied) writeNoteSnap(s.id, Y.encodeStateAsUpdate(s.ydoc));
       }, NOTE_LIVE_SNAP_DEBOUNCE);
     });
   }
@@ -22100,10 +22121,13 @@
     loadNoteOps();
     const kø = noteOpsFor(s.id);
     if (!s.log.size && !kø.length) {
+      /* Den som bare kan lese, sår ikke. Da er frøet fortsatt foreløpig: låses
+         notatet opp, ville det som ble skrevet, pekt på et frø ingen har. Har
+         brukeren skrevet, avgjør serveren om det er lov — ikke det vi tror her. */
+      if (!skrev && !noteEditable(findNoteById(s.id))) return;
       ferdig();
-      const n = findNoteById(s.id);
-      // Har brukeren skrevet, avgjør serveren om det er lov — ikke det vi tror her.
-      if (skrev || noteEditable(n)) { queueNoteOp(s.id, Y.encodeStateAsUpdate(s.ydoc), !skrev); releaseKeptDraft(); }
+      queueNoteOp(s.id, Y.encodeStateAsUpdate(s.ydoc), !skrev);
+      releaseKeptDraft();
       refreshNoteSaveStatus();
       /* Her BEHOLDES det foreløpige dokumentet — og det inneholder alt brukeren
          rakk å skrive mens hentingen sto på. Åpningsbildet må derfor tas av
@@ -22225,7 +22249,7 @@
          neste økt med det samme spørsmålet — og det som ble skrevet i mellom-
          tiden står trygt i projeksjonen (`body`), akkurat som før samskrivingen
          fantes. */
-      if (!s.seedPending) {
+      if (!s.seedPending && !s.denied) {
         try { writeNoteSnap(s.id, Y.encodeStateAsUpdate(s.ydoc)); } catch (e) { /* ignore */ }
       }
     }
@@ -22276,7 +22300,7 @@
         ? await client.rpc('note_crdt_since', { p_note: s.id, p_mark: s.mark })
         : await client.rpc('note_crdt_load', { p_note: s.id });
       if (!res || res.error || !res.data) {
-        if (res && res.error && noteWriteDenied(res.error) && noteLive === s) noteLiveDenied();
+        if (res && res.error && noteWriteDenied(res.error) && noteLive === s) noteDenied(s.id);
         return;
       }
       if (noteLive !== s) return;
@@ -22291,7 +22315,8 @@
         s.log.set(row.id, bytes);
         fresh.push(bytes);
       });
-      if (s.seedPending) noteLiveSettleSeed(s);
+      if (s.denied) noteLiveRebase(s);
+      else if (s.seedPending) noteLiveSettleSeed(s);
       else if (fresh.length) noteLiveApply(s, fresh);
       s.loaded = true;
       noteLiveCompactMaybe();
@@ -22454,28 +22479,75 @@
     if (res.data && res.data.mark) s.mark = res.data.mark;
   }
 
-  /* Skriveretten er borte, men LESERETTEN kan være i behold — en lås som ble
-     satt gjør en redaktør til en ren leser. Klienten feiler LUKKET på
-     skrivingen: køen for notatet tømmes (radene kan aldri leveres) og bildet
-     blir skrivebeskyttet — men ØKTEN BLIR STÅENDE, så man fortsatt ser hva de
-     andre skriver. Er også LESERETTEN borte, forsvinner notatet fra `get_my_doc`
-     og `closeNoteEditorIfGone` rydder resten (`forgetNoteCollab`). */
-  function noteLiveDenied() {
-    const id = noteLive ? noteLive.id : noteOpenId;
-    noteLiveFlush();
-    if (id) tellNoteTextLost(dropNoteOpsFor(id));
+  /* Serveren tar ikke imot det vi skrev. Køen for notatet tømmes (radene kan
+     aldri leveres) og brukeren får vite det. Men LESERETTEN kan være i behold —
+     en lås gjør en redaktør til en ren leser — og låsen kan bli tatt av igjen.
+     Den avviste teksten står i dokumentet vårt, og alt som skrives oppå den,
+     peker på noe serveren ikke har: det ville aldri kommet fram, mens statusen
+     sa «Lagret». Derfor kastes den lokale kopien, og en åpen økt bygges på nytt
+     av det serveren har, ved første henting som får svar (`noteLiveRebase`).
+     De andre fanene har flettet inn de samme radene, og gjør det samme.
+     Er også LESERETTEN borte, forsvinner notatet fra `get_my_doc`, og
+     `closeNoteEditorIfGone` rydder resten (`forgetNoteCollab`). */
+  const noteTabs = typeof BroadcastChannel !== 'undefined' && new BroadcastChannel('hk-note-denied');
+  if (noteTabs) {
+    noteTabs.onmessage = ({ data }) => {
+      if (authUser && authUser.id === data.user) noteDenied(data.denied);
+    };
+  }
+  const noteLiveOf = (id) => (noteLive && noteLive.id === id ? noteLive : null);
+  // Alt som er skrevet i notatet og ikke er levert. `loose`: også det som er
+  // skrevet oppå et foreløpig frø, og ikke står i noen kø ennå.
+  function dropUnsentNote(id, loose) {
+    const s = noteLiveOf(id);
+    if (s) noteLiveFlush();
+    // Er notatet alt borte, er det bare økten som vet hva det het.
+    return dropNoteOpsFor(id).map((o) => Object.assign({}, o, { title: o.title || (s && s.name) }))
+      .concat(loose && s && s.seedPending && s.dirty ? [{ note: id, title: s.name }] : []);
+  }
+  function noteDenied(id) {
+    const s = noteLiveOf(id);
+    tellNoteTextLost(dropUnsentNote(id));
+    dropNoteSnap(id);
+    if (!s) return;
+    s.denied = true;
     applyNoteEditorAccess();
+    refreshNoteSaveStatus();
+    noteLivePull();
+  }
+  function noteLiveRebase(s) {
+    const Y = noteYLib();
+    if (!Y) return;
+    tellNoteTextLost(dropUnsentNote(s.id, true));
+    // Er loggen tom, er serverens `body` det eneste som finnes. Den hos oss kan
+    // ha den avviste teksten i seg ennå.
+    const row = ((lastMy && lastMy.notes) || []).find((n) => n.id === s.id) || {};
+    const body = sanitizeNoteDoc(row.body);
+    const ydoc = s.log.size ? noteYEmpty() : noteYSeed(body);
+    s.log.forEach((u) => { try { Y.applyUpdate(ydoc, u, 'remote'); } catch (e) { /* ignore */ } });
+    const gammel = s.ydoc;
+    s.seedPending = !s.log.size;
+    s.seedBase = s.seedPending ? JSON.stringify(body) : null;
+    s.seedTitle = s.seedPending ? String(row.title || '') : null;
+    s.dirty = s.denied = false;
+    s.pending = [];
+    noteLiveBindDoc(s, ydoc);
+    try { gammel.destroy(); } catch (e) { /* ignore */ }
+    if (!noteEditorOpen() || noteOpenId !== s.id || !noteDocEl) return;
+    noteApplyingDoc = true;
+    noteDocIntoEl(noteDocEl, noteYDoc(ydoc));
+    noteApplyIndent();
+    noteApplyingDoc = false;
+    scheduleNoteSave();
+    refreshNoteTools();
     refreshNoteSaveStatus();
   }
   // Tilgangen til notatet er borte HELT: ingen spor av innholdet skal bli
   // liggende igjen i enhetens lagring.
   function forgetNoteCollab(id) {
-    const s = noteLive && noteLive.id === id ? noteLive : null;
-    if (s) noteLiveFlush();
-    // Skrevet oppå et foreløpig frø: teksten står ikke i noen kø ennå.
-    const loose = s && s.seedPending && s.dirty ? [{ note: id, title: s.seedTitle }] : [];
-    if (s) closeNoteLive();
-    tellNoteTextLost([...dropNoteOpsFor(id), ...dropNoteDraftsFor(id), ...loose]);
+    const lost = dropUnsentNote(id, true);
+    if (noteLiveOf(id)) closeNoteLive();
+    tellNoteTextLost([...lost, ...dropNoteOpsFor(id), ...dropNoteDraftsFor(id)]);
     dropNoteSnap(id);
   }
   /* …og det gjelder de LUKKEDE notatene like mye. Et notat man leste i går, og
@@ -31737,11 +31809,13 @@
     let reached = null;
     try {
       markNoteRowsAtPull();
+      const savnet = goneAccount === user && !remoteSignOutDone;
       const my = await rpcMyDoc();
       reached = true; // pull-en kom fram — skrivingene er ikke prøvd ennå
       // FØR noe flettes: et tomt svar for en slettet konto er ikke innhold.
       if (my && my.account_ok === false && authUser && authUser.id === user) { accountGone(); return; }
       if (!my) return;
+      if (savnet && my.account_ok && !elsewhere()) accountStands();
       /* Demoen kan ha startet MENS pullen var i lufta. Da peker `state` på
          kulissen, og alt under — fletting, `applyMyDoc`, push — ville lest den
          som brukerens innhold: serverens rader ville dukket opp midt i demoen,

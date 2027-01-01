@@ -64,7 +64,9 @@ så snart brukeren gjør noe selv (bytter modus eller sender skjemaet).
 det i neste synk-runde. Da logges den ut med den samme kvitteringen, og alt
 kontoen har på enheten fjernes (`forgetAccount`: hver post med konto-id-en i
 nøkkelen). Bare et uttrykkelig `false` gjør dette: en eldre server eller et svar
-uten innlogget bruker gir ingenting.
+uten innlogget bruker gir ingenting. En fane som ser at bufferen er borte
+før den har spurt, skriver ingenting på enheten; svarer serveren at kontoen
+finnes (nettleserdataene var bare tømt), lagres det igjen (`accountStands`).
 
 Sesjonen styres av `supabase.auth.onAuthStateChange` (erstatter
 `mine-lister-auth`): `SIGNED_IN` → `cloudStart()`, `SIGNED_OUT` →
@@ -617,9 +619,14 @@ skriving, og fanen legger bare til og fjerner enkeltrader (`mergeNoteQueue`).
 - Havner teksten i historikken, får brukeren beskjed neste gang notatet åpnes, med
   en vei dit. Nekter serveren å ta imot en rad, sies det fra med en gang at
   teksten ikke ble lagret (`tellNoteTextLost`); klientens egen antakelse om
-  rettigheter er aldri grunn nok til å kaste den. Forsvinner notatet samtidig,
-  står begge beskjedene sammen, med navnet notatet hadde. Teksten tilbys ikke som
+  rettigheter er aldri grunn nok til å kaste den. Beskjeden nevner
+  alle notatene som mistet tekst, og at tilgangen er borte når den er det. Teksten tilbys ikke som
   kopi: den er flettet med innhold brukeren ikke lenger har tilgang til.
+- Har serveren avvist noe (notatet er låst), kastes den lokale kopien, og en åpen
+  økt bygges på nytt av det serveren har (`noteDenied`, `noteLiveRebase`) — i alle
+  fanene. Ellers ville det som ble skrevet etter at låsen er tatt av, pekt på tekst
+  serveren ikke har, og aldri kommet fram. Av samme grunn er frøet foreløpig så
+  lenge man bare kan lese et notat ingen har samskrevet.
 - En rad fra en annen fane leveres av den fanen som først får gjort det. At to
   faner leverer den samme, er ufarlig: serveren kjenner id-en.
 - Står notatet åpent, flettes raden inn i økten FØR den sendes
