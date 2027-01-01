@@ -9,6 +9,9 @@
   Hullet skal være med STRAKS inn i en åpen kategori, og en lukket kategori skal
   åpne seg også når den siste bevegelsen er den første inne i den.
 
+  Under rulling følger hullet fingeren, og en siste bevegelse inn i en kategori
+  lager aldri en ny liste (#281).
+
   Fasiten er geometrien: kategorien pekeren står i (ingen = nivå 1), lest når
   alt står i ro. Hullet skal stå der, og slippet skal ikke flytte på det.
 
@@ -90,17 +93,19 @@ const under = (p, rot, y) => p.evaluate(([rot, y]) => {
 }, [rot, y]);
 
 /* Vent til hullet og kategoriene har ligget stille i 700 ms: lengre enn peek
-   (200) og rundene etterpå, også når maskinen er travel. */
-async function iRo(p, rot) {
-  const bilde = () => p.evaluate((rot) => [...document.querySelectorAll(rot + ' .category, ' + rot + ' [data-dnd-placeholder]')]
-    .map((e) => { const r = e.getBoundingClientRect(); return Math.round(r.top) + ',' + Math.round(r.bottom); }).join(' '), rot);
-  let sist = await bilde(), siden = Date.now();
-  for (const slutt = Date.now() + 8000; Date.now() < slutt && Date.now() - siden < 700;) {
-    await p.waitForTimeout(50);
-    const nå = await bilde();
-    if (nå !== sist) { sist = nå; siden = Date.now(); }
-  }
-}
+   (200) og rundene etterpå. Telles i tegnede bilder også, for på en travel maskin
+   kan det gå 700 ms uten at siden har fått gjort noe. */
+const iRo = (p, rot) => p.evaluate((rot) => new Promise((ok) => {
+  const bilde = () => [...document.querySelectorAll(rot + ' .category, ' + rot + ' [data-dnd-placeholder]')]
+    .map((e) => { const r = e.getBoundingClientRect(); return Math.round(r.top) + ',' + Math.round(r.bottom); }).join(' ');
+  const slutt = performance.now() + 8000;
+  let sist = bilde(), siden = performance.now(), bilder = 0;
+  (function se() {
+    const nå = bilde(), t = performance.now();
+    if (nå !== sist) { sist = nå; siden = t; bilder = 0; } else bilder++;
+    if ((t - siden >= 700 && bilder >= 35) || t > slutt) ok(); else requestAnimationFrame(se);
+  })();
+}), rot);
 
 async function prøv(p, navn, touch, { idé, lukketB, via, mål, sprang, hvile = 700 }) {
   const rot = idé ? '#ideas-body' : '#board';
@@ -130,31 +135,121 @@ async function prøv(p, navn, touch, { idé, lukketB, via, mål, sprang, hvile =
   log(navn, vist.startsWith(fasit + ':') && vist === endte, JSON.stringify({ fasit, vist, endte }));
 }
 
-/* Siden ruller under en finger som står stille nederst på en lav skjerm. Punktet
-   skal lande der hullet sto eller fingeren er — ikke der de var før rullingen. */
-async function rulling(navn) {
+/* Leser skjermen i siden selv, for under rulling er et svar fra testen alltid
+   for gammelt: hullet og fingerens kategori i det `pointerup` kommer (før dnd-kit
+   ser den), og hvor mange bilder på rad hullet sto i en annen kategori enn
+   fingeren. I et mellomrom mellom to kategorier blir hullet der det var. */
+function måler() {
+  let y = null, rad = 0;
+  const les = () => {
+    const h = [...document.querySelectorAll('[data-dnd-placeholder]')].find((e) => e.matches('.item'));
+    if (!h || y === null) return null;
+    const k = h.closest('.category'), rot = h.closest('#ideas-body, #board');
+    const f = [...rot.querySelectorAll('.category')].find((c) => {
+      const r = c.getBoundingClientRect(); return y >= r.top && y <= r.bottom;
+    });
+    return { finger: f ? f.dataset.id : null, hull: (k ? k.dataset.id : 'nivå 1') + ': ' + [...h.parentNode.children]
+      .filter((e) => e.matches('.item, .category') && !e.hasAttribute('data-dnd-dragging'))
+      .map((e) => (e === h ? '*' : e.dataset.id)).join(' ') };
+  };
+  window.__måler = { etterslep: 0, slipp: null };
+  window.addEventListener('pointermove', (e) => { y = e.clientY; rad = 0; }, true);
+  window.addEventListener('pointerup', () => { window.__måler.slipp = les(); y = null; }, true);
+  (function bilde() {
+    const nå = les();
+    rad = nå && nå.finger && !nå.hull.startsWith(nå.finger + ':') ? rad + 1 : 0;
+    window.__måler.etterslep = Math.max(window.__måler.etterslep, rad);
+    requestAnimationFrame(bilde);
+  })();
+}
+
+/* Siden (eller idévinduet) ruller under en finger som står stille nederst på en
+   lav skjerm. Hullet skal følge fingeren inn i kategoriene som glir forbi, og
+   slippet skal lande nøyaktig der hullet sto. */
+async function rulling(idé) {
+  const navn = 'mobil, ' + (idé ? 'idéer' : 'liste') + ' som ruller', rot = idé ? '#ideas-body' : '#board';
   const browser = await chromium.launch();
-  const p = await (await browser.newContext({ viewport: { width: 390, height: 664 }, isMobile: true, hasTouch: true })).newPage();
+  const p = await (await browser.newContext({ viewport: { width: 390, height: idé ? 420 : 664 }, isMobile: true, hasTouch: true })).newPage();
+  await p.addInitScript(måler);
   await register(p);
-  const feil = []; let rullet = 0;
-  for (const hold of [400, 600, 800, 1000, 1200, 1400, 1600, 1800]) {
-    await p.evaluate(() => window.scrollTo(0, 0));
-    await seed(p, false, false);
-    const s = await boks(p, '#board .item[data-id="A0"]'), y = 560;
+  const feil = [], etterslep = []; let rullet = 0;
+  for (const hold of [0, 200, 400, 600, 800, 1000, 1200, 1400]) {
+    await seed(p, idé, false);
+    await p.evaluate((rot) => {
+      for (let e = document.querySelector(rot); e; e = e.parentElement) e.scrollTop = 0;
+      window.__måler.etterslep = 0;
+    }, rot);
+    await p.waitForTimeout(300);
+    const s = await boks(p, rot + ' .item[data-id="A0"]');
+    const y = idé ? (await boks(p, rot)).bunn - 25 : 560;
     await G.lift(p, s, true);
+    const før = (await boks(p, rot + ' .category')).topp;
     await G.travel(p, { x: s.x, y }, true, { settle: 0 });
-    const før = (await boks(p, '#board .card')).topp;
+    // Først når siden faktisk ruller, begynner holdet å telle.
+    rullet += await p.evaluate(([rot, før]) => new Promise((ok) => {
+      const slutt = performance.now() + 3000;
+      (function se() {
+        if (før - document.querySelector(rot + ' .category').getBoundingClientRect().top > 20) ok(1);
+        else if (performance.now() > slutt) ok(0);
+        else requestAnimationFrame(se);
+      })();
+    }), [rot, før]);
     await p.waitForTimeout(hold);
-    if (før - (await boks(p, '#board .card')).topp > 20) rullet++;
-    const vist = await hull(p, '#board'), finger = await under(p, '#board', y);
     await G.drop(p, undefined, true);
-    const etter = await under(p, '#board', y);
     await p.waitForTimeout(400);
-    const endte = await lagret(p, false);
-    if (![vist.split(':')[0], finger, etter].includes(endte.split(':')[0])) feil.push({ hold, vist, finger, etter, endte });
+    const m = await p.evaluate(() => window.__måler), endte = await lagret(p, idé);
+    etterslep.push(m.etterslep);
+    if (!m.slipp || m.slipp.hull !== endte) feil.push({ hold, ...m.slipp, endte });
   }
-  log(navn + ': siden rullet i alle forsøkene', rullet === 8, rullet + '/8');
-  log(navn + ': slipp mens siden ruller', !feil.length, JSON.stringify(feil));
+  log(navn + ': rullet i alle forsøkene', rullet === 8, rullet + '/8');
+  log(navn + ': slippet lander der hullet sto', !feil.length, JSON.stringify(feil));
+  log(navn + ': hullet følger fingeren', Math.max(...etterslep) <= 3, 'bilder bak: ' + etterslep.join(' '));
+  await browser.close();
+}
+
+/* Ut av lista, og tilbake inn i en kategori i ÉN siste bevegelse: punktet hører
+   til kategorien, ikke til en ny liste. */
+async function utOgInn(touch) {
+  const browser = await chromium.launch();
+  const p = await (await browser.newContext(touch
+    ? { viewport: { width: 390, height: 1500 }, isMobile: true, hasTouch: true }
+    : { viewport: { width: 1200, height: 1500 } })).newPage();
+  await register(p);
+  await seed(p, false, false);
+  const s = await boks(p, '#board .item[data-id="A0"]'), kort = await boks(p, '#board .card');
+  await G.lift(p, s, touch);
+  await G.travel(p, { x: s.x, y: kort.bunn + 150 }, touch);
+  const ute = await p.evaluate(() => document.body.classList.contains('is-extracting'));
+  const y = (await boks(p, '#board .category[data-id="D"] .cat-head')).y;
+  if (touch) await G.touchMove(p, s.x, y); else await p.mouse.move(s.x, y);
+  await G.drop(p, undefined, touch);
+  await p.waitForTimeout(400);
+  const r = await p.evaluate(() => {
+    const kort = window.__huskis.state.universes.flatMap((u) => u.groups).flatMap((g) => g.cards);
+    return { lister: kort.length, kat: kort.flatMap((c) => c.items).find((i) => i.id === 'A0').cat };
+  });
+  log((touch ? 'mobil' : 'desktop') + ', liste: ut av lista og rett inn i en kategori',
+    ute && r.lister === 1 && r.kat === 'D', JSON.stringify({ ute, ...r }));
+  await browser.close();
+}
+
+/* Et slipp et annet sted enn der fingeren sist ble sett, uten en siste bevegelse:
+   da er det fingeren som gjelder, ikke plassen hullet viste. */
+async function slippEtAnnetSted() {
+  const browser = await chromium.launch();
+  const p = await (await browser.newContext({ viewport: { width: 390, height: 1500 }, isMobile: true, hasTouch: true })).newPage();
+  await register(p);
+  await seed(p, false, false);
+  const s = await boks(p, '#board .item[data-id="A0"]');
+  await G.lift(p, s, true);
+  await G.travel(p, { x: s.x, y: (await boks(p, '#board .category[data-id="C"] .cat-head')).y }, true);
+  await iRo(p, '#board');
+  const vist = await hull(p, '#board');
+  await G.touchEnd(p, s.x, (await boks(p, '#board .item[data-id="C0"]')).bunn - 4);
+  await p.waitForTimeout(400);
+  const endte = await lagret(p, false);
+  log('mobil, liste: slipp et annet sted uten en siste bevegelse',
+    vist === 'C: * C0' && endte === 'C: C0 *', JSON.stringify({ vist, endte }));
   await browser.close();
 }
 
@@ -179,8 +274,10 @@ async function kjør(touch, idé) {
 }
 
 (async () => {
-  await Promise.all([kjør(false, false), kjør(true, false), kjør(false, true), kjør(true, true),
-    rulling('mobil, liste')]);
+  // To puljer: åtte nettlesere på én gang gjør en travel maskin for treg til å dra.
+  await Promise.all([kjør(false, false), kjør(true, false), kjør(false, true), kjør(true, true)]);
+  await Promise.all([rulling(false), rulling(true),
+    utOgInn(false).then(() => utOgInn(true)).then(slippEtAnnetSted)]);
   const ok = results.filter(Boolean).length;
   console.log('\n==== ' + ok + '/' + results.length + ' PASS ====');
   process.exit(ok === results.length ? 0 : 1);

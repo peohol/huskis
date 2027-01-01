@@ -414,10 +414,22 @@ pekeren står i ro: på vei mot en lukket kategori passerer den mellomrommet, og
 hull der skjøv målet unna fingeren. Hullet flytter radene under en peker som
 står stille, så svaret regnes om når de har lagt seg, inntil to ganger
 (`dndKategoriskifteVedRo`) — og aldri igjen for samme punkt, ellers kunne to like
-gyldige plasser byttet på. Derfor gjelder plassen hullet viste når fingeren har
-ligget i ro (`dndRo.plass`, lest av `dndSettleAtRelease`): det man så, er det man
-får. Ruller siden under fingeren, er det et nytt punkt, og den gamle plassen gjelder
-ikke (`dndSammePunkt`). Vaktes av `dnd-preview-category`.
+gyldige plasser byttet på. Vaktes av `dnd-preview-category`.
+
+**Det man så, er det man får.** Ved `pointerup` sorterer dnd-kit én gang til og
+kan flytte hullet. Plassen hullet viste noteres derfor i fangstfasen, før dnd-kit
+ser hendelsen (`dndVist`), og `dndSettleAtRelease` bruker den når fingeren ikke
+har flyttet seg siden. Står hullet i en annen container enn den fingeren er i,
+gjelder fingeren.
+
+**Rulling er en bevegelse.** Ruller siden under en finger som står stille, kommer
+ingen `dragmove`, så `scroll` ber selv om en ny politikkrunde: hullet følger inn i
+kategoriene som glir forbi, og modusen «ny liste» skrus av når en liste kommer inn
+under fingeren. Ankerets egen scroll teller ikke (`dndInnholdTopp`). Til svaret har
+falt til ro (`dndRuller`), gjelder plassen hullet viser også når et mellomrom
+mellom to kategorier glir forbi. Går den siste bevegelsen inn i en liste, skrur
+etterslepsrunden modusen av på samme vis. Den veien ut av lista venter på neste
+bevegelse: til da er plassen i lista den trygge.
 
 **Unntaket er en TOM container** — en tom liste, en tom kategori. Der finnes det
 ingen rad å overlappe i det hele tatt, så hullet ville aldri kommet etter, og
