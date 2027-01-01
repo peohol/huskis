@@ -380,6 +380,36 @@ select public.t_check('nøkkelen er lang, tilfeldig og stabil',
   length(:'tok_book') >= 32 and :'tok_book' <> :'tok_chap'
   and public.recipe_link_create('note_project', :'K') = :'tok_book'
   and public.recipe_link_get('note_project', :'K') = :'tok_book');
+
+/* MERKET «offentlig» i get_my_doc: alle med tilgang ser AT noe er offentlig —
+   gjennom sin egen lenke eller en lenger opp — men aldri nøkkelen. */
+reset role;
+create or replace function public.t_public(p_key text, p_id uuid) returns boolean language sql as $$
+  select (r ->> 'public')::boolean from jsonb_array_elements(public.get_my_doc() -> p_key) r
+   where (r ->> 'id')::uuid = p_id;
+$$;
+grant execute on function public.t_public(text, uuid) to authenticated;
+set role authenticated;
+select public.t_check('eieren: boken, kapittelet og oppskriftene under en delt bok er offentlige, notatet er ikke',
+  public.t_public('noteProjects', :'K') and public.t_public('noteFolders', :'KA')
+  and public.t_public('notes', :'R1') and public.t_public('notes', :'R3')
+  and not public.t_public('notes', :'NN'));
+reset role; select set_config('request.jwt.claim.sub', :'D', false); set role authenticated;
+select public.t_check('den som bare har fått én oppskrift, ser at den er offentlig — uten boken eller nøkkelen',
+  public.t_public('notes', :'R2')
+  and position(:'tok_book' in public.get_my_doc()::text) = 0
+  and position(:'tok_rec' in public.get_my_doc()::text) = 0);
+reset role; select set_config('request.jwt.claim.sub', :'A', false); set role authenticated;
+select public.recipe_link_revoke('note_project', :'K') \gset drop_
+select public.t_check('uten boklenken er bare kapittelet, innholdet i det og oppskriften med egen lenke offentlige',
+  not public.t_public('noteProjects', :'K') and public.t_public('noteFolders', :'KA')
+  and public.t_public('notes', :'R1') and public.t_public('notes', :'R2')
+  and not public.t_public('notes', :'R4'));
+update public.note_folders set trashed = true, ts = 28, org = 'a' where id = :'KA';
+select public.t_check('… og ikke i søppelkassen',
+  not public.t_public('noteFolders', :'KA') and not public.t_public('notes', :'R1'));
+update public.note_folders set trashed = false, ts = 29, org = 'a' where id = :'KA';
+select public.recipe_link_create('note_project', :'K') as tok_book \gset
 select public.t_check('den innloggede klienten når ikke tabellen direkte',
   not has_table_privilege('authenticated', 'public.recipe_links', 'SELECT'));
 

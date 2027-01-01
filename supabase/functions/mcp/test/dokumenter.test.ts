@@ -88,7 +88,7 @@ Deno.test('notat: revisjonsvern, historikk, gjenoppretting og angring etter stor
 });
 
 Deno.test('oppskrift: 25 ingredienser og 15 steg i ett kall, med seksjoner', opts, async () => {
-  const { c, cookbookId } = await oppsett('oppskrift1');
+  const { u, c, cookbookId } = await oppsett('oppskrift1');
   const ingredients = [
     ...Array.from({ length: 20 }, (_, i) => `${i + 1} dl ingrediens ${i + 1}`),
     { amount: 500, unit: 'g', name: 'hvetemel', section: 'Deig' },
@@ -108,6 +108,11 @@ Deno.test('oppskrift: 25 ingredienser og 15 steg i ett kall, med seksjoner', opt
   eq(deig.lines.map((l: any) => l.text), ['500 g hvetemel', '½ ts salt'], 'strukturerte mengder');
   const saus = g.ingredients.find((s: any) => s.section === 'Saus');
   eq(saus.lines[0].text, '2–3 fedd hvitløk', 'spenn');
+  eq(g.public, undefined, 'ikke offentlig uten lenke');
+  const key = await asUser(u, (t) => t`select public.recipe_link_create('note_project', ${cookbookId}::uuid) as r`);
+  const o = await tool(c.access, 'get_content', { id: r.created.id });
+  eq(o.public, true, 'offentlig gjennom kokebokens lenke');
+  assert(!JSON.stringify(o).includes(key[0].r), 'nøkkelen følger aldri med');
 });
 
 Deno.test('oppskrift: strukturerte endringer, alt-eller-ingenting, skalering og summering uten å endre originalen', opts, async () => {

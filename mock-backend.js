@@ -1818,6 +1818,7 @@
           ownerCount: noteProjectOwnerCount(db, p.id),
           memberCount: noteProjectMemberCount(db, p.id),
           shared: noteProjectMemberCount(db, p.id) > 1,
+          public: recipeObjPublic(db, 'note_project', p),
           caps: noteProjectCaps(db, p.id, uid),
         };
       }),
@@ -1836,6 +1837,7 @@
           ts: f.ts, org: f.org, pos: f.pos, posTs: f.pos_ts, posOrg: f.pos_org,
           memberCount: noteFolderMemberCount(db, f.id),
           shared: noteFolderMemberCount(db, f.id) > 1,
+          public: recipeObjPublic(db, 'note_folder', f),
           caps: noteFolderCaps(db, f.id, uid),
         };
       }),
@@ -1855,6 +1857,7 @@
           ts: n.ts, org: n.org, pos: n.pos, posTs: n.pos_ts, posOrg: n.pos_org,
           memberCount: noteMemberCount(db, n.id),
           shared: noteMemberCount(db, n.id) > 1,
+          public: recipeObjPublic(db, 'note', n),
           caps: noteCaps(db, n.id, uid),
         };
       }),
@@ -3177,6 +3180,17 @@
   function recipeLinkRow(db, type, id) {
     var col = LINK_COL[type];
     return col ? (db.recipe_links || []).find(function (l) { return l[col] === id; }) || null : null;
+  }
+  /* Er objektet offentlig — gjennom sin egen lenke eller en lenger opp? Speiler
+     `public` i get_my_doc. */
+  function recipeObjPublic(db, type, o) {
+    if (o.kind !== 'recipe' || !recipeObjLive(db, type, o.id)) return false;
+    var up = type === 'note' ? [[type, o.id], ['note_folder', o.folder_id], ['note_project', o.project_id]]
+      : type === 'note_folder' ? [[type, o.id], ['note_project', o.project_id]] : [[type, o.id]];
+    return up.some(function (t) {
+      var l = t[1] && recipeLinkRow(db, t[0], t[1]);
+      return !!l && canManageMembers(db, t[0], t[1], l.created_by);
+    });
   }
   /* Speiler triggerne `memberships_recipe_links`, `note_folders_recipe_links`
      og `notes_recipe_links`: en lenke hvis oppretter ikke lenger er eier av

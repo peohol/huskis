@@ -247,6 +247,7 @@ export class Model {
     if (p.length) r.path = p.join(' › ');
     if (o.dead) r.in_trash = true;
     if (o.shared) r.shared = true;
+    if (o.row.public) r.public = true;
     if (o.row.archived) r.archived = true;
     if (o.type === 'item' && o.row.done) r.done = true;
     r.link = this.link(o);

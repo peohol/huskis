@@ -5392,6 +5392,14 @@ body.no-auth .corner-controls { display: none; }
   line-height: 1;
 }
 .share-badge[hidden] { display: none; }
+/* Offentlig på nettet (docs/oppskrifter.md): foran delt-merket, samme mål. */
+.public-badge {
+  flex: 0 0 auto;
+  display: inline-flex;
+  font-size: var(--fs-lg);
+  line-height: 1;
+}
+.public-badge[hidden] { display: none; }
 /* Favorittstjernen ved navnet: bare på det som er favoritt. */
 .fav-mark {
   flex: 0 0 auto;

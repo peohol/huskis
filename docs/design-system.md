@@ -529,7 +529,8 @@ Størrelse/form kommer fra egne klasser: `.btn` (modaler), `.btn-small`,
   ny knappestil. Innholdet i menyen er autoritativt beskrevet i
   `docs/menus.md`.
 - Delt-merket (`.share-badge`) er en ren INDIKATOR på alle nivåer (span,
-  `aria-hidden`) — ikke lenger en knapp på listekortet.
+  `aria-hidden`) — ikke lenger en knapp på listekortet. Det samme er
+  `.public-badge` foran det (offentlig oppskrift, samme klode som språkvalget).
 - **Type-ikon foran navnet i nav-modalen**: områdekortet og mapperaden
   innleder med `[type-ikon]([delt-ikon])Navn` — `.kind-icon` (globus/mappe),
   så `.share-badge` når objektet er delt, så navnet. Breadcrumben i toppmenyen

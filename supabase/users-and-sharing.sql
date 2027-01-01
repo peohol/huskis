@@ -7804,6 +7804,24 @@ begin
          or f.note_project_id in (select id from my_note_projects)
          or f.note_folder_id in (select id from my_note_folders)
          or f.note_id in (select id from my_notes))
+  ),
+  /* De offentlige lenkene som gjelder det jeg ser, også når lenken henger på en
+     kokebok eller et kapittel OVER det jeg har tilgang til. Alle med tilgang får
+     vite AT noe er offentlig (docs/oppskrifter.md), aldri nøkkelen eller hvor i
+     treet den står. Samme vilkår som `recipe_public_get`. */
+  my_public as materialized (
+    select l.note_project_id, l.note_folder_id, l.note_id
+    from public.recipe_links l
+    where (l.note_project_id in (select id from my_note_projects
+                                 union select project_id from my_note_folders
+                                 union select project_id from my_notes)
+        or l.note_folder_id in (select id from my_note_folders union select folder_id from my_notes)
+        or l.note_id in (select id from my_notes))
+      and case when l.note_project_id is not null
+                 then public.can_manage_members('note_project', l.note_project_id, l.created_by)
+               when l.note_folder_id is not null
+                 then public.can_manage_members('note_folder', l.note_folder_id, l.created_by)
+               else public.can_manage_members('note', l.note_id, l.created_by) end
   )
   select jsonb_build_object(
     -- `trash_retention`: kontoens frist for søppelkassene (seksjon 9g). Den
@@ -7880,6 +7898,8 @@ begin
         'ownerCount', public.note_project_owner_count(np.id),
         'memberCount', public.note_project_member_count(np.id),
         'shared', public.note_project_member_count(np.id) > 1,
+        'public', case when exists (select 1 from my_public l where l.note_project_id = np.id)
+                       then public.recipe_obj_live('note_project', np.id) else false end,
         'caps', public.note_project_caps(np.id, uid))) from my_note_projects np), '[]'::jsonb),
     'noteFolders', coalesce((select jsonb_agg(jsonb_build_object(
         'id', nf.id, 'creator', nf.owner_id, 'createdByMe', nf.owner_id = uid,
@@ -7892,6 +7912,9 @@ begin
         'pos', nf.pos, 'posTs', nf.pos_ts, 'posOrg', nf.pos_org,
         'memberCount', public.note_folder_member_count(nf.id),
         'shared', public.note_folder_member_count(nf.id) > 1,
+        'public', case when exists (select 1 from my_public l
+                                     where l.note_folder_id = nf.id or l.note_project_id = nf.project_id)
+                       then public.recipe_obj_live('note_folder', nf.id) else false end,
         'caps', public.note_folder_caps(nf.id, uid))) from my_note_folders nf), '[]'::jsonb),
     'notes', coalesce((select jsonb_agg(jsonb_build_object(
         'id', n.id, 'creator', n.owner_id, 'createdByMe', n.owner_id = uid,
@@ -7904,6 +7927,10 @@ begin
         'pos', n.pos, 'posTs', n.pos_ts, 'posOrg', n.pos_org,
         'memberCount', public.note_member_count(n.id),
         'shared', public.note_member_count(n.id) > 1,
+        'public', case when exists (select 1 from my_public l
+                                     where l.note_id = n.id or l.note_folder_id = n.folder_id
+                                        or l.note_project_id = n.project_id)
+                       then public.recipe_obj_live('note', n.id) else false end,
         'caps', public.note_caps(n.id, uid))) from my_notes n), '[]'::jsonb),
     /* Koblingene. Typen står som ETT ord per side i stedet for tre kolonner,
        fordi det er den formen klienten faktisk bruker — hvilken kolonne som

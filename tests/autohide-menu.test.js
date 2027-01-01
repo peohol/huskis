@@ -26,8 +26,9 @@
    11. Den sikre sonen: ≡ og det første kortet går klar av den i 80 %.
    12. Snarveiene ved ≡: søk og favoritter har hver sin bryter, som bare kan
        brukes når menyen skjules. De står til venstre for ≡, åpner sitt vindu
-       og får fokus tilbake, viker for den åpne menyen, notat-editoren og
-       innloggingen, og huskes ved omlasting.
+       og får fokus tilbake, viker for den åpne menyen, notat-editoren,
+       oppskriftsvisningen, demonstrasjonen og innloggingen, og huskes ved
+       omlasting. Under avskrudde brytere står det hva de krever.
 
   Kjør:
     python3 -m http.server 8000
@@ -384,8 +385,11 @@ async function snarveier(b, mobil) {
 
   await F.openAppearance(p);
   L('bryterne er av og avskrudd når menyen står framme', await bryter('search').isDisabled() && await bryter('favorites').isDisabled());
+  const hint = () => p.locator('#quick-hint').textContent();
+  L('… og det står hva de krever', await hint() === 'Krever «Skjul toppmenyen automatisk».', await hint());
   await p.locator('#autohide-toggle').click();
   await ro(p);
+  L('når de kan brukes, står det hvor knappene kommer', /til venstre for ≡/.test(await hint()), await hint());
   L('av er standard også når menyen skjules', await synlige() === '');
   await bryter('favorites').click();
   L('favorittbryteren viser bare favorittknappen', await synlige() === 'favorites' && await bryter('favorites').getAttribute('aria-checked') === 'true', await synlige());
@@ -431,7 +435,18 @@ async function snarveier(b, mobil) {
   await p.evaluate(() => { document.getElementById('tab-notes').click(); __huskis.addNoteProject(); __huskis.addNote(); });
   await p.locator('#note-editor').waitFor({ state: 'visible' });
   L('borte over notat-editoren', await synlige() === '');
-  await p.evaluate(() => __huskis.closeNoteEditor());
+  await p.evaluate(() => {
+    __huskis.closeNoteEditor();
+    document.getElementById('tab-recipes').click(); const b = __huskis.addRecipeBook(); __huskis.addRecipe(b.id);
+  });
+  await p.locator('#recipe-view').waitFor({ state: 'visible' });
+  L('borte over oppskriftsvisningen', await synlige() === '');
+  await p.evaluate(() => { __huskis.closeRecipe(); __huskis.tour.start(); });
+  await ro(p);
+  L('borte under demonstrasjonen', await synlige() === '' && await shown(p));
+  await p.evaluate(() => __huskis.tour.skipAll());
+  await ro(p);
+  L('… og tilbake etterpå', await synlige() === 'searchfavorites');
   await p.reload();
   await p.waitForFunction(() => window.__huskis && __huskis.authUser && __huskis.lastMy, null, { polling: 100 });
   L('huskes etter omlasting', await synlige() === 'searchfavorites');

@@ -831,6 +831,31 @@ async function runSharing() {
   const tok = url.split('#')[1] || '';
   log('lenke: lenken har en lang, tilfeldig nøkkel i fragmentet', /oppskrift\.html/.test(url) && tok.length >= 32, url);
 
+  /* 11b. Merket: også medlemmet ser at kapittelet og oppskriften i det er
+     offentlige — og bare de. */
+  const offentlig = () => b.evaluate((ids) => {
+    const vis = (sel) => { const e = document.querySelector('#recipes-nav-board ' + sel + ' .public-badge'); return !!e && e.getBoundingClientRect().width > 0; };
+    const r1 = document.querySelector('#recipes-nav-board .recipe-row[data-id="' + ids.R1 + '"]');
+    return [vis('.recipe-book-card > .card-head'), vis('.recipe-chapter[data-id="' + ids.C1 + '"] .cat-head'),
+      vis('.recipe-row[data-id="' + ids.R1 + '"]'), vis('.recipe-chapter[data-id="' + ids.C2 + '"] .cat-head'),
+      vis('.recipe-row[data-id="' + ids.R2 + '"]'), /^Offentlig/.test(r1.getAttribute('aria-description') || '')].join();
+  }, ids);
+  const merker = async (fasit) => {
+    for (let i = 0; i < 40 && await offentlig() !== fasit; i++) { await sync(b); await b.waitForTimeout(150); }
+    return offentlig();
+  };
+  await b.click('#share-close');
+  await b.evaluate(() => window.__huskis.openRecipesNav());
+  const på = await merker('false,true,true,false,false,true');
+  log('merke: medlemmet ser at kapittelet og oppskriften i det er offentlige, og ikke resten',
+    på === 'false,true,true,false,false,true', på);
+  await b.evaluate((id) => { window.__huskis.closeRecipesNav(); window.__huskis.openRecipe(id); }, ids.R1);
+  log('merke: … og i oppskriftsvisningen, med navn',
+    await b.isVisible('#recipe-public') && /^Offentlig/.test(await b.getAttribute('#recipe-public', 'aria-label')));
+  await b.evaluate((id) => { window.__huskis.closeRecipe(); window.__huskis.openRecipe(id); }, ids.R2);
+  log('merke: en privat oppskrift har det ikke', !(await b.isVisible('#recipe-public')));
+  await b.evaluate((id) => { window.__huskis.closeRecipe(); window.__huskis.openRecipe(id); }, ids.R1);
+
   const anon = await ctx.newPage();
   anon.on('pageerror', (e) => errs.push('anon: ' + e.message));
   await anon.goto(url);
@@ -1055,7 +1080,12 @@ async function runSharing() {
       && deployUrl.production === 'https://huskis.no/oppskrift.html#abc', JSON.stringify(deployUrl));
   await alt.close();
 
-  // Slå av lenken.
+  // Slå av lenken — den siste: kokeboken og det andre kapittelet har hver sin fra før.
+  await a.evaluate(async (ids) => {
+    const cl = window.HK_MOCK.createClient();
+    await cl.rpc('recipe_link_revoke', { p_type: 'note_project', p_id: ids.B });
+    await cl.rpc('recipe_link_revoke', { p_type: 'note_folder', p_id: ids.C2 });
+  }, ids);
   await a.evaluate((ids) => window.__huskis.openRecipesNav(), ids);
   await a.waitForTimeout(300);
   await a.click('#recipes-nav-board .recipe-chapter[data-id="' + ids.C1 + '"] .cat-cog');
@@ -1064,6 +1094,13 @@ async function runSharing() {
   await a.click('#share-modal .share-public button:has-text("Slå av lenken")');
   await a.click('#confirm-ok, .confirm-ok, #confirm-modal .btn-red, #confirm-modal button:has-text("Slå av lenken")');
   await a.waitForSelector('#share-modal .share-public button:has-text("Lag lenke")', { timeout: 8000 });
+  await sync(b);
+  const avVisning = await b.waitForFunction(() => document.getElementById('recipe-public').hidden,
+    null, { timeout: 10000, polling: 200 }).then(() => true, () => false);
+  await b.evaluate(() => { window.__huskis.closeRecipe(); window.__huskis.openRecipesNav(); });
+  const av = await merker('false,false,false,false,false,false');
+  log('merke: forsvinner når lenken slås av, også i den åpne oppskriften',
+    avVisning && av === 'false,false,false,false,false,false', avVisning + ' ' + av);
   await anon.reload();
   await anon.waitForSelector('.pub-message', { timeout: 8000 });
   const død = await anon.textContent('.pub-message');
