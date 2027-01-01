@@ -2268,8 +2268,33 @@
       badge.innerHTML = !canEdit ? ICONS.lock : ICONS.people;
       badge.title = tr(obj._role === 'owner' ? 'share.withOthers' : 'share.withYou');
     }
+    publicMark(el, obj);
     favMark(el, obj._type, obj.id);
     return { shared, canEdit };
+  }
+  /* Offentlig på nettet gjennom en lenke på objektet selv eller på noe over det
+     (serveren avgjør, docs/oppskrifter.md). Merket står foran delt-merket; på
+     kortet og raden sier beskrivelsen det samme til en skjermleser. */
+  function publicMark(el, obj) {
+    const badge = obj._public && el.querySelector('.share-badge');
+    if (!badge) return;
+    const mark = document.createElement('span');
+    mark.className = 'public-badge';
+    mark.setAttribute('aria-hidden', 'true');
+    mark.title = tr('recipes.publicBadge');
+    mark.innerHTML = ICONS.language;
+    badge.before(mark);
+    describeMarks(badge);
+  }
+  // Det merkene ved navnet viser, som beskrivelse på elementet som tar fokus.
+  function describeMarks(mark) {
+    const host = mark.closest('.note-card, .card-head, .cat-head, .item');
+    if (!host) return;
+    const fav = host.querySelector('.fav-mark');
+    const parts = [host.querySelector('.public-badge') && tr('recipes.publicBadge'),
+                   fav && !fav.hidden && tr('fav.isFavorite')].filter(Boolean);
+    if (parts.length) host.setAttribute('aria-description', parts.join('. '));
+    else host.removeAttribute('aria-description');
   }
 
   /* ============================================================
@@ -12249,10 +12274,7 @@
   function paintFavMark(mark) {
     const on = isFavorite(mark.dataset.favId);
     mark.hidden = !on;
-    const host = mark.closest('.note-card, .card-head, .cat-head, .item');
-    if (!host) return;
-    if (on) host.setAttribute('aria-description', tr('fav.isFavorite'));
-    else host.removeAttribute('aria-description');
+    describeMarks(mark);
   }
   // Alt som viser om noe er favoritt, tegnet på nytt der det står.
   function paintFavorites() {
@@ -25675,6 +25697,7 @@
   const recipeThemeBtn = document.getElementById('recipe-theme-btn');
   const recipeMenuBtn = document.getElementById('recipe-menu-btn');
   const recipeTitleEl = document.getElementById('recipe-title');
+  const recipePublicEl = document.getElementById('recipe-public');
   const recipeTitleInput = document.getElementById('recipe-title-input');
   const recipeEditTrashBtn = document.getElementById('recipe-edit-trash-btn');
   const RECIPE_SAVE_DEBOUNCE = 400;
@@ -25780,12 +25803,14 @@
     recipeView.classList.toggle('is-editing', recipeEditing);
     const titleIcon = recipeView.querySelector('.recipe-title-icon');
     if (titleIcon && !titleIcon.firstChild) titleIcon.innerHTML = ICONS.recipe;
+    if (!recipePublicEl.firstChild) recipePublicEl.innerHTML = ICONS.language;
     recipeEditBtn.hidden = !canEdit;
     recipeEditBtn.setAttribute('aria-pressed', recipeEditing ? 'true' : 'false');
     recipeEditBtn.querySelector('.recipe-edit-icon').innerHTML = recipeEditing ? ICONS.eye : ICONS.pencil;
     recipeEditBtn.querySelector('.recipe-edit-label').textContent = tr(recipeEditing ? 'recipes.done' : 'recipes.edit');
     recipeTitleEl.textContent = recipeTitle(n);
     recipeTitleEl.hidden = recipeEditing;
+    recipePublicEl.hidden = !n._public;
     recipeTitleInput.hidden = !recipeEditing;
     if (document.activeElement !== recipeTitleInput) recipeTitleInput.value = n.title || '';
     if (!canEdit) setRecipeStatus('notes.readOnly');
@@ -29304,7 +29329,7 @@
       personalPos: r.personalPos, caps: r.caps || null,
       ownerCount: r.ownerCount || 0, memberCount: r.memberCount || 0,
       ownerKey: r.ownerKey == null ? null : r.ownerKey,
-      locked: !!r.locked, unlocked: !!r.unlocked, shared: !!r.shared,
+      locked: !!r.locked, unlocked: !!r.unlocked, shared: !!r.shared, public: !!r.public,
       invitePolicy: r.invitePolicy || 'inherit',
     }));
     add(my.universes, 'universe');
@@ -29814,6 +29839,7 @@
         obj._unlocked = unlockOverrides.has(id) ? !!unlockOverrides.get(id) : (m ? m.unlocked : false);
         obj._invitePolicy = policyOverrides.has(id) ? policyOverrides.get(id) : (m && m.invitePolicy ? m.invitePolicy : 'inherit');
         obj._shared = m ? m.shared : false;
+        obj._public = !!(m && m.public);
         obj._memberCount = m ? m.memberCount : 1;
         obj._ownerCount = m ? m.ownerCount : 1;
         obj._ownerKey = m ? m.ownerKey : null;
@@ -30970,7 +30996,7 @@
     // den destruktive-flytting-bekreftelsen og latt serveren kopiere-og-slette.
     meta.forEach((m, id) => metaArr.push(
       id + ':' + (m.role || '-') + (m.free ? 'F' : '') + (m.locked ? 1 : 0) +
-      (m.unlocked ? 1 : 0) + (m.shared ? 1 : 0) + ':' + (m.personalPos == null ? '' : m.personalPos) +
+      (m.unlocked ? 1 : 0) + (m.shared ? 1 : 0) + (m.public ? 'P' : '') + ':' + (m.personalPos == null ? '' : m.personalPos) +
       ':' + (m.caps ? canonical(m.caps) : '') + ':' + (m.creator || '') +
       ':' + (m.ownerKey == null ? '' : m.ownerKey) + ':' + (m.ownerCount || 0) +
       ':' + (m.memberCount || 0)
@@ -31778,6 +31804,7 @@
   /* Snarveiene ved ≡ er kloner av toppkontrollene: samme ikon, navn og handling.
      Fokus går tilbake til klonen når vinduet den åpnet, lukkes. */
   const quickBtnsEl = document.getElementById('quick-btns');
+  const quickHintEl = document.getElementById('quick-hint');
   const quickControls = [['search', searchBtn, openSearchModal], ['favorites', favoritesBtn, openFavoritesModal]]
     .map(([name, source, open]) => {
       const btn = source.cloneNode(true);
@@ -31812,6 +31839,9 @@
       toggle.setAttribute('aria-checked', DISPLAY.quick(name) ? 'true' : 'false');
       toggle.disabled = !DISPLAY.autoHide();     // uten virkning når menyen alltid står framme
     });
+    // Under de avskrudde bryterne står hva som skal til for å bruke dem.
+    quickHintEl.textContent = DISPLAY.autoHide() ? tr('display.quickHint')
+      : tr('display.quickNeeds', { setting: quoted(tr('display.autoHide')) });
   }
   function setDisplayScale(n) {
     if (n === null || n === DISPLAY.scale()) return;
@@ -33454,7 +33484,7 @@
       if (!loaded) return;
       if (!token) {
         row.appendChild(btn(tr('recipes.publicLinkCreate'), 'btn-solid btn-green',
-          () => call('recipe_link_create', (t) => { token = t || null; })));
+          () => call('recipe_link_create', (t) => { token = t || null; scheduleCloud(0); })));
       } else {
         const url = document.createElement('input');
         url.className = 'field share-public-url'; url.readOnly = true;
@@ -33472,7 +33502,7 @@
               message: tr('recipes.publicLinkRevokeMsg'),
               okLabel: tr('recipes.publicLinkRevoke'),
             })) return;
-            call('recipe_link_revoke', () => { token = null; showToast(tr('recipes.publicLinkRevoked')); });
+            call('recipe_link_revoke', () => { token = null; scheduleCloud(0); showToast(tr('recipes.publicLinkRevoked')); });
           }));
       }
       row.querySelectorAll('button').forEach((b) => { b.disabled = busy; });

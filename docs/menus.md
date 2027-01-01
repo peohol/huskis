@@ -509,8 +509,8 @@ av). Én knapp til høyre: objektmenyen.
 ### Type-ikon og delt-merke foran navnet
 
 Både områdekortet og mapperaden innleder med **[type-ikon]([delt-ikon])([favorittstjerne])Navn** —
-`.kind-icon` (`ICONS.globe` / `ICONS.folder`) først, så `.share-badge` når
-objektet er delt, `.fav-mark` når det er favoritt, så navnet. Rekkefølgen ligger i malene; byggerne fyller bare
+`.kind-icon` (`ICONS.globe` / `ICONS.folder`) først, så `.public-badge` når en
+oppskrift er offentlig (`docs/oppskrifter.md`), `.share-badge` når objektet er delt, `.fav-mark` når det er favoritt, så navnet. Rekkefølgen ligger i malene; byggerne fyller bare
 ikonet. Breadcrumben i toppmenyen viser derimot bare navnene, uten ikoner
 (`docs/rettigheter-og-deling.md`).
 

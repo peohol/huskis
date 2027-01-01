@@ -180,7 +180,8 @@ Faktoren er `valgt / grunnlag`. Den brukes **bare i visningen**
 åpne fanen. Tall i desimalform vises som desimaltall med språkets desimaltegn;
 mengder skrevet som brøk vises som brøk (½, ⅓, ¼ …) når resultatet ligger nær
 en, ellers som desimaltall. Ingredienser uten tall står urørt. Porsjonsvelgeren
-finnes bare når oppskriften har et grunnlag.
+finnes bare når oppskriften har et grunnlag. En mengde som finnes, vises aldri
+som «0»: blir den så liten, vises de første gjeldende sifrene («0,0025 g»).
 
 ## Flatene
 
@@ -493,6 +494,13 @@ delingsmodalen: `https://huskis.no/oppskrift.html#<nøkkel>`.
   (`recipePublicUrl`).
 - Samme innholdssikkerhetspolicy som appen, ingen inline-kode, og
   `noindex` ([sikkerhetsheadere.md](sikkerhetsheadere.md)).
+
+**Merket.** Alle med tilgang ser at en kokebok, et kapittel eller en oppskrift er
+offentlig, også medlemmer som ikke styrer lenken: en klode (`.public-badge`)
+foran delt-merket på kort og rader, og ved tittelen i oppskriftsvisningen.
+Serveren avgjør (`public` i `get_my_doc`, samme vilkår som `recipe_public_get`):
+en lenke på objektet selv eller på noe over det — også når leseren ikke har
+tilgang til det som ligger over. Hvor lenken henger og nøkkelen, sies aldri.
 
 ## Søk
 
