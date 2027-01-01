@@ -1,0 +1,122 @@
+name: Forhåndsvisning
+
+# En forhåndsvisning bygges bare når et menneske skal vurdere noe FØR
+# sammenslåing: når PR-en får etiketten «krever menneskelig godkjenning», eller
+# når noen starter den for hånd fordi en ny versjon er klar til vurdering.
+# Vanlige pusher gir ingen (`git.deploymentEnabled: false` i vercel.json).
+# Se docs/release-og-deploy.md, «Forhåndsvisninger».
+#
+# Builden kjører hos Vercel med VERCEL_ENV=preview, som gir den testmodusen
+# (`?mock=1`) og stenger web push. PR-ens kode kjøres aldri på denne runneren.
+
+on:
+  pull_request:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: 'Nummeret på PR-en som skal forhåndsvises'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: huskis-preview-${{ github.event.pull_request.number || inputs.pr }}
+  cancel-in-progress: true
+
+env:
+  # Samme låste CLI som produksjonsdeployen (release.yml);
+  # tests/release-pipeline.test.js holder de to like.
+  VERCEL_CLI_VERSION: '58.5.1'
+
+jobs:
+  preview:
+    name: Bygg forhåndsvisning
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || github.event.label.name == 'krever menneskelig godkjenning'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number || inputs.pr }}
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+    steps:
+      # Hodet leses fra PR-en i begge tilfellene, så en manuell kjøring får den
+      # nyeste versjonen. En gren i et annet repo bygges aldri med våre secrets.
+      - name: Finn versjonen som skal vises
+        id: pr
+        run: |
+          set -euo pipefail
+          [[ "$PR" =~ ^[0-9]+$ ]] || { echo "::error::«$PR» er ikke et PR-nummer."; exit 1; }
+          gh api "repos/$REPO/pulls/$PR" > /tmp/pr.json
+          fra=$(jq -r '.head.repo.full_name // ""' /tmp/pr.json)
+          if [ "$fra" != "$REPO" ]; then
+            echo "::error::PR #$PR kommer fra et annet repo («$fra») og får ingen forhåndsvisning."
+            exit 1
+          fi
+          echo "sha=$(jq -r .head.sha /tmp/pr.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Sjekk at secretene finnes
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          for s in VERCEL_TOKEN VERCEL_ORG_ID VERCEL_PROJECT_ID; do
+            if [ -z "${!s}" ]; then
+              echo "::error::Mangler secret $s. Se docs/release-og-deploy.md, «Secrets»."
+              exit 1
+            fi
+          done
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.pr.outputs.sha }}
+          persist-credentials: false
+          path: kilde
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Installer den låste Vercel CLI-en
+        run: npm install -g "vercel@${VERCEL_CLI_VERSION}"
+
+      - name: Bygg forhåndsvisningen
+        id: bygg
+        working-directory: kilde
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          SHA: ${{ steps.pr.outputs.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p .vercel
+          printf '{"projectId":"%s","orgId":"%s"}\n' \
+            "$VERCEL_PROJECT_ID" "$VERCEL_ORG_ID" > .vercel/project.json
+          # Uten --prod er målet alltid preview.
+          url=$(vercel deploy --build-env "GITHUB_SHA=$SHA" --token="$VERCEL_TOKEN")
+          [[ "$url" =~ ^https://[a-z0-9.-]+\.vercel\.app$ ]] || { echo "::error::Vercel svarte ikke med en adresse."; exit 1; }
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
+      # Én kommentar per PR, som oppdateres: lenken peker alltid på den siste.
+      - name: Legg lenken i PR-en
+        env:
+          URL: ${{ steps.bygg.outputs.url }}
+          SHA: ${{ steps.pr.outputs.sha }}
+        run: |
+          set -euo pipefail
+          merke='<!-- huskis-forhandsvisning -->'
+          printf '%s\n**Forhåndsvisning** av `%s`: %s\n\nDen bruker de ekte dataene når du logger inn. Uten å røre dem: %s/?mock=1\n' \
+            "$merke" "${SHA:0:7}" "$URL" "$URL" > /tmp/kommentar.md
+          id=$(gh api "repos/$REPO/issues/$PR/comments?per_page=100" \
+            | jq -r --arg m "$merke" '[.[] | select(.user.login == "github-actions[bot]" and (.body | startswith($m)))][0].id // empty')
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$id" -F body=@/tmp/kommentar.md --jq .html_url
+          else
+            gh api "repos/$REPO/issues/$PR/comments" -F body=@/tmp/kommentar.md --jq .html_url
+          fi
+          cat /tmp/kommentar.md >> "$GITHUB_STEP_SUMMARY"

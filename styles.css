@@ -3865,7 +3865,7 @@ body.tour-demo .trash-row button:not(.tour-live) { opacity: 0.35; }
 
 /* ============================================================
    FASE 2 — brukerkontoer og deling
-   Auth-skjerm (e-post/passord), del-modal, plasserings-modal,
+   Auth-skjerm, del-modal, plasserings-modal,
    invitasjons-innboks, delt/låst-merker. Gjenbruker tokens og
    flate-mønstre fra designsystemet over.
    ============================================================ */

@@ -395,6 +395,7 @@ async function run() {
       },
       clear: async () => { window.__kanal.bg.push('clear'); window.__kanal.log.push('clear'); window.__kanal.bgState = {}; },
       status: async () => {
+        if (window.__holdStatus) { window.__statusVenter = true; await window.__holdStatus; }
         const s = window.__kanal.bgState;
         return { configured: !!(s.key && s.template), userId: s.userId || null,
                  issuedAt: s.issuedAt || 0, lang: s.lang || null };
@@ -500,6 +501,25 @@ async function run() {
   log('11g: varsler av: jobben glemmer nøkkelen, og serveren godtar den ikke lenger',
     !etterAv.bg.key && etterAv.svar && etterAv.svar.ok === false && etterAv.svar.reason === 'revoked', etterAv);
 
+  /* Slått av MENS runden venter på broens status: runden gjelder ikke lenger,
+     og den skal verken hente en nøkkel eller sette opp jobben igjen. */
+  await n.evaluate(() => {
+    const c = window.__huskis.client, ekte = c.rpc.bind(c);
+    window.__nøkkelkall = 0;
+    c.rpc = (navn, a) => { if (navn === 'native_fetch_key') window.__nøkkelkall++; return ekte(navn, a); };
+  });
+  await n.evaluate(() => { window.__holdStatus = new Promise((r) => { window.__slippStatus = r; }); });
+  await n.evaluate(() => { window.__huskis.setNotifChannel(true); });
+  const spurt = await n.waitForFunction(() => window.__statusVenter, null, { timeout: 8000 }).then(() => true).catch(() => false);
+  const førAv = await n.evaluate(() => window.__kanal.log.length);
+  await n.evaluate(() => { window.__huskis.setNotifChannel(false); });
+  await n.waitForFunction((i) => window.__kanal.log.slice(i).includes('clear'), førAv, { timeout: 5000 }).catch(() => {});
+  await n.evaluate(() => { window.__holdStatus = null; window.__slippStatus(); });
+  await n.waitForTimeout(800);
+  const etterStatus = await n.evaluate((i) => ({ kall: window.__nøkkelkall, log: window.__kanal.log.slice(i), bg: window.__kanal.bgState }), førAv);
+  log('11l: slått av mens broen svarte: ingen ny nøkkel, og jobben settes ikke opp igjen',
+    spurt && etterStatus.kall === 0 && !etterStatus.bg.key && !etterStatus.log.includes('configure-key'), etterStatus);
+
   /* Utlogget MENS en ny nøkkel er på vei: svaret gjelder ingen, og jobben skal
      ikke få den (vakten etter `native_fetch_key` i syncNativeFetch). */
   await n.evaluate(() => window.HK_MOCK.holdRpc('native_fetch_key'));
@@ -509,12 +529,16 @@ async function run() {
   await n.waitForTimeout(500);   // nøkkelkallet er nå på vei og holdes
   const nøkkelFør = await n.evaluate(() => window.__kanal.log.length);
   await n.evaluate(() => window.__huskis.logout());
-  await n.waitForTimeout(800);
+  const nedeMensDetHang = await n.waitForFunction((i) => window.__kanal.log.slice(i).includes('clear'), nøkkelFør,
+    { timeout: 5000 }).then(() => true).catch(() => false);
   await n.evaluate(() => window.HK_MOCK.releaseRpc('native_fetch_key'));
   await n.waitForTimeout(800);
   const etterUt = await n.evaluate((i) => ({ log: window.__kanal.log.slice(i), bg: window.__kanal.bgState }), nøkkelFør);
   log('11j: utlogget mens nøkkelen var på vei: jobben får den aldri',
     sendt && !etterUt.bg.key && !etterUt.log.includes('configure-key'), etterUt);
+  // Nedriggingen ventet heller ikke på nøkkelkallet som hang: jobben ble tatt
+  // ned mens svaret ennå var underveis.
+  log('11k: … og nedriggingen ventet ikke på kallet som hang', nedeMensDetHang === true);
   await nctx.close();
 
   /* ---------- 9) Mobil ---------- */

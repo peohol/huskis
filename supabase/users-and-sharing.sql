@@ -7318,7 +7318,7 @@ declare
   now_ms bigint := (extract(epoch from now()) * 1000)::bigint;
   -- Bare IANA-navn (Område/By): «GMT+02:00» og lignende er gyldige for
   -- Postgres, men med motsatt fortegn (POSIX) — da gjelder heller planens sone.
-  sone   text := case when p_tz ~ '^[A-Za-z]+(/[A-Za-z0-9_+-]+)+$' and public.tz_valid(p_tz)
+  sone   text := case when p_tz ~ '^([A-Za-z]+(/[A-Za-z0-9_+-]+)+|UTC|GMT)$' and public.tz_valid(p_tz)
                       then p_tz end;
   rad    public.native_notif_devices;
   lever  boolean;
@@ -7400,6 +7400,8 @@ create table if not exists public.login_requests (
   approved_at timestamptz,
   claimed_at  timestamptz
 );
+-- Hvem som spurte (sha256 av adressen), bare til taket per avsender.
+alter table public.login_requests add column if not exists sender text;
 create index if not exists login_requests_expires on public.login_requests (expires_at);
 alter table public.login_requests enable row level security;
 revoke all on public.login_requests from public, anon, authenticated;
@@ -7412,9 +7414,26 @@ returns interval language sql immutable as $$ select interval '3 minutes' $$;
 create or replace function public.login_request_claim_ttl()
 returns interval language sql immutable as $$ select interval '2 minutes' $$;
 /* Taket på åpne koder i hele prosjektet. Startkallet er åpent for anon, så
-   uten et tak kunne hvem som helst fylt tabellen. */
+   uten et tak kunne hvem som helst fylt tabellen — og uten et eget tak per
+   avsender kunne én fylt den for alle andre. */
 create or replace function public.login_request_max_open()
 returns integer language sql immutable as $$ select 1000 $$;
+create or replace function public.login_request_max_open_sender()
+returns integer language sql immutable as $$ select 20 $$;
+/* Avsenderen slik kanten foran databasen ser den (`cf-connecting-ip`, som
+   kalleren ikke kan sette selv; `x-forwarded-for` kan det). IPv6 telles som
+   /64-nettet: én abonnent har hele nettet. null = ukjent, og da gjelder bare
+   det felles taket. */
+create or replace function public.login_request_sender()
+returns text language plpgsql stable set search_path = public as $$
+declare ip inet;
+begin
+  ip := (nullif(current_setting('request.headers', true), '')::jsonb ->> 'cf-connecting-ip')::inet;
+  if family(ip) = 6 then ip := network(set_masklen(ip, 64)); end if;
+  return encode(sha256(convert_to(ip::text, 'UTF8')), 'hex');
+exception when others then return null;
+end;
+$$;
 
 /* Brukeren kan skrive koden med bindestrek, mellomrom og små bokstaver. */
 create or replace function public.login_code_norm(p_code text)
@@ -7459,13 +7478,16 @@ declare
   kode text;
   utl  timestamptz := now() + public.login_request_ttl();
   enh  text := public.login_device_norm(p_device);
+  avs  text := public.login_request_sender();
 begin
   if p_secret_hash is null or p_secret_hash !~ '^[0-9a-f]{64}$' then
     raise exception 'ugyldig forespørsel' using errcode = '22023';
   end if;
   delete from public.login_requests where expires_at < now() - interval '1 hour';
   if (select count(*) from public.login_requests where expires_at > now())
-     >= public.login_request_max_open() then
+     >= public.login_request_max_open()
+     or (select count(*) from public.login_requests where expires_at > now() and sender = avs)
+     >= public.login_request_max_open_sender() then
     raise exception 'for mange innloggingsforespørsler akkurat nå' using errcode = '53400';
   end if;
   loop
@@ -7475,8 +7497,8 @@ begin
       kode := kode || substr(abc, 1 + (get_byte(b, i) & 31), 1);
     end loop;
     begin
-      insert into public.login_requests (code, secret_hash, device, expires_at)
-      values (kode, p_secret_hash, enh, utl);
+      insert into public.login_requests (code, secret_hash, device, expires_at, sender)
+      values (kode, p_secret_hash, enh, utl, avs);
       exit;
     exception when unique_violation then
       null; -- en av 10^12: trekk en ny
@@ -11239,6 +11261,8 @@ end $$;
 revoke all on function public.login_request_ttl() from public, anon, authenticated;
 revoke all on function public.login_request_claim_ttl() from public, anon, authenticated;
 revoke all on function public.login_request_max_open() from public, anon, authenticated;
+revoke all on function public.login_request_max_open_sender() from public, anon, authenticated;
+revoke all on function public.login_request_sender() from public, anon, authenticated;
 revoke all on function public.login_code_norm(text) from public, anon, authenticated;
 revoke all on function public.login_secret_hash(text) from public, anon, authenticated;
 revoke all on function public.native_fetch_off() from public, anon, authenticated;

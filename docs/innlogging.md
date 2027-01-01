@@ -158,7 +158,12 @@ verifyOtp({ token_hash })  → økt for kontoen som godkjente
   enhet».
 - Koden gjelder i tre minutter, en godkjent kode i to til, og den kan løses inn
   én gang. Utløpte rader ryddes når en ny forespørsel startes; høyst 1000 åpne
-  forespørsler om gangen.
+  forespørsler om gangen, og høyst 20 fra samme avsender (adressen slik kanten
+  ser den, lagret bare som hash; IPv6 per /64-nett).
+- **Den nye enheten sier hvilken konto det ble** (`flushQrWelcome`): den som så
+  koden, kan ha godkjent den med sin egen konto.
+- Går brukeren tilbake før innløsningen er ferdig, logges enheten ikke inn. Uten
+  kontakt med serveren gir skjermen opp etter fem minutter.
 - `supabase/functions/login-qr/` kjører med service-nøkkelen: den kaller
   `login_request_claim` (bare service_role) og Auths admin-API
   (`generate_link`, `type: magiclink`) og gir tilbake `token_hash`, som klienten

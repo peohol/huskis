@@ -236,4 +236,51 @@ public class HuskisReminderSyncTest {
         assertFalse(HuskisReminderSync.answerApplies(null, null));
         assertFalse(HuskisReminderSync.answerApplies("", ""));
     }
+
+    // ---- apply: hele avgjørelsen etter nettkallet ----
+
+    private static HuskisReminderSync.Outcome utfall(String start, String nå, JSONObject svar, Map<String, String> lagret)
+            throws Exception {
+        return HuskisReminderSync.apply(start, new HuskisReminderSync.State(nå, mal().toString(), "{}"), svar,
+                () -> {
+                    if (lagret == null) throw new AssertionError("alarmene skal ikke leses");
+                    return lagret;
+                }, NOW, OSLO);
+    }
+
+    @Test
+    public void etSvarForEnAnnenNøkkelRørerIngenting() throws Exception {
+        JSONObject trukket = new JSONObject().put("ok", false).put("reason", "revoked");
+        for (String nå : new String[] { "ny", null, "" }) {
+            for (JSONObject svar : new JSONObject[] { null, trukket, svar(rem(RID, KEY, NOW + 3600000L, "x")) }) {
+                HuskisReminderSync.Outcome u = utfall("gammel", nå, svar, null);
+                assertFalse(u.forget);
+                assertTrue(u.plan == null);
+                assertTrue("den nye tilstanden får ikke den gamles resultat", u.result == null);
+            }
+        }
+    }
+
+    @Test
+    public void bareTrukketNøkkelGlemmes() throws Exception {
+        assertTrue(utfall("k", "k", new JSONObject().put("ok", false).put("reason", "revoked"), null).forget);
+        HuskisReminderSync.Outcome strupt =
+                utfall("k", "k", new JSONObject().put("ok", false).put("reason", "throttled"), null);
+        assertFalse(strupt.forget);
+        assertEquals("throttled", strupt.result);
+        HuskisReminderSync.Outcome nett = utfall("k", "k", null, null);
+        assertFalse(nett.forget);
+        assertEquals("network", nett.result);
+        assertEquals("refused", utfall("k", "k", new JSONObject(), null).result);
+    }
+
+    @Test
+    public void etGyldigSvarGirPlanOgTelling() throws Exception {
+        Map<String, String> lagret = new HashMap<>();
+        lagret.put("7", lagret(7, KEY_T2, NOW + 7200000L));   // serveren vil ha en annen forekomst
+        HuskisReminderSync.Outcome u = utfall("k", "k", svar(rem(RID, KEY, NOW + 3600000L, "x")), lagret);
+        assertEquals(1, u.plan.schedule.size());
+        assertEquals(1, u.plan.cancel.size());
+        assertEquals("ok:1+1-", u.result);
+    }
 }

@@ -85,6 +85,59 @@ public final class HuskisReminderSync {
         return startedWith != null && !startedWith.isEmpty() && startedWith.equals(current);
     }
 
+    /** Det jobben har lagret, lest under låsen ETTER nettkallet. */
+    public static final class State {
+        final String key, template, pending;
+
+        public State(String key, String template, String pending) {
+            this.key = key;
+            this.template = template;
+            this.pending = pending;
+        }
+    }
+
+    /** Hva jobben skal gjøre med et svar. */
+    public static final class Outcome {
+        /** Glem nøkkelen og ta jobben ned. */
+        public final boolean forget;
+        /** Alarmene som skal endres, eller null når ingen alarm skal røres. */
+        public final Plan plan;
+        /** Resultatet som noteres, eller null når runden ikke skal etterlate spor. */
+        public final String result;
+
+        private Outcome(boolean forget, Plan plan, String result) {
+            this.forget = forget;
+            this.plan = plan;
+            this.result = result;
+        }
+    }
+
+    /** Pluginens lagrede alarmer, lest bare når svaret faktisk skal brukes. */
+    public interface Stored {
+        Map<String, String> read() throws JSONException;
+    }
+
+    /**
+     * Hele avgjørelsen etter nettkallet, i den rekkefølgen som teller: gjelder
+     * svaret fortsatt, kom det noe, er nøkkelen trukket — og først da alarmene.
+     *
+     * @param startedWith nøkkelen runden startet med
+     * @param answer      serverens svar, null ved nettfeil
+     */
+    public static Outcome apply(String startedWith, State state, JSONObject answer, Stored stored,
+                                long now, TimeZone tz) throws JSONException {
+        if (!answerApplies(startedWith, state.key)) return new Outcome(false, null, null);
+        if (answer == null) return new Outcome(false, null, "network");
+        if (!answer.optBoolean("ok", false)) {
+            String reason = answer.optString("reason", "");
+            if ("revoked".equals(reason)) return new Outcome(true, null, null);
+            return new Outcome(false, null, reason.isEmpty() ? "refused" : reason);
+        }
+        Plan plan = plan(answer, new JSONObject(state.template), stored.read(),
+                new JSONObject(state.pending), now, tz);
+        return new Outcome(false, plan, "ok:" + plan.schedule.size() + "+" + plan.cancel.size() + "-");
+    }
+
     /** {@code plan} uten ventende endringer på telefonen. */
     public static Plan plan(JSONObject response, JSONObject template, Map<String, String> stored,
                             long now, TimeZone tz) throws JSONException {

@@ -48,11 +48,9 @@ npm ci && npm run android:debug   # kun mobilskallet (krever Android SDK)
 Huskis følger [`peohol/app-prinsipper`](https://github.com/peohol/app-prinsipper)
 `PRINSIPPER.md`, innarbeidet i sin helhet fra commit **`f887958`** (2026-12-15).
 Reglene her og i dokumentene fila peker til ER innarbeidingen; prinsippene
-leses på nytt bare ved en uttrykkelig oppdatering. Vesentlige avvik:
+leses på nytt bare ved en uttrykkelig oppdatering. Vesentlig avvik:
 
 - **§ 5 Admin-UI:** Huskis har ingen administratorrolle; § 5 gjelder ikke.
-- **§ 8 Forhåndsvisninger:** Vercel lager fortsatt en preview for hver push til
-  en gren; previews bare ved behov er en egen oppgave (#212).
 
 ## Brukerens arbeid og data
 

@@ -258,4 +258,4 @@ if (require.main === module) {
 }
 
 module.exports = { build, makeBuildId, makeReleaseId, stampHtml, stampPage, stripDevOnly, keepTestMode,
-  VERSIONED, EXTRA_PAGES };
+  VERSIONED, EXTRA_PAGES, copyDir };

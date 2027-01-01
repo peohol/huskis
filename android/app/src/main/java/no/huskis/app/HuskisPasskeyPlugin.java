@@ -144,6 +144,10 @@ public class HuskisPasskeyPlugin extends Plugin {
             call.reject("mangler request", "failed");
             return null;
         }
+        if (!HuskisPasskeyRequest.gjelderHuskis(forespørsel)) {
+            call.reject("forespørselen gjelder ikke " + HuskisPasskeyRequest.RP_ID, "failed");
+            return null;
+        }
         if (getActivity() == null) {
             call.reject("ingen aktivitet å vise dialogen i", "failed");
             return null;

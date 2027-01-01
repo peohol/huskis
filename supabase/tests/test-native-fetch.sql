@@ -181,6 +181,13 @@ select public.t_check('«GMT+02:00» (POSIX-fortegn i Postgres): planens sone',
   = (select x -> 'at' from jsonb_array_elements((:'h1')::jsonb -> 'reminders') x where x ->> 'rid' = :'R1'));
 select public.t_unthrottle(:'A');
 set role anon;
+select public.native_fetch(:'k1', 'UTC') as hutc \gset
+reset role;
+select public.t_check('telefon i UTC: kl. HH:MM i UTC, ikke i planens sone',
+  (select (x ->> 'at')::bigint = (extract(epoch from (:'om2t'::timestamp at time zone 'UTC')) * 1000)::bigint
+     from jsonb_array_elements((:'hutc')::jsonb -> 'reminders') x where x ->> 'rid' = :'R1'));
+select public.t_unthrottle(:'A');
+set role anon;
 select public.native_fetch(:'k1', 'Mars/Olympus') as hug \gset
 reset role;
 select public.t_check('ukjent sone: planens sone, som uten sone',

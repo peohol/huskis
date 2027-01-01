@@ -427,6 +427,20 @@ check('… og en APK bare i tillegg: etter AAB-en, eget artifact, samme sertifik
     || (iByggApk > iByggAab && /name: huskis-release-apk/.test(wfKode)
       && /apksigner" verify --print-certs/.test(wfKode) && /AAB_CERT_SHA256/.test(wfKode.slice(wfKode.indexOf('assembleRelease')))),
   'bundleRelease: steg #' + iByggAab + ', assembleRelease: steg #' + iByggApk);
+{
+  /* Porten for passkey-originet, KJØRT slik den står i workflowen. */
+  const m = wf.match(/node --input-type=module -e '([\s\S]*?)'; then/);
+  const kjør = (origin) => require('child_process').spawnSync(process.execPath,
+    ['--input-type=module', '-e', m ? m[1] : 'process.exit(9)'], { cwd: ROOT, env: { ...process.env, ORIGIN: origin } }).status;
+  const vindu = {};
+  require('vm').runInNewContext(fs.readFileSync(path.join(ROOT, 'config.js'), 'utf8'), { window: vindu });
+  const kjente = vindu.HUSKIS_CONFIG.androidPasskeyOrigins;
+  check('en APK signert med en nøkkel config.js kjenner, slipper gjennom', kjente.every((o) => kjør(o) === 0));
+  check('… en annen nøkkel feller jobben før APK-en lastes opp',
+    kjør('android:apk-key-hash:' + 'A'.repeat(43)) === 1
+      && /står ikke i androidPasskeyOrigins[\s\S]{0,250}?exit 1/.test(wf)
+      && wf.indexOf('står ikke i androidPasskeyOrigins') < wf.lastIndexOf('name: huskis-release-apk'));
+}
 check('artifactet er app-release.aab fra release-varianten',
   /path: android\/app\/build\/outputs\/bundle\/release\/app-release\.aab/.test(wfKode));
 check('workflowen feiler hvis AAB-en mangler (ingen tom artifact)',

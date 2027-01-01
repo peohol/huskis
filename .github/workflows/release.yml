@@ -97,9 +97,8 @@ env:
   # OPPGRADERING: bump tallet her, kjør `npm install -g vercel@<ny>` og
   # kontroller at `vercel deploy --help` fortsatt har `--prod`, `--build-env`
   # og `--token` (det er alle flaggene denne workflowen bruker). Slipp den
-  # gjennom en PR først: preview-deployen for grenen kjører hos Vercel og
-  # rører ikke denne versjonen, så den ekte prøven er den første releasen
-  # etter merge. Går den i bakken, er rollback å sette tallet tilbake.
+  # gjennom en PR først, med samme tall i preview.yml: en forhåndsvisning av
+  # PR-en prøver da versjonen før den brukes i den første releasen etter merge. Går den i bakken, er rollback å sette tallet tilbake.
   # `tests/release-pipeline.test.js` vokter at det ER en eksakt versjon.
   VERCEL_CLI_VERSION: '58.5.1'
 
@@ -619,8 +618,19 @@ jobs:
           echo "login-qr svarer 409 på en ukjent kode: OK"
           # Den offentlige anon-nøkkelen fra config.js (den appen selv bruker).
           anon=$(grep -o "eyJ[^']*" config.js | head -1)
-          curl -fsS --max-time 15 -H "apikey: $anon" "$base/auth/v1/settings" \
-            | node -e 'const s=JSON.parse(require("fs").readFileSync(0,"utf8")); if (s.passkeys_enabled!==true) { console.error("passkeys er ikke slått på i Auth"); process.exit(1); } console.log("passkeys på: OK");'
+          # Auth kan vise det gamle oppsettet en stund etter at det nye er lagret.
+          passkeys=nei
+          for forsok in 1 2 3 4 5 6; do
+            passkeys=$(curl -fsS --max-time 15 -H "apikey: $anon" "$base/auth/v1/settings" \
+              | node -e 'const s=JSON.parse(require("fs").readFileSync(0,"utf8")); console.log(s.passkeys_enabled===true?"ja":"nei");' || echo nei)
+            [ "$passkeys" = "ja" ] && break
+            sleep 10
+          done
+          if [ "$passkeys" != "ja" ]; then
+            echo "::error::passkeys er ikke slått på i Auth"
+            exit 1
+          fi
+          echo "passkeys på: OK"
 
       - name: Registrer den publiserte innloggingen
         if: steps.innlogging.outputs.publisert == 'true'

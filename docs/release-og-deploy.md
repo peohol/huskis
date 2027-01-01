@@ -215,11 +215,14 @@ ikke kan overlappe hverandres DDL.
 `tests/release-pipeline.test.js` sjekker at alle disse leddene fortsatt henger
 sammen.
 
-### Preview-deploys
+### Forhåndsvisninger
 
-Bare `main` er tatt ut av git-deployen. Alle andre grener får preview-deploys
-som før, uten å vente på noen migrering — de er ikke koblet til
-release-kjeden.
+Vanlige pusher gir ingen forhåndsvisning: Vercels git-deploy er av for alle
+grener (`git.deploymentEnabled: false`). `.github/workflows/preview.yml` bygger
+én når PR-en får etiketten `krever menneskelig godkjenning`, og når noen kjører
+«Forhåndsvisning» for hånd med PR-nummeret fordi en ny versjon er klar til
+vurdering. Lenken står i én kommentar i PR-en som oppdateres. Den er ikke koblet
+til release-kjeden og venter ikke på noen migrering.
 
 En preview bygges av samme `build.js` og peker på det samme Supabase-prosjektet
 som produksjon (`config.js`), så en preview har ikke egne produksjonsdata og
@@ -229,7 +232,7 @@ Agentene kontrollerer UI selv på den måten; eieren får en preview-lenke bare
 når en vurdering før sammenslåing faktisk kreves
 ([`pr-kontroll.md`](pr-kontroll.md) § 5).
 
-Nettopp derfor er preview-deployen det ene bygget som beholder testmodusen:
+Nettopp derfor er forhåndsvisningen det ene bygget som beholder testmodusen:
 `build.js` fjerner den fra alle andre bygg, men lar den stå når Vercel setter
 `VERCEL_ENV=preview` (se [`sikkerhetsheadere.md`](sikkerhetsheadere.md)).
 Produksjonsdeployen har den aldri, så `?mock=1` gjør ingenting på `huskis.no`.
@@ -456,9 +459,9 @@ pågående release.
 | Secret | Hvor den hentes | Brukes av |
 |---|---|---|
 | `SUPABASE_DB_URL` | Supabase → Project Settings → Database → Connection string → URI, med passordet satt inn | plan (leser stemplene), migrering, smoke, stemplene |
-| `VERCEL_TOKEN` | Vercel → Account Settings → Tokens. Scope kan være teamet (`peohols-projects`) ELLER bare prosjektet (`peohols-projects/huskis`) — deployjobben er bygget for at project-scope skal holde | deploy |
-| `VERCEL_ORG_ID` | `.vercel/project.json` etter `vercel link` | deploy |
-| `VERCEL_PROJECT_ID` | samme fil | deploy |
+| `VERCEL_TOKEN` | Vercel → Account Settings → Tokens. Scope kan være teamet (`peohols-projects`) ELLER bare prosjektet (`peohols-projects/huskis`) — deployjobben er bygget for at project-scope skal holde | deploy, forhåndsvisning |
+| `VERCEL_ORG_ID` | `.vercel/project.json` etter `vercel link` | deploy, forhåndsvisning |
+| `VERCEL_PROJECT_ID` | samme fil | deploy, forhåndsvisning |
 | `OTA_SIGNING_KEY` | privat RSA-nøkkel, PKCS#8 PEM (`openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096`). Den offentlige halvdelen står som `publicKey` i `capacitor.config.json` og er pakket inn i APK-en | deploy (OTA-signeringen) |
 | `SUPABASE_ACCESS_TOKEN` | Supabase → Account → Access Tokens | pushfunksjon, mcpfunksjon (**valgfri**) |
 | `SUPABASE_PROJECT_REF` | prosjekt-ref-en fra Supabase-URL-en | pushfunksjon, mcpfunksjon (**valgfri**) |

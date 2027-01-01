@@ -121,6 +121,9 @@ async function run(label, vp, mobile) {
   await p.locator('#auth-submit').click();
   await p.waitForFunction(() => !!document.getElementById('auth-msg').textContent);
   log(label + ' A: feil kode avvises', /stemmer ikke/.test(await msg(p)) && !(await authUser(p)), await msg(p));
+  log(label + ' A: … og kodefeltet sier selv at det er feil, med fokus',
+    await p.evaluate(() => { const f = document.getElementById('auth-code');
+      return f.getAttribute('aria-invalid') === 'true' && f.getAttribute('aria-describedby') === 'auth-msg' && document.activeElement === f; }));
   const gammel = await otp(p, ny);
   await p.getByText('Send en ny kode').click();
   await p.waitForFunction(() => /ny kode/i.test(document.getElementById('auth-msg').textContent));
@@ -177,6 +180,21 @@ async function run(label, vp, mobile) {
   log(label + ' B: en fjernet passkey logger ikke inn', !(await authUser(p)) && /hører ikke til/.test(await msg(p)), await msg(p));
   await cdp.detach();
 
+  // Nettleserens feil på brukerens språk, aldri rå engelsk tekst.
+  for (const [hva, e, want] of [
+    ['uten nett', { name: 'AuthRetryableFetchError', message: 'Failed to fetch' }, /ikke kontakt/],
+    ['passkeyen finnes fra før', { name: 'WebAuthnError', code: 'ERROR_AUTHENTICATOR_PREVIOUSLY_REGISTERED', message: 'The authenticator was previously registered' }, /allerede en passkey/],
+    ['ikke støttet', { name: 'WebAuthnError', code: 'ERROR_PASSTHROUGH_SEE_CAUSE_PROPERTY', message: 'x', cause: { name: 'NotSupportedError' } }, /kan ikke brukes her/],
+    ['sperret', { name: 'WebAuthnError', code: 'ERROR_INVALID_DOMAIN', message: 'x', cause: { name: 'SecurityError' } }, /kan ikke brukes her/],
+  ]) {
+    await p.evaluate((err) => { const a = window.__huskis.client.auth; a._ekte = a._ekte || a.signInWithPasskey;
+      a.signInWithPasskey = async () => ({ data: null, error: err }); }, e);
+    await p.locator('#auth-passkey').click();
+    await p.waitForFunction(() => !document.getElementById('auth-passkey').disabled);
+    log(label + ' B: passkey-feil forklares: ' + hva, want.test(await msg(p)), await msg(p));
+  }
+  await p.evaluate(() => { const a = window.__huskis.client.auth; a.signInWithPasskey = a._ekte; });
+
   /* ================= C) Logg inn med mobilen ================= */
   await codeLogin(p, KARI.email);
   const q = await ctx.newPage();
@@ -189,6 +207,7 @@ async function run(label, vp, mobile) {
   log(label + ' C: QR-koden og koden som tekst vises',
     /^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/.test(vist) && (await q.locator('#auth-qr-code svg path').count()) === 1, vist);
   log(label + ' E: QR-panelet uten sideveis rulling', await noSideScroll(q));
+  log(label + ' C: fokus følger med inn i QR-panelet', await q.evaluate(() => document.activeElement.id === 'auth-qr-heading'));
   log(label + ' C: et ventende QR-panel er «midt i noe» (ingen automatisk reload)',
     await q.evaluate(() => window.__huskis.updateSafety().reason === 'auth-form'));
   const kode = vist.replace('-', '');
@@ -210,6 +229,10 @@ async function run(label, vp, mobile) {
   await q.waitForFunction(() => window.__huskis && window.__huskis.authUser && window.__huskis.lastMy,
     null, { timeout: 10000, polling: 100 });
   log(label + ' C: den nye enheten er logget inn på samme konto', (await authUser(q)) === KARI.email);
+  const hvem = await q.waitForFunction(() => { const t = document.getElementById('toast');
+    return t && t.classList.contains('show') && /logget inn som/.test(t.textContent) && t.textContent; }, null, { timeout: 5000 })
+    .then((h) => h.jsonValue()).catch(() => '');
+  log(label + ' C: den nye enheten sier hvilken konto det ble', hvem.indexOf(KARI.email) > -1, hvem);
   await p.waitForFunction(() => /logges inn/.test(document.getElementById('account-approve-msg').textContent));
   log(label + ' C: den godkjennende enheten bekrefter', true);
   await p.locator('#account-approve-code').fill(vist);
@@ -308,6 +331,36 @@ async function run(label, vp, mobile) {
   log(label + ' D: en ny kode lages', true);
   await n.locator('#auth-qr-back').click();
   log(label + ' D: tilbake til innloggingen', await n.locator('#auth-email').isVisible());
+
+  log(label + ' D: … med fokus på knappen brukeren kom fra', await n.evaluate(() => document.activeElement.id === 'auth-qr'));
+
+  // Går brukeren tilbake mens den godkjente koden løses inn, blir det ingen innlogging.
+  await n.locator('#auth-qr').click();
+  await n.waitForFunction(() => document.getElementById('auth-qr-text').textContent.length === 9);
+  await n.evaluate(() => {
+    const c = window.__huskis.client, ekte = c.functions.invoke.bind(c.functions);
+    c.functions.invoke = async (...a) => { const r = await ekte(...a); await new Promise((f) => { window.__slipp = f; }); window.__svart = true; return r; };
+    const db = window.HK_MOCK._loadDB(), r = db.login_requests[db.login_requests.length - 1];
+    r.approved_by = 'u-kari'; r.approved_at = Date.now();
+    window.HK_MOCK._saveDB(db);
+  });
+  await n.waitForFunction(() => window.__slipp, null, { timeout: 8000 });
+  await n.locator('#auth-qr-back').click();
+  await n.evaluate(() => window.__slipp());
+  await n.waitForFunction(() => window.__svart);
+  await n.waitForTimeout(500);
+  log(label + ' D: tilbake før innløsningen er ferdig gir ingen innlogging', !(await authUser(n)));
+
+  // Uten kontakt med serveren gir skjermen opp når koden sikkert er død.
+  await n.clock.install();
+  await n.locator('#auth-qr').click();
+  await n.waitForFunction(() => document.getElementById('auth-qr-text').textContent.length === 9);
+  await n.evaluate(() => { const c = window.__huskis.client, ekte = c.rpc.bind(c);
+    c.rpc = (navn, a) => navn === 'login_request_status' ? Promise.reject(new TypeError('Failed to fetch')) : ekte(navn, a); });
+  await n.clock.runFor(4 * 60 * 1000);
+  const venter = await n.locator('#auth-qr-renew').isHidden();
+  await n.clock.runFor(70 * 1000);
+  log(label + ' D: uten nett venter skjermen, men gir opp etter fem minutter', venter && await n.locator('#auth-qr-renew').isVisible());
 
   log(label + ': ingen JS-feil', errs.length === 0, errs.join(' | '));
   await b.close();

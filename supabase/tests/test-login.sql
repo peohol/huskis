@@ -146,6 +146,27 @@ select public.login_request_start(:'hash', 'x') ->> 'code' as kode3 \gset
 reset role;
 select public.t_check('gamle forespørsler ryddes bort ved neste start',
   not exists (select 1 from public.login_requests where code = :'kode2'));
+-- Ett tak per avsender, så én ikke kan fylle det felles taket for alle.
+create or replace function public.t_start_fra(ip text, n integer) returns integer language plpgsql as $$
+declare i integer;
+begin
+  perform set_config('request.headers', case when ip is null then '' else jsonb_build_object('cf-connecting-ip', ip, 'x-forwarded-for', gen_random_uuid())::text end, true);
+  for i in 1..n loop
+    begin perform public.login_request_start(repeat('a', 64), 'x'); exception when configuration_limit_exceeded then return i - 1; end;
+  end loop;
+  return n;
+end $$;
+begin;
+select public.t_check('én adresse får høyst 20 åpne koder', public.t_start_fra('203.0.113.9', 25) = 20);
+select public.t_check('… en annen adresse er upåvirket', public.t_start_fra('203.0.113.10', 3) = 3);
+select public.t_check('IPv6 telles per /64-nett', public.t_start_fra('2001:db8:0:1::1', 15) = 15
+  and public.t_start_fra('2001:db8:0:1:ffff::2', 15) = 5 and public.t_start_fra('2001:db8:0:2::1', 1) = 1);
+select public.t_check('uten kjent avsender gjelder bare det felles taket',
+  public.t_start_fra(null, 25) = 25 and public.t_start_fra('tull', 25) = 25);
+select public.t_check('adressen lagres aldri i klartekst',
+  not exists (select 1 from public.login_requests r where r::text ~ '203\.0\.113|2001:db8'));
+rollback;
+drop function public.t_start_fra(text, integer);
 insert into public.login_requests (code, secret_hash, expires_at)
 select c, :'hash', now() + interval '1 minute' from (
   select string_agg(substr('ABCDEFGHJKLMNPQRSTUVWXYZ23456789', 1 + ((g / (32 ^ k)::bigint) % 32)::int, 1), '' order by k) c
