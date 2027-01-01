@@ -403,9 +403,21 @@ etter når hullet kommer (`dnd-layout-anchor`).
 kokebøker/kapitler — der kategoriene (mapper, kapitler) står med rader rundt
 seg og hullet ellers havnet feil. Scopet sier det selv (`edgeHole: true`,
 lest av `dndEdgeRules`): hullet ved kantene, hodehalvdelen, byttet mot pekeren,
-vakten for rader i en kategori og etterslepsrunden (alle under). Listetavla har
-dnd-kits egne regler, med hele kategorien som mål og ingen kanthull; der er
-linjene rundt kategoriene stemt etter dem (`dnd-separators-preview`).
+vakten for rader i en kategori og etterslepsrunden (alle under). Listetavla og
+idéene har dnd-kits egne regler, med hele kategorien som mål og ingen kanthull;
+der er linjene rundt kategoriene stemt etter dem (`dnd-separators-preview`).
+
+**Hullet følger pekeren inn i og ut av kategorier der også**
+(`dndPreviewKategoriskifte`). Står pekeren inne i en åpen kategori, legges hullet
+inn der slippet ville lagt det, straks. UT på nivå 1 legges det først når
+pekeren står i ro: på vei mot en lukket kategori passerer den mellomrommet, og et
+hull der skjøv målet unna fingeren. Hullet flytter radene under en peker som
+står stille, så svaret regnes om når de har lagt seg, inntil to ganger
+(`dndKategoriskifteVedRo`) — og aldri igjen for samme punkt, ellers kunne to like
+gyldige plasser byttet på. Derfor gjelder plassen hullet viste når fingeren har
+ligget i ro (`dndRo.plass`, lest av `dndSettleAtRelease`): det man så, er det man
+får. Ruller siden under fingeren, er det et nytt punkt, og den gamle plassen gjelder
+ikke (`dndSammePunkt`). Vaktes av `dnd-preview-category`.
 
 **Unntaket er en TOM container** — en tom liste, en tom kategori. Der finnes det
 ingen rad å overlappe i det hele tatt, så hullet ville aldri kommet etter, og

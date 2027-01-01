@@ -977,7 +977,9 @@ async function runDatoer() {
   const ukedager = ['Søndag', 'Mandag', 'Tirsdag', 'Onsdag', 'Torsdag', 'Fredag', 'Lørdag'];
   const måneder = ('januar februar mars april mai juni juli august september oktober ' +
     'november desember').split(' ');
-  const ventet = ukedager[eldre.getDay()] + ' ' + eldre.getDate() + '. ' + måneder[eldre.getMonth()];
+  // I årets første dager ligger bunken i fjor, og da hører årstallet med.
+  const årstall = eldreDel[0] === Number(k.dag(0).split('-')[0]) ? '' : ' ' + eldreDel[0];
+  const ventet = ukedager[eldre.getDay()] + ' ' + eldre.getDate() + '. ' + måneder[eldre.getMonth()] + årstall;
   log('14b: eldre bunker står med ukedag foran den fulle datoen',
     bunker.length === 3 && bunker[2].dag === ventet,
     (bunker.length === 3 ? bunker[2].dag : '(' + bunker.length + ' bunker)') +
@@ -993,7 +995,7 @@ async function runDatoer() {
     m.Pakke === 'Begynner i morgen kl. 17:00.', m.Pakke);
   log('14f: gårsdagen heter «i går»', m.Levere === 'Begynte i går kl. 06:10.', m.Levere);
   const eldreDag = eldre.getDate() + '. ' + ('jan feb mar apr mai jun jul aug sep okt nov des'
-    .split(' ')[eldre.getMonth()]);
+    .split(' ')[eldre.getMonth()]) + årstall;
   log('14g: lenger tilbake står den faktiske datoen i meldingen',
     m['Pumpe dekk'] === 'Begynte ' + eldreDag + ' kl. 06:00.', m['Pumpe dekk']);
   /* Hele kalenderdøgnet i ÉN bunke, kantene med. Bunkene brytes på det LOKALE
