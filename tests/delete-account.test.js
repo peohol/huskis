@@ -244,6 +244,17 @@ async function run(label, vp, mobile) {
     // Notatenes samskrivingslager blir liggende ved utlogging, men ikke her.
     ['hk-note-ops:', 'hk-note-crdt:', 'hk-note-draft:']
       .forEach((k) => localStorage.setItem(k + uid, '[]'));
+    // En levende fanes operasjon: kontoen er borte, så ingen skal ta den opp.
+    localStorage.setItem('hk-ops:' + uid + ':x', '{}');
+    localStorage.setItem('hk-ops-last:' + uid + ':policy:x', '1');
+    // … og en som aldri fikk plass på enheten.
+    const ekte = Storage.prototype.setItem;
+    window.__plass = () => { Storage.prototype.setItem = ekte; };
+    Storage.prototype.setItem = function (k, v) {
+      if (k.startsWith('hk-ops:')) throw new DOMException('full', 'QuotaExceededError');
+      return ekte.call(this, k, v);
+    };
+    window.__huskis.shareOp('invite', { type: 'universe', id: 'finnes-ikke', email: 'x@x.no', role: 'member' });
   }, ids.uD);
   const span = await swipeInfo(p);
   await swipe(p, span.right - span.left, kind);
@@ -288,6 +299,11 @@ async function run(label, vp, mobile) {
   log(label + ' 6: notatenes kø, kopier og utkast er ryddet',
     await p.evaluate((uid) => ['hk-note-ops:', 'hk-note-crdt:', 'hk-note-draft:']
       .every((k) => localStorage.getItem(k + uid) === null), ids.uD));
+  log(label + ' 6: ventende delings-operasjoner er ryddet',
+    await p.evaluate((uid) => {
+      window.__plass(); window.__huskis.opStore.persist();
+      return !Object.keys(localStorage).some((k) => k.startsWith('hk-ops') && k.includes(uid));
+    }, ids.uD));
 
   /* ---------- 7) Den slettede kontoen kommer ikke inn igjen ---------- */
   await p.locator('#auth-email').fill('d@x.no');

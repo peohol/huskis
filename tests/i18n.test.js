@@ -74,7 +74,7 @@ check('alle deklarerte nøkler kom med i ordboken',
 /* ---------- 4–5. Nøklene appen faktisk bruker ---------- */
 // Nøkler som slås opp dynamisk (`tr('count.' + kind + …)`). Prefikset står her
 // fordi et statisk søk aldri kan finne den sammensatte nøkkelen.
-const DYNAMIC_PREFIXES = ['count.', 'kindDef.'];
+const DYNAMIC_PREFIXES = ['count.', 'kindDef.', 'ops.'];
 const isDynamic = (k) => DYNAMIC_PREFIXES.some((p) => k.indexOf(p) === 0);
 
 const appSrc = read('app.js');
@@ -118,6 +118,15 @@ check('ingen ubrukte nøkler i ordboken', unused.length === 0, unused.join(', ')
 ['universe', 'group', 'card', 'item', 'category', 'groupcat'].forEach((kind) => {
   check('kindDef.' + kind + ' finnes', !!T['kindDef.' + kind]);
 });
+
+// Hver delings-operasjon kan bli meldt som «ikke gjennomført» etter en omstart.
+const shareOps = (appSrc.split('const SHARE_OPS = {')[1] || '').split('\n  };')[0];
+const opKinds = [...shareOps.matchAll(/^ {4}(\w+): \{/gm)].map((m) => m[1]);
+const opKeys = ['title', 'lost', 'unsure', 'replaced', ...opKinds.flatMap((k) => (k === 'library'
+  ? [...new Set([...appSrc.matchAll(/'recipe_(library_\w+)'/g)].map((m) => m[1]))] : k))].map((k) => 'ops.' + k);
+check('hver operasjon i SHARE_OPS har sin tekst, og ingen tekst er overflødig',
+  opKinds.length > 10 && opKeys.slice().sort().join() === Object.keys(T).filter((k) => k.startsWith('ops.')).sort().join(),
+  opKeys.filter((k) => !T[k]).join(', '));
 
 /* ---------- 6. Ingen norsk tekst utenom ordboken ---------- */
 /* Heuristikken: en streng med æ/ø/å, eller med et av de norske ordene under,

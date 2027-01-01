@@ -110,6 +110,8 @@ origin, i klartekst. De to øverste postene er de tunge:
 | `sb-<prosjekt-ref>-auth-token` | hele sesjonen: `access_token` (kortlevd JWT), **`refresh_token`**, og brukeren | skrives av supabase-js selv (`persistSession` og `autoRefreshToken` står på klientens standard `true`). Fornyer seg selv så lenge posten finnes; forsvinner ved utlogging |
 | `mine-lister-v1:<uid>` (`cacheKey()`) | offline-bufferen: HELE brukerens innhold, pluss synk-basen og gravsteinene | til utlogging/kontosletting rydder den. Den usuffikserte `mine-lister-v1` kan ligge igjen fra tiden før kontoer, og leses bare av migreringsflyten nederst |
 | `mine-lister-v1:<uid>:tab:<fane>` | usynkede endringer fra en fane som ble lukket — samme brukerinnhold som bufferen («Flere faner deler bufferen») | til neste synk-runde har flettet dem inn, eller kontoen slettes |
+| `hk-ops:<uid>:<id>` | én ventende delings-operasjon (e-postadressen ved en invitasjon, navnet på objektet) — «Bakgrunns-operasjonskøen» | til serveren har svart på den, eller kontoen slettes |
+| `hk-ops-last:<uid>:<ting>` | det siste valget for en delings-operasjon (løpenummer og tidspunkt) — samme sted | sju døgn, eller til kontoen slettes |
 | `mine-lister-device` | enhetens `deviceId` — `org`/`posOrg` i LWW-stemplingen | permanent på enheten |
 | `huskis-lang`, `huskis-theme` | språk og drakt, bevisst PER ENHET (`docs/sprak.md`, `docs/mork-drakt.md`) | permanent på enheten |
 | `hk-migrated:<uid>` | engangsflagg for v1-migreringen | permanent på enheten |
@@ -218,6 +220,11 @@ omgå den. Men en fane som står åpen skal ikke bli stående med kontoens innho
 på skjermen i opptil en time: `get_my_doc()` bærer derfor `session_ok`, ett
 indeksoppslag på økt-id-en fra tokenet. Er den `false`, går klienten samme vei
 som en vanlig utlogging — i praksis innen én synk-runde (5 s).
+
+**«Logg ut» sier fra når noe venter** (`syncStatus.unsaved()`: avvisninger,
+ventende skrivinger, operasjonskøen og notatkøene). Bekreftelsen sier da at
+endringene blir liggende på enheten — eller, når den lokale bufferen ikke lar seg
+skrive, at de går tapt. Er alt lagret, er det den vanlige bekreftelsen.
 
 **Fjern-utlogging er ikke datatap.** Nedriggingen er NØYAKTIG `logout()`:
 synken stoppes, minnet tømmes, og de brukerspesifikke postene på disken blir
@@ -704,7 +711,7 @@ kan alltid gjøre neste operasjon umiddelbart, uansett hvor treg forrige er:
 
 - **Serialisering**: neste operasjon starter først når forrige er ferdig, så to
   skrivinger på samme rad aldri lander i feil rekkefølge.
-- **Koalescering** (`key` + `merge`): en operasjon med samme nøkkel som en som
+- **Koalescering** (`key`): en operasjon med samme nøkkel som en som
   VENTER i køen slås sammen med den (siste tilstand vinner) — lås-spam blir én
   `set_locked` med sluttilstanden, gjentatt omrokkering én `memberships.pos`-skriving.
 - **Kjeding** (`op.value`): resultatet av en ferdig operasjon er tilgjengelig
@@ -715,8 +722,8 @@ kan alltid gjøre neste operasjon umiddelbart, uansett hvor treg forrige er:
 - **Forutsetninger** (`waitFor`): en operasjon som avhenger av at doc-synken
   har pushet en rad først (inviter/lås et NYOPPRETTET objekt), blir stående
   fremst i køen til `rowKnownToServer(id)` er sann (raden finnes i `lastMy`).
-  Gir opp med rollback etter ~60 s, så en rad som aldri dukker opp ikke låser
-  køen evig.
+  Gir opp med rollback etter ~60 s med kontakt med serveren, så en rad som aldri
+  dukker opp ikke låser køen evig. Tid uten nett teller ikke.
 - **Nettverksfeil** (offline): operasjonen legges fremst igjen og prøves med
   backoff (maks 15 s); `online`-hendelsen og «Prøv igjen» napper køen i gang
   (`retryNow`, som også nullstiller backoffen). Rekkefølgen bevares — alt bak
@@ -727,11 +734,77 @@ kan alltid gjøre neste operasjon umiddelbart, uansett hvor treg forrige er:
   operasjonen aldri var mulig. Teknikken logges (`console.warn`). Slike
   operasjoner havner IKKE i lagringsstatusens avvisningsliste: de er rullet
   tilbake, så det finnes ingenting igjen å prøve om igjen.
-- Ved utlogging (`cloudStop`) tømmes køen og overlayene (operasjonene tilhørte
-  den gamle sesjonen). En operasjon som allerede er I LUFTA kan ikke avbrytes,
-  men en epoke-teller gjør at resultatet forkastes når den lander — ingen
-  callbacks og ingen nettverks-retry, så arbeid fra forrige konto aldri kjører
-  videre under en ny innlogging.
+- Ved utlogging (`cloudStop`) tømmes køen og overlayene i MINNET; postene på
+  enheten (under) blir liggende til kontoen logger inn igjen. En operasjon som
+  allerede er I LUFTA kan ikke avbrytes, men en epoke-teller gjør at resultatet
+  forkastes når den lander — ingen callbacks og ingen nettverks-retry, så arbeid
+  fra forrige konto aldri kjører videre under en ny innlogging.
+
+**Én beskrivelse per slags operasjon** (`SHARE_OPS`): nøkkel, forutsetninger,
+overlay, kall og tilbakerulling, med `args` som rene data. `shareOp(kind, args,
+ui)` legger den i køen; kallstedet gir bare sine egne reaksjoner (`ui`). Den
+samme beskrivelsen brukes når en operasjon tas opp igjen etter en omstart.
+
+**Køen overlever en omstart** (`opStore`). Hver operasjon har sin egen post,
+`hk-ops:<konto>:<id>`, fra brukeren gjorde den til serveren har svart:
+
+- Posten sier hvilken FANE som har den i køen. Fanen holder en Web Lock så lenge
+  den lever; en post uten levende fane tas over av den neste synk-runden
+  (`adoptShareOps`, først i `cloudCycle` så overlayene står før noe flettes).
+  Uten Web Locks (gamle nettlesere) overtas alt — operasjonene tåler å bli gjort
+  to ganger.
+- Er operasjonen eldre enn sju døgn, kjøres den ikke: en gammel lås skal ikke slå
+  en nyere. Den rulles tilbake og meldes.
+- Lar den seg ikke gjøre etter en omstart, sier en egen beskjed hva som ikke ble
+  gjennomført. Kan serveren ha fått den FØR omstarten (`sent`), sier beskjeden i
+  stedet at det ikke er bekreftet — et nei kan da bety at den alt var utført.
+- Det NYESTE valget vinner, ikke det som kom sist i køen. Hver operasjon noterer
+  seg i `hk-ops-last:<konto>:<ting>` med et løpenummer for enheten (klokken kan
+  stilles). Tingen er nøkkelen, eller `topic` for dem som ikke slås sammen i køen:
+  tilgangen til én person på ett objekt, én offentlig lenke, én invitasjon, eller
+  hele biblioteket til én person. En eldre operasjon på det samme droppes, også når
+  det nyere alt er utført og fanen som gjorde det er lukket (`opStore.outdated`,
+  ved overtakelse og rett før kallet).
+  - `yields` sier hvilke nyere handlinger en operasjon viker for; uten feltet
+    viker den for alt nyere på samme ting. Det som TAR BORT tilgang, viker for det
+    som gir den igjen først når det er gjennomført: «slå av lenken, og lag en ny»
+    er to steg. Det viker aldri for noe som tar bort noe annet («fjern medlemmet»
+    og «trekk tilbake invitasjonen»; min delte kokeboksamling til en person og
+    personens til meg). En overtatt operasjon settes inn foran det som er valgt
+    etter den.
+  - Et valg som ikke fikk plass på enheten, kan gå tapt ved en omlasting. Det
+    stopper likevel et eldre valg om noe annet, så «fjern» ikke ender med at en
+    eldre «gjør til medeier» blir sendt. Et eldre, likt valg og et eldre valg som
+    tar bort tilgang, står da fortsatt.
+  - Er det helt fullt, får de levende fanene valget direkte (`BroadcastChannel`),
+    og en ny fane spør dem om valgene de har. Et nytt valg får et høyere nummer
+    enn alt fanen kjenner: på enheten, i minnet og mottatt fra de andre. Er
+    numrene like, avgjør tidspunktet.
+  - Grensen: når lagringen er full, kan en fane uten kanalen, eller en som ikke
+    rekker å svare før den nye fanen velger (frosset eller i bakgrunnen), ikke ta
+    hensyn til den andres valg. Da, og når to faner sender i samme øyeblikk,
+    avgjør serverens rekkefølge, og et eldre valg som gir tilgang, kan vinne.
+  - Gjaldt det en annen handling, sier en kort melding hva som ikke ble gjort
+    (`reportReplacedOp`). Lås, plassering og lignende slås sammen stille, som i køen.
+  - Notatene ryddes etter sju døgn, når ingen operasjon venter (`opStore.prune`).
+- Rett før kallet sjekkes det at økten tilhører kontoen operasjonen ble gjort på
+  (`sessionIs`). Fanene kan dele innlogging, og en annen fane kan ha byttet den.
+  Gjør den ikke det, blir operasjonen stående fremst i køen og prøves igjen.
+- Logger fanen ut, slipper den postene (`release`), så en annen fane på kontoen
+  tar dem over; et kall som alt er ute, slippes først når det er avgjort.
+- Får en post ikke plass på enheten, prøves den igjen hver synk-runde og når
+  brukeren vil logge ut. Ligger den da fortsatt bare i minnet, sier
+  utloggingen at den går tapt (`syncStatus.onlyInMemory`, også for notatkøene).
+- Kontosletting fjerner postene.
+
+**«Forlat» og basen.** Et forlatt objekt tas ut av `cloudBase`/`state._base` i
+det øyeblikket brukeren forlater det (`withoutSuppressed`), hver for seg: den
+første er tom fra en flytting eller en godtatt invitasjon til neste pull. Sto det igjen der,
+ville en omstart før `leave_share` landet lest «finnes i basen, ikke lokalt» som
+en sletting — og slettet innholdet for de andre eierne.
+
+Påminnelsene går gjennom den samme køen, men har sin egen lagring
+(`remindPending`). Vokter: `tests/op-queue.test.js`.
 
 **Optimistiske overlays** holder lokal visning stabil over synk-rebuilds til
 operasjonen har landet (applyMyDoc bygger ellers fra serverens metadata, som
@@ -742,11 +815,6 @@ patchen har landet), `suppressedRows` (forlatte delinger, filtreres fra pull),
 `suppressedInvites` (besvarte invitasjoner, filtreres fra innboksen). Ryddes
 av operasjonens onDone/onError når køen ikke har flere operasjoner for samme
 nøkkel, fulgt av en resynk.
-
-Avveining: køen lever i minnet. Lukkes fanen FØR en køet operasjon har landet,
-er den borte (samme vindu som et vanlig RPC-kall hadde; doc-synkede endringer
-overlever derimot via localStorage-cachen). Operasjoner committes ikke ved
-`pagehide` — det finnes ingen synkron flush for autentiserte RPC-er.
 
 ## Rolle- og capability-rendring (delt innhold)
 

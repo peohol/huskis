@@ -75,6 +75,7 @@
   "tests/notifications.test.js": 9,
   "tests/object-menu.test.js": 37,
   "tests/onboarding.test.js": 49,
+  "tests/op-queue.test.js": 25,
   "tests/ota-fetch.test.js": 11,
   "tests/ota-rig.test.js": 0,
   "tests/push-auth.test.js": 0,
