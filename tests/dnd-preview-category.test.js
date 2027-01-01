@@ -6,6 +6,9 @@
   kategori som nettopp hadde åpnet seg — viste hullet kategorien man kom fra,
   mens punktet landet der fingeren var.
 
+  Hullet skal være med STRAKS inn i en åpen kategori, og en lukket kategori skal
+  åpne seg også når den siste bevegelsen er den første inne i den.
+
   Fasiten er geometrien: kategorien pekeren står i (ingen = nivå 1), lest når
   alt står i ro. Hullet skal stå der, og slippet skal ikke flytte på det.
 
@@ -86,7 +89,20 @@ const under = (p, rot, y) => p.evaluate(([rot, y]) => {
   return k ? k.dataset.id : 'nivå 1';
 }, [rot, y]);
 
-async function prøv(p, navn, touch, { idé, lukketB, via, mål }) {
+/* Vent til hullet og kategoriene har ligget stille i 700 ms: lengre enn peek
+   (200) og rundene etterpå, også når maskinen er travel. */
+async function iRo(p, rot) {
+  const bilde = () => p.evaluate((rot) => [...document.querySelectorAll(rot + ' .category, ' + rot + ' [data-dnd-placeholder]')]
+    .map((e) => { const r = e.getBoundingClientRect(); return Math.round(r.top) + ',' + Math.round(r.bottom); }).join(' '), rot);
+  let sist = await bilde(), siden = Date.now();
+  for (const slutt = Date.now() + 8000; Date.now() < slutt && Date.now() - siden < 700;) {
+    await p.waitForTimeout(50);
+    const nå = await bilde();
+    if (nå !== sist) { sist = nå; siden = Date.now(); }
+  }
+}
+
+async function prøv(p, navn, touch, { idé, lukketB, via, mål, sprang, hvile = 700 }) {
   const rot = idé ? '#ideas-body' : '#board';
   await seed(p, idé, lukketB);
   const kat = (id) => rot + ' .category[data-id="' + id + '"]';
@@ -96,10 +112,17 @@ async function prøv(p, navn, touch, { idé, lukketB, via, mål }) {
     await G.travel(p, { x: s.x, y: (await boks(p, kat(via) + ' .cat-head')).y }, touch);
     await p.waitForTimeout(500);
   }
-  const y = mål === 'mellom C og D' ? ((await boks(p, kat('C'))).bunn + (await boks(p, kat('D'))).topp) / 2
+  let y = mål === 'mellom C og D' ? ((await boks(p, kat('C'))).bunn + (await boks(p, kat('D'))).topp) / 2
     : (await boks(p, kat(mål) + ' .cat-head')).y;
-  await G.travel(p, { x: s.x, y }, touch);
-  await p.waitForTimeout(700);                 // peek har åpnet, og radene ligger i ro
+  if (sprang) {
+    // Til like over målet, og så inn i ÉN siste bevegelse.
+    await G.travel(p, { x: s.x, y: (await boks(p, kat(mål))).topp - 6 }, touch);
+    await iRo(p, rot);                         // hullet legger seg i mellomrommet, og det flytter målet
+    y = (await boks(p, kat(mål) + ' .cat-head')).y;
+    if (touch) await G.touchMove(p, s.x, y); else await p.mouse.move(s.x, y);
+  } else await G.travel(p, { x: s.x, y }, touch, hvile < 100 ? { settle: 0 } : {});
+  await p.waitForTimeout(hvile);
+  if (hvile >= 700) await iRo(p, rot);         // peek har åpnet, og radene ligger i ro
   const vist = await hull(p, rot), fasit = await under(p, rot, y);
   await G.drop(p, undefined, touch);
   await p.waitForTimeout(400);
@@ -117,6 +140,8 @@ async function kjør(touch, idé) {
   const errs = []; p.on('pageerror', (e) => errs.push(e.message));
   await register(p);
   await prøv(p, navn + ': lukket kategori som åpner seg', touch, { idé, lukketB: true, mål: 'B' });
+  await prøv(p, navn + ': ett sprang inn i en lukket kategori', touch, { idé, lukketB: true, mål: 'B', sprang: true });
+  await prøv(p, navn + ': hodet til en åpen kategori, straks', touch, { idé, mål: 'D', hvile: 30 });
   await prøv(p, navn + ': hodet til en åpen kategori', touch, { idé, mål: 'D' });
   await prøv(p, navn + ': videre fra én kategori til en annen', touch, { idé, via: 'B', mål: 'D' });
   await prøv(p, navn + ': mellomrommet mellom to kategorier', touch, { idé, mål: 'mellom C og D' });

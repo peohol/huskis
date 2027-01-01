@@ -4993,6 +4993,7 @@
 
   function finishDrag() {
     dndSkiftet = false;
+    dndRo = null;
     /* Et VELLYKKET slipp, i motsetning til et tilbakerullet drag. Demoen har
        steg som skal kvitteres ut av selve slippet — også når objektet lander på
        samme plass, der verken pos eller rekkefølge endrer seg og en
@@ -6458,7 +6459,7 @@
     dndRowTargetCont = dndPickRowContainer(dragOverCard());
     dndRefreshRowAccepts();
     dndPreviewKategoriskifte(activeRowBoard());
-    dndKategoriskifteVedRo(activeRowBoard());
+    dndNyttSvarVedRo(activeRowBoard());
   }
   // Sett/oppdater ett peek-lag: start 200 ms-timer på nytt mål, riv ned forrige.
   function setPeekLayer(slot, kind, target) {
@@ -7465,27 +7466,60 @@
      derfor inntil to runder — aldri en løkke. Bare når hullet har skiftet
      kategori siden sist; ellers er plassen dnd-kits. */
   let dndRoTimer = 0;
+  let dndRo = null;               // punktet, og plassen hullet la seg på der
   let dndSkiftet = false;         // har hullet skiftet kategori siden sist ro?
-  function dndKategoriskifteVedRo(b, igjen = 2) {
-    clearTimeout(dndRoTimer);
+  function dndKategoriskifteVedRo(b) {
     if (drag.kind !== 'item' || dndEdgeRules()) return;
-    const el = drag.el, x = drag.lastX, y = drag.lastY;
+    const x = drag.lastX, y = drag.lastY;
+    // Samme punkt: hullet kan ha flyttet seg, men spørsmålet er stilt.
+    if (dndRo && dndRo.x === x && dndRo.y === y) {
+      if (!dndRo.plass) return;
+      clearTimeout(dndRoTimer);
+      dndRoTimer = setTimeout(dndNoterRo, FLIP_MS, dndRo);
+      return;
+    }
+    dndRo = { x, y, plass: null };
+    dndRoRunde(b, dndRo, 2);
+  }
+  const dndRoGjelder = (ro) => drag.active && dndRo === ro && drag.lastX === ro.x && drag.lastY === ro.y;
+  // Glir radene fortsatt? Midt i en glidning ligger de ikke der de ender.
+  const dndRaderGlir = () => dragScope().root.getAnimations({ subtree: true })
+    .some((a) => a.playState === 'running' && !drag.el.contains(a.effect && a.effect.target));
+  function dndRoRunde(b, ro, igjen, vent = 10) {
+    clearTimeout(dndRoTimer);
     dndRoTimer = setTimeout(() => {
-      if (!drag.active || drag.el !== el || drag.lastX !== x || drag.lastY !== y || drag.phMode === 'extract') return;
+      if (!dndRoGjelder(ro) || drag.phMode === 'extract') return;
+      if (vent && dndRaderGlir()) { dndRoRunde(b, ro, igjen, vent - 1); return; }
       const over = dragOverCard();
       if (!over || dndPeekTarget(over)) return;
-      const før = [el.parentNode, el.nextElementSibling];
+      const el = drag.el, før = [el.parentNode, el.nextElementSibling];
       const cont = dndPickRowContainer(over);
       dndSetRowTarget(cont);
       const ut = cont !== el.parentNode && (dndErHylle(cont) || dndErHylle(el.parentNode));
       if (!dndSkiftet && !ut) return;
       dndPreviewKategoriskifte(b, true);
-      dndSkiftet = false;
       if (igjen > 1 && (el.parentNode !== før[0] || el.nextElementSibling !== før[1])) {
-        dndSkiftet = true;
-        dndKategoriskifteVedRo(b, igjen - 1);
+        dndRoRunde(b, ro, igjen - 1);
+        return;
       }
-    }, FLIP_MS + 50);
+      dndSkiftet = false;
+      dndNoterRo(ro);
+    }, vent < 10 ? 50 : FLIP_MS + 50);
+  }
+  /* DET MAN SÅ, ER DET MAN FÅR. To plasser kan begge være riktige for samme
+     punkt: hullet skyver raden ved siden av til den andre siden av pekeren. Da
+     kunne `pointerup` bytte dem om. Har fingeren ligget i ro, gjelder plassen
+     hullet viste (`dndSettleAtRelease`). */
+  function dndNoterRo(ro) {
+    if (!dndRoGjelder(ro)) return;
+    const cont = drag.el.parentNode, over = dragOverCard();
+    ro.plass = cont && cont === dndPickRowContainer(over)
+      ? { cont, neste: dndRowSibling(drag.el, 1) } : null;
+  }
+  // Peek har åpnet målet: samme punkt, men et nytt svar.
+  function dndNyttSvarVedRo(b) {
+    dndRo = null;
+    dndKategoriskifteVedRo(b);
   }
   // Etterslepsrunden (`dndRowPolicyCatchUp`) for listetavla og idéene: bare
   // spørsmålet «hvilken kategori?» stilles på nytt. Hele politikken der endret
@@ -7495,6 +7529,9 @@
     dndSyncIntent(b.manager.dragOperation);
     dndKategoriskifteVedRo(b);
     if (drag.lastX === dndPolicyX && drag.lastY === dndPolicyY) return;
+    // Var den siste bevegelsen den første inne i en LUKKET kategori, har
+    // politikken ikke sett den: uten dette startet peek-timeren aldri.
+    updatePeek(drag.lastX, drag.lastY);
     const over = dragOverCard();
     if (!over || dndPeekTarget(over)) return;
     dndSetRowTarget(dndPickRowContainer(over));
@@ -7878,6 +7915,12 @@
     dndSyncIntent(b.manager.dragOperation);
     const over = dragOverCard();
     dndPeekPending = dndPeekTarget(over);
+    const sett = !dndPeekPending && dndRo && dndRoGjelder(dndRo) && dndRo.plass;
+    if (sett && sett.cont.isConnected && (!sett.neste || sett.neste.parentNode === sett.cont)) {
+      if (sett.neste) sett.cont.insertBefore(drag.el, sett.neste);
+      else appendToItemsEnd(sett.cont, drag.el);
+      return;
+    }
     const cont = dndPickRowContainer(over);
     if (dndPeekPending || !cont || cont === drag.el.parentNode || dndInCollapsedTarget(cont)) return;
     if (!b.registry.accepts(drag.el, cont)) return;
