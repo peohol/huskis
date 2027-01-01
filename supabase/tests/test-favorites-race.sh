@@ -20,6 +20,8 @@
 #   8. … eller mens en opprydding holder favorittlåsen: beskjeden er «prøv igjen».
 #   9. Området slettes for godt mens noen holder favorittlåsen: slettingen har
 #      ingenting å rydde etter medlemmene og venter ikke.
+#  10. B merker et notat, og A sletter notatboken det ligger i (notatet består,
+#      og B mister det) før Bs skriving er committet: oppryddingen venter på B.
 #
 # Kjøres av run-tests.sh. Autoritativt: docs/favoritter.md.
 # ============================================================
@@ -147,3 +149,24 @@ som "$A" 0 "set local lock_timeout = '300ms'; delete from public.universes where
 wait "$p1"
 [ "$(på "$B" "$K")" = 0 ] || feil "9: favoritt på en slettet liste"
 ok "9: området slettet mens noen holdt favorittlåsen — ingen venting"
+
+NP='fa1e0000-0000-0000-0000-000000000007'
+NF='fa1e0000-0000-0000-0000-000000000008'
+N='fa1e0000-0000-0000-0000-000000000009'
+fikstur
+$PSQL >/dev/null <<SQL
+delete from public.note_projects where id = '$NP';
+delete from public.tombstones where resource_id in ('$NP', '$NF', '$N');
+select set_config('request.jwt.claim.sub', '$A', false);
+set role authenticated;
+insert into public.note_projects (id, owner_id, name, kind, ts, org) values ('$NP', '$A', 'Hylle', 'note', 1, 'a');
+insert into public.note_folders (id, owner_id, project_id, name, ts, org) values ('$NF', '$A', '$NP', 'Bok', 1, 'a');
+insert into public.notes (id, owner_id, project_id, folder_id, title, ts, org) values ('$N', '$A', '$NP', '$NF', 'Notat', 1, 'a');
+reset role;
+insert into public.memberships (user_id, note_folder_id, role) values ('$B', '$NF', 'member');
+SQL
+kappløp 10 "$B" "insert into public.favorites (user_id, id, note_id, active, ts, org) values ('$B', 'note:$N', '$N', true, 1, 'b')" \
+  "$A" "delete from public.note_folders where id = '$NF'"
+[ "$($PSQL -c "select count(*) from public.notes where id = '$N'")" = 1 ] || feil "10: notatet skulle bestå"
+[ "$($PSQL -c "select count(*) from public.favorites where user_id = '$B' and active and note_id = '$N'")" = 0 ] || feil "10: favoritten står på uten tilgang"
+ok "10: notatboken slettet mens et notat i den ble merket — favoritten er av"

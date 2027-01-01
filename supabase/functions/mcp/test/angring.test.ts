@@ -366,4 +366,27 @@ Deno.test('angre en gjenoppretting: en endring med gammel klienttid (feil klokke
   assert(!(await tool(c.access, 'get_content', { id: m.created.id })).in_trash, 'lista står');
 });
 
+Deno.test('angre en gjenoppretting: bare en flytting (pos_ts), og bare bildet av hva som lå der, er hver for seg nok til å stoppe', opts, async () => {
+  const { u, c, folderId } = await oppsett('bildet');
+  // Det som skjer i basen uten at serverens egne tidspunkter røres.
+  const stille = (fn: (t: any) => Promise<unknown>) => sql.begin(async (t: any) => {
+    await t.unsafe('set local session_replication_role = replica');
+    await fn(t);
+  });
+  for (const hva of ['flyttet', 'nytt']) {
+    const l = await tool(c.access, 'create_list', { name: hva, folder_id: folderId, items: ['a'] });
+    const a = (await tool(c.access, 'get_content', { id: l.created.id })).items[0].id;
+    await tool(c.access, 'trash_content', { ids: [l.created.id] });
+    const r = await tool(c.access, 'restore_content', { ids: [l.created.id] });
+    assert(!r.isError, json(r));
+    await stille((t) => hva === 'flyttet'
+      ? t`update public.items set pos = 9, pos_ts = ${Date.now() + 1000}, pos_org = 'd-app' where id = ${a}`
+      : t`insert into public.items (id, owner_id, card_id, text, ts, org, pos_ts, pos_org, created_at, updated_at)
+          values (gen_random_uuid(), ${u}, ${l.created.id}, 'sent synket', 1, 'd-old', 1, 'd-old', '2020-01-01', '2020-01-01')`);
+    const und = await tool(c.access, 'undo_agent_action', { activity_id: r.activity_id });
+    eq(und.error?.code, 'undo_conflict', hva + ': ' + json(und));
+    assert(!(await tool(c.access, 'get_content', { id: l.created.id })).in_trash, hva + ': lista står');
+  }
+});
+
 Deno.test({ name: 'rydd', ...opts, fn: async () => { await sql.end(); await closeDb(); } });

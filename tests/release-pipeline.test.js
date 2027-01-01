@@ -241,6 +241,8 @@ for (const f of FUNKSJONER) {
   const setninger = s.match(/"[^"]*public\.mcp_[^"]*"/g) || [];
   check('… og hver SQL-setning er bundet til testklienten',
     setninger.length >= 2 && setninger.every((x) => /where (client_)?id = :'k'/.test(x)), setninger.join(' | '));
+  check('… nullstiller hentetidspunktet, så sjekken ikke består på en bufret rad',
+    setninger.some((x) => /^"update public\.mcp_clients set fetched_at = null where id = :'k';"$/.test(x)), setninger.join(' | '));
   check('… sletter aldri en klient, tilkobling eller token',
     !!s && !/delete from public\.mcp_(clients|grants|tokens)/.test(s) && !/mcp_(grants|tokens)/.test(s));
   check('… rydder også når noe feiler (trap … EXIT)', /trap rydd EXIT/.test(s));

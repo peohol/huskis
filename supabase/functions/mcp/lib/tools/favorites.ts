@@ -69,12 +69,15 @@ export async function lockTargets(t: Sql, targets: { table: Table; id: string }[
 /**
  * Brukerens favoritter, låst og ferske. Alle radene låses (rekken kan bli telt
  * opp på nytt), så målene til ALLE tas først: ellers kunne vi holdt
- * favorittlåsen og ventet på en rad som slettes sammen med objektet sitt.
+ * favorittlåsen og ventet på en rad som slettes sammen med objektet sitt. Av
+ * samme grunn låses BARE radene vi har målet til: en favoritt en annen enhet la
+ * til etter lesingen, regnes som lagt til etter dette kallet.
  */
 async function lockFavorites(ctx: Ctx, targets: Obj[]): Promise<Fav[]> {
-  const ids: Row[] = await ctx.t`select id from public.favorites where user_id = ${ctx.uid}`;
-  await ctx.system(() => lockTargets(ctx.t, [...targets, ...ids.map((r) => ({ table: tableOf(r.id), id: targetId(r.id) }))]));
-  const rows: Row[] = await ctx.t`select * from public.favorites where user_id = ${ctx.uid} order by id for update`;
+  const known: Row[] = await ctx.t`select id from public.favorites where user_id = ${ctx.uid}`;
+  const ids = [...new Set([...targets.map(favId), ...known.map((r) => r.id)])];
+  await ctx.system(() => lockTargets(ctx.t, ids.map((id) => ({ table: tableOf(id), id: targetId(id) }))));
+  const rows: Row[] = await ctx.t`select * from public.favorites where user_id = ${ctx.uid} and id = any(${ids}::text[]) order by id for update`;
   return rows.map(favOf);
 }
 

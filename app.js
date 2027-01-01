@@ -1238,6 +1238,8 @@
         ? lastTopFocus : lastOutsideFocus;
     if (from && from.el && !ov.contains(from.el)) overlayReturn.set(ov, from);
     overlayStack.push(ov);
+    // Satte åpne-koden fokus selv, kom `focusin` før laget lå på stabelen.
+    if (ov.contains(prev)) lastTopFocus = { ov, el: prev, sel: selectorForFocused(prev) };
     // Flytt fokus inn — men bare hvis åpne-koden ikke allerede gjorde det selv
     // (bekreftelsesdialogen fokuserer OK-knappen, «Slett konto» sveipefeltet,
     // innstillingsmodalen navnefeltet). Panelet, ikke første knapp: da leser
@@ -10610,7 +10612,7 @@
     if (confirmModalEl && !confirmModalEl.hidden) { closeConfirm(false); return true; } // øverst
     const delAcc = document.getElementById('delete-account-modal');
     if (delAcc && !delAcc.hidden) { closeDeleteAccount(); return true; } // over konto-modalen
-    if (aiGrantModalEl && !aiGrantModalEl.hidden) { closeAiGrantModal(); return true; } // over konto-modalen
+    if (aiGrantModalEl && !aiGrantModalEl.hidden) { closeAiGrantModal(!whole); return true; } // over konto-modalen
     if (avatarModal && !avatarModal.hidden) { closeAvatarEditor(); return true; } // over konto-modalen
     const share = document.getElementById('share-modal');
     const place = document.getElementById('place-modal');
@@ -28155,6 +28157,7 @@
     if (!await askConfirm({ title: tr('ai.disconnectTitle'), message: tr('ai.disconnectMsg', { name }),
       okLabel: tr('ai.disconnect') })) return;
     const client = acli();
+    if (!client) { showToast(tr('ai.saveFailed')); return; }
     const { data, error } = await client.rpc('mcp_grant_revoke', { p_id: g.id });
     if (error) { showToast(tr('ai.saveFailed')); return; }
     aiGrants = data || [];
@@ -28355,11 +28358,17 @@
     const first = aiGrantBody.querySelector('input, button');
     if (first) first.focus();
   }
-  function closeAiGrantModal() {
+  async function closeAiGrantModal(ask) {
     if (aiGrantModalEl.hidden) return;
     // Å lukke godkjenningen er det samme som å avslå: assistenten skal få et
-    // svar, ikke bli stående og vente til forespørselen går ut.
+    // svar, ikke bli stående og vente til forespørselen går ut. Brukeren sendes
+    // da ut av appen, så Escape, tilbake og krysset (`ask`) spør først.
     const m = aiModal;
+    if (ask && m && m.mode === 'consent') {
+      if (!await askConfirm({ title: tr('ai.denyTitle'), message: tr('ai.denyMsg', { name: m.clientName }),
+        okLabel: tr('ai.deny'), cancelLabel: tr('common.back'), focusCancel: true })) return;
+      if (aiModal !== m) return;
+    }
     aiGrantModalEl.hidden = true;
     aiModal = null;
     updateModalOpenClass();
@@ -28382,6 +28391,7 @@
       m.error = tr('ai.scopeEmpty'); paintAiGrantForm(); return;
     }
     const client = acli();
+    if (!client) { m.error = tr('ai.saveFailed'); paintAiGrantForm(); return; }
     const okBtn = document.getElementById('ai-grant-ok');
     okBtn.disabled = true;
     const perms = ['read'].concat(AI_PERMS.filter((p) => m.perms.has(p)));
@@ -28503,8 +28513,8 @@
   }
 
   if (aiGrantModalEl) {
-    document.getElementById('ai-grant-close').addEventListener('click', closeAiGrantModal);
-    document.getElementById('ai-grant-cancel').addEventListener('click', closeAiGrantModal);
+    document.getElementById('ai-grant-close').addEventListener('click', () => closeAiGrantModal(true));
+    document.getElementById('ai-grant-cancel').addEventListener('click', () => closeAiGrantModal());
     document.getElementById('ai-grant-ok').addEventListener('click', submitAiGrantModal);
     aiGrantModalEl.addEventListener('click', (ev) => { if (ev.target === aiGrantModalEl && aiModal && aiModal.mode === 'edit') closeAiGrantModal(); });
   }

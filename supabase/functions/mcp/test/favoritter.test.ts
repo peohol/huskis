@@ -293,6 +293,47 @@ Deno.test('favoritter: et notat løsnes og notatboken slettes mens et medlem end
   eq(json(await alle(annen)), json([l]), 'boken er borte, listen lagt til');
 });
 
+Deno.test('favoritter: en notatbok merkes på en annen enhet og slettes av eieren midt i kallet — ingen vranglås', opts, async () => {
+  const { u, liste, lag, area } = await oppsett('fav-midt');
+  const l = await liste('L'), hylle = await lag('shelf', 'Hylle'), bok = await lag('notebook', 'Bok', hylle);
+  await sql`insert into public.notes (id, owner_id, project_id, folder_id, kind, title, body, ts, org) values (gen_random_uuid(), ${u}, ${hylle}, ${bok}, 'note', 'N', '{"v":1,"blocks":[]}'::jsonb, 1, 'x')`;
+  const annen = await user('fav-midt-b');
+  await sql`insert into public.memberships (universe_id, user_id, role) values (${area}, ${annen}, 'member')`;
+  await sql`insert into public.memberships (note_project_id, user_id, role) values (${hylle}, ${annen}, 'member')`;
+  await sql`insert into public.memberships (note_folder_id, user_id, role) values (${bok}, ${annen}, 'member')`;   // slettingen må rydde favorittene
+  const c = await connect(annen, ['read', 'shared', 'favorites']);
+  // Egne tilkoblinger: kallet har lest favorittene og venter på listen …
+  const holder = await sql.reserve(), eier = await sql.reserve();
+  const venter = async (antall: number) => {
+    for (let i = 0; i < 60; i++) {
+      if ((await holder`select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()`)[0].n >= antall) return;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    throw new Error('FEIL: ventet ' + antall + ' låste kall');
+  };
+  let r: any;
+  try {
+    await holder`begin`;
+    await holder`select 1 from public.cards where id = ${l} for update`;
+    const kall = endre(c.access, { op: 'add', target_id: l });
+    await venter(1);
+    // … da merkes boken, og eieren sletter den med notatet fortsatt i seg.
+    await eier`insert into public.favorites (user_id, id, note_folder_id, active, ts, org) values (${annen}, ${'noteFolder:' + bok}, ${bok}, true, 1, 'd-b')`;
+    await eier`begin`;
+    await eier`delete from public.note_folders where id = ${bok}`;
+    await holder`commit`;
+    // Kallet skal fullføre uten å vente på den slettede raden; venter det, låser committen.
+    await Promise.race([kall, new Promise((f) => setTimeout(f, 500))]);
+    await eier`commit`;
+    r = await kall;
+  } finally {
+    await holder`rollback`; await eier`rollback`;
+    holder.release(); eier.release();
+  }
+  assert(!r.isError, json(r));
+  eq(json(await alle(annen)), json([l]), 'listen er lagt til, boken er borte');
+});
+
 Deno.test('favoritter: plasseringen teller opp på nytt når det ikke er plass mellom naboene', opts, () => {
   const f = (id: string, pos: number) => ({ id, active: true, pos, ts: 0, org: '', pos_ts: 0, pos_org: '' });
   const rows = [f('a', 1), f('b', 1), f('c', 2)];

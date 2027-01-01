@@ -55,7 +55,7 @@ async function noteParent(ctx: Ctx, a: Row, recipe: boolean): Promise<{ project:
 const createNote: ToolDef = {
   name: 'create_note',
   title: 'Lag et notat',
-  description: 'Lager et nytt notat med innhold. content er Markdown som standard (overskrifter #/##/###, punktlister, nummererte lister, **fet**, *kursiv*, lenker, ---); format: text tar teksten bokstavelig. Plassering: notebook_id eller shelf_id, ellers standard notatbok/bokhylle.',
+  description: 'Lager et nytt notat med innhold. content er Markdown som standard (overskrifter #/##/###, punktlister, nummererte lister, **fet**, *kursiv*, lenker, ---); tomme avsnitt tas ikke vare på. format: text tar teksten bokstavelig. Plassering: notebook_id eller shelf_id, ellers standard notatbok/bokhylle.',
   inputSchema: {
     type: 'object',
     properties: {

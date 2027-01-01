@@ -86,6 +86,13 @@ export function clip(s: string, n: number): string {
   return s.length > n ? s.slice(0, Math.max(0, n - 1)) + '…' : s;
 }
 
+/** /64-nettet til en IPv6-adresse, i én skrivemåte uansett hvordan adressen er forkortet. */
+function net64(v: string): string {
+  const [head, tail] = v.toLowerCase().split('::').map((p) => p.split(':').filter(Boolean));
+  const groups = tail ? [...head, ...Array(Math.max(0, 8 - head.length - tail.length)).fill('0'), ...tail] : head;
+  return groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, '')).join(':') + '::/64';
+}
+
 /**
  * Adressene vi kan telle på, bare til takt (de hashes).
  * - `peer`: forbindelsen slik Supabases kant ser den (`cf-connecting-ip`,
@@ -94,13 +101,14 @@ export function clip(s: string, n: number): string {
  * - `claimed`: brukerens adresse slik Vercel videresender den. Den er riktig
  *   via huskis.no, men kan settes fritt av den som kaller funksjonen direkte.
  * Grensene settes derfor på BEGGE: en stram på `claimed` og en romsligere på
- * `peer`, så forfalskede hoder ikke gir fri takt.
+ * `peer`, så forfalskede hoder ikke gir fri takt. En IPv6-adresse telles som
+ * /64-nettet sitt: én abonnent har hele nettet og kan bytte adresse fritt.
  */
 export function ipKeys(req: Request): { claimed: string; peer: string } {
   const h = req.headers;
   const first = (v: string | null) => (v || '').split(',')[0].trim();
   // Bare noe som ser ut som en adresse telles; alt annet («*», tekst) er peer.
-  const ip = (v: string) => /^[0-9.]{7,15}$/.test(v) || /^(?=.*:)[0-9a-f:]{2,39}$/i.test(v) ? v : '';
+  const ip = (v: string) => /^[0-9.]{7,15}$/.test(v) ? v : /^(?=.*:)[0-9a-f:]{2,39}$/i.test(v) ? net64(v) : '';
   const peer = ip(first(h.get('cf-connecting-ip'))) || ip(first(h.get('x-real-ip'))) || 'ukjent';
   const claimed = ip(first(h.get('x-vercel-forwarded-for'))) || ip(first(h.get('x-forwarded-for'))) || peer;
   return { claimed, peer };

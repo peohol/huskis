@@ -20,6 +20,8 @@
         samme seksjon; stegnummereringen er per gruppe.
      7. Normaliseringen: ukjente felter kastes, duplikat-id-er får nye, og
         søketeksten har alt det lesbare.
+     9. Summen på tvers av oppskrifter: enheter av samme slag regnes om, vekt og
+        volum blandes ikke, spenn summeres i begge ender.
      8. Tre-veis fletting (samtidige endringer): ulike linjer og ulike felt
         overlever begge, nye linjer fra begge kommer med der de ble satt inn,
         en endring vinner over en sletting, en konflikt i samme felt beholder
@@ -421,6 +423,29 @@ const clone = (x) => JSON.parse(JSON.stringify(x));
   const f = clone(base); f.step.items.push(S('s9', 'Server'));
   const k3 = R.mergeRecipeInfo(base, e, f);
   log('en vanlig fletting kutter ingenting', k3.cut === false && k3.lost === false);
+}
+
+/* 9. Summen av ingredienser på tvers av oppskrifter. Fasiten er regnet for hånd. */
+{
+  const L = (q, u, t, from, x) => Object.assign({ q, q2: null, f: 0, qs: '', u, t, from }, x);
+  const sum = (...l) => R.aggregateIngredients(l, ',').map((x) => [x.amount, x.amount_to, x.unit, x.name]);
+  log('samme vare i ulike enheter av samme slag regnes om (2 dl + 1 l = 12 dl = 1,2 l)',
+    eq(sum(L(2, 'dl', 'melk', 'A'), L(1, 'l', 'Melk', 'B')), [[1.2, undefined, 'l', 'melk']]),
+    JSON.stringify(sum(L(2, 'dl', 'melk', 'A'), L(1, 'l', 'Melk', 'B'))));
+  log('600 g + 0,5 kg = 1,1 kg, og 2 ss + 1 ts = 35 ml',
+    eq(sum(L(600, 'g', 'mel'), L(0.5, 'kg', 'mel'), L(2, 'ss', 'olje'), L(1, 'ts', 'olje')),
+      [[1.1, undefined, 'kg', 'mel'], [35, undefined, 'ml', 'olje']]),
+    JSON.stringify(sum(L(600, 'g', 'mel'), L(0.5, 'kg', 'mel'), L(2, 'ss', 'olje'), L(1, 'ts', 'olje'))));
+  log('vekt og volum av det samme blandes aldri, og ulike varer holdes fra hverandre',
+    eq(sum(L(100, 'g', 'smør'), L(1, 'dl', 'smør'), L(50, 'g', 'mel')),
+      [[100, undefined, 'g', 'smør'], [1, undefined, 'dl', 'smør'], [50, undefined, 'g', 'mel']]));
+  log('spenn: 2–3 + 1 = 3–4',
+    eq(sum(L(2, 'stk', 'egg', 'A', { q2: 3 }), L(1, 'stk', 'egg', 'B')), [[3, 4, 'stk', 'egg']]));
+  const fri = R.aggregateIngredients([L(null, '', 'salt', 'A', { qs: 'litt' }), L(null, '', 'salt', 'B', { qs: 'litt' }),
+    L(5, 'g', 'salt', 'B')], ',');
+  log('en mengde uten tall summeres ikke, og hvor varen kommer fra følger med',
+    fri.length === 2 && fri[0].text === 'litt salt' && eq(fri[0].from, ['A', 'B']) && fri[1].amount === 5 && eq(fri[1].from, ['B']),
+    JSON.stringify(fri));
 }
 
 const ok = results.filter(Boolean).length;
