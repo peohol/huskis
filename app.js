@@ -4840,16 +4840,28 @@
      setningene under draget leses opp av appens eget live-område. */
   function dndSpeakSelf(b) {
     b.manager.registry.plugins.unregister(Smett.Accessibility);
-    let wait = null;
-    const say = (text, delay) => {
-      if (!text) return;   // draget gjelder et annet board på samme manager
+    /* Plassen leses av HULLET, ikke av treffet. Er treffet en beholder — det er
+       det når pekeren står mellom eller utenfor radene — sier biblioteket «sist»,
+       mens raden lander der pekeren er. Etter et slipp er raden alt på plass
+       (og kan være tegnet på nytt), så da er det DEN som leses. */
+    const projected = b.projectedPosition.bind(b);
+    b.projectedPosition = (el) => {
+      const target = b.describeTarget();
+      if (target && target.kind === 'zone') return projected(el);
+      const now = el.isConnected ? el : b.registry.findItem(el.dataset.id);
+      return now ? b.positionText(now) : projected(el);
+    };
+    let wait = null, last = '';
+    const say = (text) => {
       clearTimeout(wait);
-      if (delay) wait = setTimeout(() => announce(text), delay); else announce(text);
+      if (!text || text === last) return;   // tom: draget gjelder et annet board på samme manager
+      last = text;
+      announce(text);
     };
     const on = (ev, fn) => b.manager.monitor.addEventListener(ev, fn);
-    on('dragstart', () => say(b.pickedUpText()));
+    on('dragstart', () => { last = ''; say(b.pickedUpText()); });
     // Underveis kommer det én per bevegelse: bare der pekeren stanser, leses opp.
-    on('dragover', () => say(b.movingText(), 500));
+    on('dragover', () => { clearTimeout(wait); wait = setTimeout(() => say(b.movingText()), 500); });
     on('dragend', (e) => say(e.canceled ? b.cancelledText() : b.droppedText()));
   }
   /* Den ØVRE auto-scroll-sonen skal rekke UNDER den faste toppmenyen: man skal
@@ -5076,7 +5088,7 @@
 
   function finishDrag() {
     dndSkiftet = dndRuller = false;
-    dndRo = dndVist = dndPolicyRunde = null;
+    dndRo = dndVist = dndPolicyRunde = dndRullPunkt = null;
     /* Et VELLYKKET slipp, i motsetning til et tilbakerullet drag. Demoen har
        steg som skal kvitteres ut av selve slippet — også når objektet lander på
        samme plass, der verken pos eller rekkefølge endrer seg og en
@@ -5095,6 +5107,7 @@
     // (f.eks. hvis en drag ble avbrutt uvanlig) så ingen blir stående etter slipp.
     if (drag.ph && drag.ph.parentNode) drag.ph.remove();
     dndReleaseCompact();      // det løftede objektet folder seg ut igjen
+    holdIdeasHeight(false);
     drag.el = null;
     drag.ph = null;
     drag.trashHost = null;
@@ -5863,8 +5876,11 @@
     return x >= r.left - DRAG_TRASH_PAD && x <= r.right + DRAG_TRASH_PAD &&
            y >= r.top && y <= r.bottom + DRAG_TRASH_PAD;
   }
+  // Rullet kassen inn under en finger som står stille, er det ikke et sikte. Er
+  // den alt siktet på, gjelder den så lenge fingeren er på den.
   function pointerOnDragTrash(x, y) {
-    return !!drag.trashArmed && pointerOnCan(x, y, dragTrashBtn());
+    return !!drag.trashArmed && (drag.overTrash || !dndVenterPåRulling())
+      && pointerOnCan(x, y, dragTrashBtn());
   }
   // Arkivet står ved siden av kassen og er nøyaktig like lite å treffe.
   function pointerOnDragArchive(x, y) {
@@ -7531,14 +7547,18 @@
     const root = dragScope().root;
     return root.getBoundingClientRect().top - root.scrollTop + anchorScrollOwn;
   }
-  const dndSammePunkt = (ro) => drag.lastX === ro.x && drag.lastY === ro.y
+  // En finger ligger aldri helt stille: skjelvet skal ikke starte ventetiden på
+  // nytt, ellers kom hullet aldri ut av kategorien fingeren forlot.
+  const DND_RO_SLARK = 6;
+  const dndNær = (ro, slark) => !!ro && Math.hypot(drag.lastX - ro.x, drag.lastY - ro.y) < slark;
+  const dndSammePunkt = (ro) => dndNær(ro, DND_RO_SLARK)
     && Math.abs(dndInnholdTopp() - ro.topp) < 1;
   function dndKategoriskifteVedRo(b) {
     if (drag.kind !== 'item' || dndEdgeRules()) return;
     // Samme punkt: hullet kan ha flyttet seg, men spørsmålet er stilt.
     if (dndRo && dndSammePunkt(dndRo)) return;
     // Har fingeren selv flyttet seg, er det den som gjelder igjen (`dndRuller`).
-    if (dndRo && (dndRo.x !== drag.lastX || dndRo.y !== drag.lastY)) dndRuller = false;
+    if (dndRo && !dndNær(dndRo, DND_RO_SLARK)) dndRuller = false;
     dndRo = { x: drag.lastX, y: drag.lastY, topp: dndInnholdTopp() };
     dndRoRunde(b, dndRo, 2);
   }
@@ -7587,16 +7607,28 @@
      scroll er det ikke — den holder innholdet i ro (`dndInnholdTopp`).
 
      `dndRuller` står til svaret har falt til ro. Så lenge gjelder plassen
-     hullet viser i lista fingeren er i, også når et mellomrom mellom to
-     kategorier glir forbi. Flytter fingeren seg, er det den som gjelder. */
+     hullet viser i lista fingeren er i, også når neste kategori eller et
+     mellomrom glir inn under den. Flytter fingeren seg, er det den som gjelder.
+
+     To ting skrur rullingen ALDRI på: «ny liste» og søppelkassen. Glir de inn
+     under en finger som venter nederst til siden har rullet ferdig, er det ikke
+     et ønske om noen av dem. Fingeren må dit selv (`dndVenterPåRulling`, med
+     slark for en hånd som skjelver). */
   let dndRuller = false;
+  const DND_RULL_SLARK = 16;
+  let dndRullPunkt = null;        // der fingeren sto da siden begynte å rulle
+  const dndVenterPåRulling = () => dndNær(dndRullPunkt, DND_RULL_SLARK);
   let dndPolicyRunde = null;      // { b, update, topp }: den siste politikkrunden
   window.addEventListener('scroll', () => {
     const r = dndPolicyRunde;
     if (!r || !drag.active || dndEdgeRules() || Math.abs(dndInnholdTopp() - r.topp) < 1) return;
     dndRuller = true;
+    if (!dndVenterPåRulling()) dndRullPunkt = { x: drag.lastX, y: drag.lastY };
     dndPolicyX = dndPolicyY = null;
     dndRowPolicy(r.b, r.update);
+    // dnd-kit måler ikke på nytt av rulling: en kasse som gled forbi, sto som mål.
+    const { target } = r.b.manager.dragOperation;
+    if (target && r.b.registry.zoneFor(target)) r.b.manager.collisionObserver.forceUpdate();
   }, { capture: true, passive: true });
   // Peek har åpnet målet: samme punkt, men et nytt svar.
   function dndNyttSvarVedRo(b) {
@@ -7807,9 +7839,7 @@
      under fremover-terskelen, kan ikke det sammenfoldede objektet dekke 20 % av
      naboen uansett hvor man drar: en kategori kom aldri forbi en kategori med
      et par punkter i. Da gjelder det slippet selv bruker (`insertByPoint`):
-     PEKEREN mot naboens midte, så hullet viser der raden lander. Midten av det
-     løftede objektet duger ikke — i idévinduet ligger det et godt stykke unna
-     pekeren (modalen sentreres på nytt når kategorien foldes sammen).
+     PEKEREN mot naboens midte, så hullet viser der raden lander.
 
      Byttet skjer litt FØR midten nås (`DND_MIDT_IVER` av det løftedes høyde):
      ellers ville en kategori ført nøyaktig tilbake til plassen sin stått på
@@ -7840,8 +7870,6 @@
     if (el.parentNode !== drag.el.parentNode) {
       return tilstand.ratio >= Math.min(DND_HYST.swapRatio, tilstand.maks * DND_REACH);
     }
-    // Uten overlapp er naboen bare aktuell når slippet uansett lander her.
-    if (!tilstand.ratio && el.parentNode !== dndRowTargetCont) return false;
     const hullFørst = !!(drag.el.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
     const iver = tilstand.høyde * DND_MIDT_IVER;
     return hullFørst ? tilstand.pekerDy < iver : tilstand.pekerDy > -iver;
@@ -7851,11 +7879,8 @@
     const tilstand = dndSortTilstand(input.droppable, input.dragOperation);
     const midt = dndMidtBytte(input, tilstand);
     if (!(midt === null ? dndSortAdmits(tilstand) : midt)) return null;
-    // Nærmest vinner — målt fra det samme punktet som avgjorde byttet.
-    // Kategoriens egen plass måles likt, ellers er ikke avstandene sammenlignbare.
-    const fraPeker = midt !== null || (drag.kind === 'category' && dndErKilden(input));
-    const d = fraPeker ? Math.abs(tilstand.pekerDy)
-      : Math.hypot(tilstand.senter.dx, tilstand.senter.dy);
+    // Nærmest vinner.
+    const d = Math.hypot(tilstand.senter.dx, tilstand.senter.dy);
     return {
       id: input.droppable.id,
       value: d === 0 ? 1 : 1 / d,
@@ -8004,7 +8029,8 @@
     dndPeekPending = dndPeekTarget(over);
     const cont = dndPickRowContainer(over);
     const sett = !dndPeekPending && dndVist;
-    const gjelder = sett && (sett.cont === cont || (dndRuller && !!over && over.contains(sett.cont)));
+    // Uten noen liste under fingeren, og uten «ny liste», er hullet det eneste svaret.
+    const gjelder = sett && (sett.cont === cont || !over || (dndRuller && over.contains(sett.cont)));
     if (gjelder && sett.cont.isConnected
       && (!sett.neste || sett.neste.parentNode === sett.cont)) {
       if (sett.neste) sett.cont.insertBefore(drag.el, sett.neste);
@@ -8085,6 +8111,11 @@
       priority: Smett.CollisionPriority.Low,
     };
   }
+  // Kassen på rad-nivået: samme spørsmål som markeringen og slippet stiller.
+  const dndTrashCollision = (input) => {
+    const at = input.dragOperation.position.current;
+    return pointerOnDragTrash(at.x, at.y) ? Smett.pointerIntersection(input) : null;
+  };
   // Smett registrerer containerne med `pointerIntersection` og fast lav
   // prioritet. Våre detektorer trenger å bestemme prioriteten selv (hylla har to
   // — se over), så `collisionPriority` nulles: dnd-kit lar en prioritet på
@@ -8100,17 +8131,19 @@
   // slipp i en TOM container.
   function dndTuneRowCollisions(rowBoard) {
     if (!rowBoard) return;
+    const kasse = dragTrashBtn();
     for (const droppable of rowBoard.manager.registry.droppables) {
       const el = droppable.element;
       if (!el || !el.classList) continue;
       const want = el.classList.contains('cat-items') ? dndShelfCollision
         : el.classList.contains('items-container') ? dndLevel1Collision
-          : el.classList.contains('category') ? dndCategoryRowCollision : null;
+          : el.classList.contains('category') ? dndCategoryRowCollision
+            : el === kasse && dndPolicyRunde ? dndTrashCollision : null;
       if (!want || droppable.collisionDetector === want) continue;
       droppable.collisionDetector = want;
       // Containerne bestemmer prioriteten selv (hylla har to — se over);
       // RADENE beholder Smetts egen, som alle andre rader.
-      if (want !== dndCategoryRowCollision) droppable.collisionPriority = null;
+      if (want !== dndCategoryRowCollision && want !== dndTrashCollision) droppable.collisionPriority = null;
     }
   }
 
@@ -9930,6 +9963,7 @@
      oppover, og raden havnet under sonen den nettopp siktet på. */
   function boardUpdateExtractMode() {
     const overCard = dragOverCard();
+    if (!overCard && !boardExtract && dndVenterPåRulling()) return;
     if (!overCard && canExtractDragged()) {
       dndSetRowTarget(null);
       dndPeekPending = null;
@@ -18224,13 +18258,20 @@
     dndPolicyX = dndPolicyY = null;
     beginDragBody();
     document.documentElement.style.overflowAnchor = 'none';
-    if (kind === 'category') dndCollapseCategory(el);
+    if (kind === 'category') { holdIdeasHeight(true); dndCollapseCategory(el); }
     dndTuneRowCollisions(ideaRowBoard);
     dndCompactLift(el, b);      // krymp det løftede objektet i begge retninger
     dndNoteLiftedBox(el);
     dndLockAxis(b);             // idémodalen har alltid én kolonne
   }
 
+  /* Vinduet er sentrert, så det flyttet seg da den løftede kategorien foldet
+     seg sammen: alt innholdet gled vekk under pekeren, og et løft uten en eneste
+     bevegelse la kategorien et annet sted. Høyden holdes derfor til slippet. */
+  function holdIdeasHeight(on) {
+    const box = ideasCardEl.closest('.modal');
+    box.style.minHeight = on ? box.offsetHeight + 'px' : '';
+  }
   function ideaRowDragStart(b) {
     dndSyncIntent(b.manager.dragOperation);
     dndRowTargetCont = dndPickRowContainer(ideasCardEl);

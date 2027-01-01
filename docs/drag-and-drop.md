@@ -318,9 +318,7 @@ normale — står Smetts egen 0,5.
 Ligger taket under FREMOVER-terskelen, er 20 % uoppnåelig også første vei: en
 sammenfoldet kategori kom ikke forbi en kategori med et par punkter i, og kunne
 ikke legges øverst. Da byttes det når PEKEREN når naboens midte — nøyaktig det
-slippet avgjøres av (`insertByPoint`), så hullet står der raden lander. Midten av
-det løftede objektet duger ikke: i idévinduet ligger det et godt stykke unna
-pekeren. Byttet skjer litt før (`DND_MIDT_IVER`, 0,3 av det løftedes
+slippet avgjøres av (`insertByPoint`), så hullet står der raden lander. Byttet skjer litt før (`DND_MIDT_IVER`, 0,3 av det løftedes
 høyde), så en kategori ført nøyaktig tilbake til plassen sin havner der. Det
 trengs ingen lås: byttet flytter naboen en hel hullhøyde bort, som er mer enn
 iveren begge veier til sammen. To kategorier byttes ALLTID slik, også når naboen
@@ -422,12 +420,23 @@ ser hendelsen (`dndVist`), og `dndSettleAtRelease` bruker den når fingeren ikke
 har flyttet seg siden. Står hullet i en annen container enn den fingeren er i,
 gjelder fingeren.
 
+**Løftet skal ikke flytte innholdet.** Idévinduet er sentrert og ble lavere da den
+løftede kategorien foldet seg sammen, så alt gled vekk under pekeren. Høyden
+holdes derfor gjennom draget (`holdIdeasHeight`).
+
+**Opplesningen følger hullet**, ikke treffet (`dndSpeakSelf`): er treffet en
+beholder, sier biblioteket «sist», mens raden lander der pekeren er.
+
 **Rulling er en bevegelse.** Ruller siden under en finger som står stille, kommer
 ingen `dragmove`, så `scroll` ber selv om en ny politikkrunde: hullet følger inn i
 kategoriene som glir forbi, og modusen «ny liste» skrus av når en liste kommer inn
 under fingeren. Ankerets egen scroll teller ikke (`dndInnholdTopp`). Til svaret har
-falt til ro (`dndRuller`), gjelder plassen hullet viser også når et mellomrom
-mellom to kategorier glir forbi. Går den siste bevegelsen inn i en liste, skrur
+falt til ro (`dndRuller`), gjelder plassen hullet viser i hele lista fingeren er i,
+også når neste kategori eller et mellomrom glir inn under den. To ting skrur
+rullingen ALDRI på: «ny liste» og søppelkassen. Glir de inn under en finger som
+venter nederst, blir raden der hullet står til fingeren selv flytter seg
+(`dndVenterPåRulling`). Et fingerskjelv er ikke en flytting, hverken her eller når
+hullet venter på ro (`dndNær`). Går den siste bevegelsen inn i en liste, skrur
 etterslepsrunden modusen av på samme vis. Den veien ut av lista venter på neste
 bevegelse: til da er plassen i lista den trygge.
 
