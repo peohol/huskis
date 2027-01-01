@@ -451,6 +451,7 @@ async function kjor() {
       await p.waitForTimeout(200);
       await p.evaluate(() => __huskis.cloudCycle());
       await nett(p); await ro(p); await ro(p);
+      await p.waitForTimeout(400); // en beskjed samles opp litt før den vises
       const utfall = [sant(await db(p)), await poster(p, ME), await melding(p)];
       check('15: ' + navn + ' ' + måte, utfall[0] && utfall[1] === 0 && utfall[2] === null, utfall);
     }
