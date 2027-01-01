@@ -765,12 +765,20 @@ samme beskrivelsen brukes når en operasjon tas opp igjen etter en omstart.
   hele biblioteket til én person. En eldre operasjon på det samme droppes, også når
   det nyere alt er utført og fanen som gjorde det er lukket (`opStore.outdated`,
   ved overtakelse og rett før kallet).
-  - Det som TAR BORT tilgang (`removes`) viker bare for noe nyere som er
-    gjennomført: «slå av lenken, og lag en ny» er to steg. En overtatt operasjon
-    settes inn foran det som er valgt etter den.
-  - Valget skrives til enheten bare når operasjonen selv ligger der, eller er
-    besvart. Ellers kunne et valg som gikk tapt, tatt et eldre med seg.
-  - Notatene ryddes etter sju døgn, i hver synk-runde (`opStore.prune`).
+  - `yields` sier hvilke nyere handlinger en operasjon viker for; uten feltet
+    viker den for alt nyere på samme ting. Det som TAR BORT tilgang, viker for det
+    som gir den igjen først når det er gjennomført: «slå av lenken, og lag en ny»
+    er to steg. Det viker aldri for noe som tar bort noe annet («fjern medlemmet»
+    og «trekk tilbake invitasjonen»; min delte kokeboksamling til en person og
+    personens til meg). En overtatt operasjon settes inn foran det som er valgt
+    etter den.
+  - Et valg som ikke fikk plass på enheten, kan gå tapt ved en omlasting. Det
+    stopper likevel et eldre valg om noe annet, så «fjern» aldri ender med at en
+    eldre «gjør til medeier» blir sendt. Et eldre, likt valg og et eldre valg som
+    tar bort tilgang, står da fortsatt.
+  - Gjaldt det en annen handling, sier en kort melding hva som ikke ble gjort
+    (`reportReplacedOp`). Lås, plassering og lignende slås sammen stille, som i køen.
+  - Notatene ryddes etter sju døgn, når ingen operasjon venter (`opStore.prune`).
 - Rett før kallet sjekkes det at økten tilhører kontoen operasjonen ble gjort på
   (`sessionIs`). Fanene kan dele innlogging, og en annen fane kan ha byttet den.
   Gjør den ikke det, blir operasjonen stående fremst i køen og prøves igjen.

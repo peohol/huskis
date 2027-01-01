@@ -164,7 +164,7 @@ async function kjor() {
       if (e.args.id === U1) { e.at -= 30 * 864e5; localStorage.setItem(k, JSON.stringify(e)); }
     });
     Object.keys(localStorage).filter((k) => k.startsWith('hk-ops-last:') && k.endsWith(U1))
-      .forEach((k) => { const c = JSON.parse(localStorage.getItem(k)); c.made.at -= 30 * 864e5; localStorage.setItem(k, JSON.stringify(c)); });
+      .forEach((k) => { const c = JSON.parse(localStorage.getItem(k)); Object.values(c).forEach((x) => { x.made.at -= 30 * 864e5; }); localStorage.setItem(k, JSON.stringify(c)); });
   }, { ME, UK, U1 });
   await p.reload(); await klar(p);
   await p.waitForFunction(() => !document.getElementById('confirm-modal').hidden, null, { polling: 100, timeout: 10000 });
@@ -371,10 +371,25 @@ async function kjor() {
       note_project_id: null, note_folder_id: null, note_id: null, role: 'member', status: 'pending', created_at: 1 }];
     return db;
   };
+  // S1 er min deling til Kari, S2 er Karis invitasjon til meg.
+  const medBibliotek = (felles) => (db) => {
+    medDeling(db);
+    const s = { responded_at: null, created_at: 1 };
+    db.recipe_library_shares = [Object.assign({ id: id(71), owner_id: ME, invitee_email: 'kari@x.no', member_id: KARI, mutual: false, status: 'accepted' }, s),
+      Object.assign({ id: id(72), owner_id: KARI, invitee_email: 'me@x.no', member_id: ME, mutual: felles, status: 'pending' }, s)];
+    return db;
+  };
+  const bib = (fn, n, dir, mer) => ['library', { fn: 'recipe_library_' + fn, args: Object.assign({ p_share: id(n) }, mer), email: 'kari@x.no', dir }];
+  const S = (d, n) => d.recipe_library_shares.find((x) => x.id === id(n)).status;
+  const medEierinvitasjon = (db) => {
+    medInvitasjon(db);
+    db.share_invites = [Object.assign({}, db.share_invites[0], { inviter_id: ME, invitee_email: 'kari@x.no', invitee_id: KARI, universe_id: U2, role: 'owner' })];
+    return db;
+  };
   const gjør = (side, [kind, args]) => side.evaluate(({ kind, args }) => {
     if (args.avslutt) {
       const s = JSON.parse(localStorage.getItem('hk-mock-db')).recipe_library_shares.find((x) => x.status === 'pending');
-      args = { fn: 'recipe_library_end', args: { p_share: s.id }, email: 'kari@x.no' };
+      args = { fn: 'recipe_library_end', args: { p_share: s.id }, email: 'kari@x.no', dir: 'out' };
     }
     __huskis.shareOp(kind, args);
   }, { kind, args });
@@ -394,15 +409,36 @@ async function kjor() {
     ['invitert, så trukket', ['invite', Object.assign({ role: 'member' }, ola)],
       [['invite', Object.assign({ role: 'member' }, ola)], ['uninvite', ola]], (d) => !ventende(d, 'ola@x.no').length],
     ['trukket, så invitert', ['uninvite', ola], [['invite', Object.assign({ role: 'member' }, ola)]], (d) => ventende(d, 'ola@x.no').length === 1],
-    ['hele biblioteket, så avsluttet', ['library', { fn: 'recipe_library_invite', args: { p_email: 'kari@x.no', p_mutual: true }, email: 'kari@x.no' }],
-      [['library', { fn: 'recipe_library_invite', args: { p_email: 'kari@x.no', p_mutual: true }, email: 'kari@x.no' }], ['library', { avslutt: true }]],
+    ['hele biblioteket, så avsluttet', ['library', { fn: 'recipe_library_invite', args: { p_email: 'kari@x.no', p_mutual: true }, email: 'kari@x.no', dir: 'out' }],
+      [['library', { fn: 'recipe_library_invite', args: { p_email: 'kari@x.no', p_mutual: true }, email: 'kari@x.no', dir: 'out' }], ['library', { avslutt: true }]],
       (d) => !(d.recipe_library_shares || []).some((s) => s.status === 'pending')],
     ['godtatt, så avslått', ['accept', svar], [['decline', svar]],
       (d) => !d.memberships.some((m) => m.user_id === ME && m.universe_id === UK), medInvitasjon],
+    ['avslått, så godtatt', ['decline', svar], [['accept', svar]],
+      (d) => d.memberships.some((m) => m.user_id === ME && m.universe_id === UK), medInvitasjon],
+    ['medeier (STORE bokstaver), så fjernet', ['invite', Object.assign({}, eier[1], { email: 'Kari@X.no' })], [['kick', kari]],
+      (d) => !inne(d) && !ventende(d, 'kari@x.no').length],
+    // To ulike ting om samme person: begge skal gjøres.
+    ['eierinvitasjon trukket, så nedgradert', ['uninvite', kari], [['demote', kari]],
+      (d) => inne(d) && !ventende(d, 'kari@x.no').length, medEierinvitasjon],
+    ['fjernet som medlem, så invitasjon trukket', ['kick', kari], [['uninvite', Object.assign({ invite: id(61) }, kari)]],
+      (d) => !inne(d) && !ventende(d, 'kari@x.no').length, medEierinvitasjon],
+    ['fjernet, så nedgradert', ['kick', kari], [['demote', kari]], (d) => inne(d)],
+    ['min deling avsluttet, så Karis godtatt', bib('end', 71, 'out'), [bib('accept', 72, 'in', { p_mutual: false })],
+      (d) => S(d, 71) === 'revoked' && S(d, 72) === 'accepted', medBibliotek(false)],
+    ['Karis deling godtatt, så min avsluttet', bib('accept', 72, 'in', { p_mutual: false }), [bib('end', 71, 'out')],
+      (d) => S(d, 71) === 'revoked' && S(d, 72) === 'accepted', medBibliotek(false)],
+    ['min deling avsluttet, og det samme igjen', bib('end', 71, 'out'), [bib('end', 71, 'out')],
+      (d) => S(d, 71) === 'revoked', medBibliotek(false)],
+    // Et felles bibliotek ville gitt Kari bøkene mine tilbake.
+    ['felles bibliotek godtatt, så min deling avsluttet', bib('accept', 72, 'in', { p_mutual: true }), [bib('end', 71, 'out')],
+      (d) => S(d, 71) === 'revoked' && S(d, 72) === 'pending', medBibliotek(true)],
+    ['Karis bibliotek avslått, så godtatt', bib('decline', 72, 'in'), [bib('accept', 72, 'in', { p_mutual: false })],
+      (d) => S(d, 72) === 'accepted', medBibliotek(false)],
   ];
   for (const [navn, gammel, nye, sant, db0] of saker) {
     for (const måte of ['i en tredje fane', 'i fanen, som lastes på nytt', 'i fanen, også uten nett']) {
-      if (/også/.test(måte) && /biblioteket/.test(navn)) continue; // avslutningen trenger id-en fra serveren
+      if (/også/.test(måte) && /hele biblioteket/.test(navn)) continue; // avslutningen trenger id-en fra serveren
       await start(p, db0 || medDeling);
       const q = await nyFane();
       await uten(q); await gjør(q, gammel);
@@ -510,11 +546,37 @@ async function kjor() {
       (await db(p)).universes.find((u) => u.id === U1).invite_policy === 'deny' && await poster(p, ME) === 0);
   }
 
+  // «Fjern» fikk ikke plass: den eldre «Gjør til medeier» skal likevel ikke sendes.
+  for (const altErFullt of [false, true]) {
+    await start(p, medDeling);
+    const q = await nyFane();
+    await uten(q); await gjør(q, eier); await q.close();
+    await uten(p); await p.waitForTimeout(200);
+    await p.evaluate(() => __huskis.cloudCycle());
+    await full(altErFullt ? 'hk-ops' : 'hk-ops:'); await gjør(p, ['kick', kari]);
+    const sagt = await p.waitForFunction(() => /nyere valg/.test(document.getElementById('toast').textContent), null, { timeout: 3000 }).then(() => true, () => false);
+    await omlast(p); await ro(p); await ro(p);
+    d = await db(p);
+    check('15: «Fjern» uten plass stopper den eldre «Gjør til medeier», og det sies fra' + (altErFullt ? ' (helt fullt)' : ''),
+      !ventende(d, 'kari@x.no').length && sagt && await poster(p, ME) === 0, [ventende(d, 'kari@x.no').length, sagt]);
+  }
+
+  // En nedgradering som gikk tapt, tar ikke med seg et eldre «Fjern».
+  {
+    await start(p, medDeling);
+    const q = await nyFane();
+    await uten(q); await gjør(q, ['kick', kari]);
+    await uten(p); await full('hk-ops:'); await gjør(p, ['demote', kari]);
+    await omlast(p); await q.close(); await p.waitForTimeout(200);
+    await p.evaluate(() => __huskis.cloudCycle()); await ro(p); await ro(p);
+    check('15: … og det som tar bort tilgang, står når det nyere gikk tapt', !inne(await db(p)));
+  }
+
   // Sju døgn, også når ingenting venter.
   await start(p);
   await velg(p, 'deny'); await ro(p);
   await p.evaluate((ME) => localStorage.setItem('hk-ops-last:' + ME + ':policy:gammel',
-    JSON.stringify({ made: { n: 1, at: Date.now() - 8 * 864e5 } })), ME);
+    JSON.stringify({ policy: { made: { n: 1, at: Date.now() - 8 * 864e5 } } })), ME);
   await ro(p); await ro(p);
   const valg = await p.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('hk-ops-last:')));
   check('15: valg eldre enn sju døgn ryddes, de nyere står', valg.length === 1 && valg[0].endsWith(U1), valg);

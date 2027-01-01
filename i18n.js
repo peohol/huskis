@@ -1401,6 +1401,7 @@
     // (SHARE_OPS i app.js). Leddene settes inn i `ops.lost`/`ops.unsure`.
     'ops.title':     ['Ikke alt ble gjort', 'Not everything was done'],
     'ops.lost':      ['Dette ble ikke gjennomført: {what}.', 'This was not carried out: {what}.'],
+    'ops.replaced':  ['Et nyere valg gjelder i stedet for {what}.', 'A newer choice applies instead of {what}.'],
     'ops.unsure':    ['Dette fikk vi ikke bekreftet, så sjekk om det er gjort: {what}.',
                       'We could not confirm this, so check whether it was done: {what}.'],
     'ops.lock':      ['låsing eller opplåsing av {name}', 'locking or unlocking {name}'],

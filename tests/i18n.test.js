@@ -122,7 +122,7 @@ check('ingen ubrukte nøkler i ordboken', unused.length === 0, unused.join(', ')
 // Hver delings-operasjon kan bli meldt som «ikke gjennomført» etter en omstart.
 const shareOps = (appSrc.split('const SHARE_OPS = {')[1] || '').split('\n  };')[0];
 const opKinds = [...shareOps.matchAll(/^ {4}(\w+): \{/gm)].map((m) => m[1]);
-const opKeys = ['title', 'lost', 'unsure', ...opKinds].map((k) => 'ops.' + k);
+const opKeys = ['title', 'lost', 'unsure', 'replaced', ...opKinds].map((k) => 'ops.' + k);
 check('hver operasjon i SHARE_OPS har sin tekst, og ingen tekst er overflødig',
   opKinds.length > 10 && opKeys.slice().sort().join() === Object.keys(T).filter((k) => k.startsWith('ops.')).sort().join(),
   opKeys.filter((k) => !T[k]).join(', '));
