@@ -15,6 +15,7 @@
        vises til svaret kommer, så mappen.
     5. Navigerer man før første svar fra serveren, blir man ikke flyttet.
     6. Mappen har byttet område siden posisjonen ble lagret: vi følger den.
+    7. … også når bufferen ikke vet om flyttingen før serveren svarer.
 
   Ett viewport: ren tilstandslogikk, uten avhengighet av layout.
 
@@ -185,6 +186,17 @@ async function away(page, nav, rows = {}) {
     await pulled(page);
     await page.waitForTimeout(300); // fraværsbevis
     check('6: følger mappen til området den ligger i', JSON.stringify(await painted(page)) === JSON.stringify([B2]), await painted(page));
+    await page.context().close();
+  }
+
+  { // 7)
+    const page = await device(AT_B2);
+    await away(page, Object.assign({}, AT_B2, { u: A.uni }), { groups: [group(B.group2, A.uni, 'B2', 1)] });
+    await open(page, '&lag=800');
+    await pulled(page);
+    await page.waitForTimeout(300); // fraværsbevis
+    check('7: blir i mappen når svaret viser at den er flyttet', JSON.stringify(await painted(page)) === JSON.stringify([B2]), await painted(page));
+    check('7: … og området følger med', await page.evaluate(() => window.__huskis.state.activeUniverse) === A.uni);
     await page.context().close();
   }
 

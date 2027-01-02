@@ -30413,6 +30413,7 @@
       const lostChapter = hadChapter && state.activeChapter && !findRecipeChapter(state.activeChapter);
       const lostBook = hadBook && state.activeBook && !findRecipeBook(state.activeBook);
       const lostOpenRecipe = hadOpenRecipe && !findRecipe(hadOpenRecipe);
+      followActiveGroup(); // flyttet til et annet område: bli i mappen
       validateActive(state);
       validateActiveNotes(state);
       if (lostGroup || lostUni) noteAccessLoss(lostGroup ? 'group' : 'universe');
