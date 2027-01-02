@@ -194,6 +194,16 @@ async function run(navn, viewport, mobil) {
   await p.waitForSelector('#ai-grant-modal:not([hidden])', { timeout: 10000 });
   const existingNote = await p.textContent('#ai-grant-body');
   log(tag('en klient som er koblet til fra før, får vite det'), /koblet til fra før/.test(existingNote));
+  // Escape og krysset sender ikke brukeren ut av appen uten å spørre.
+  for (const [hva, lukk] of [['Escape', () => p.keyboard.press('Escape')], ['krysset', () => p.click('#ai-grant-close')]]) {
+    await lukk();
+    await p.waitForSelector('#confirm-modal:not([hidden])', { timeout: 3000 });
+    await p.click('#confirm-cancel');
+    await p.waitForSelector('#confirm-modal', { state: 'hidden' });
+    log(tag(hva + ' spør først, og «Tilbake» beholder skjemaet'),
+      !redirects.length && await p.isVisible('#ai-grant-modal') && await p.evaluate(() => !!document.activeElement.closest('#ai-grant-modal')),
+      await p.evaluate(() => document.activeElement.outerHTML.slice(0, 80)) + ' ' + redirects.length);
+  }
   await p.click('#ai-grant-cancel');
   for (let i = 0; i < 30 && !redirects.length; i++) await p.waitForTimeout(100);
   log(tag('avvis sender access_denied tilbake'), /error=access_denied&state=def/.test(redirects[0] || ''), redirects[0]);
@@ -320,6 +330,25 @@ async function run(navn, viewport, mobil) {
   m = await mcpDb(p);
   log(tag('ingenting angret: meldingen sier det, og ingenting registreres'),
     !m.activity.find((x) => x.id === s.ids.A5).undone_at && !m.activity.some((x) => x.undo_of === s.ids.A5));
+
+  // Angredialogen følger språket (meldingen kommer fra appen, ikke serveren).
+  // Byttet laster siden på nytt.
+  const språk = async (v) => {
+    await Promise.all([p.waitForNavigation(), p.evaluate((x) => {
+      const el = document.getElementById('lang-select'); el.value = x; el.dispatchEvent(new Event('change', { bubbles: true }));
+    }, v)]);
+    await p.waitForFunction(() => window.__huskis && window.__huskis.lastMy, null, { timeout: 15000 });
+    await p.click('#account-btn');
+    await openSub(p, 'ai');
+    await openSub(p, 'ai-activity');
+  };
+  await språk('en');
+  await p.locator('#ai-activity-list .ai-activity-row button', { hasText: /^Undo/ }).first().click();
+  await p.waitForSelector('#confirm-modal:not([hidden])', { timeout: 5000 });
+  const en = (await p.textContent('#confirm-modal')).replace(/\s+/g, ' ').trim();
+  log(tag('angredialogen på engelsk har ingen norsk tekst'), /changed since/i.test(en) && !/[æøå]|endret|Avbryt|Angre/i.test(en), en);
+  await p.click('#confirm-cancel');
+  await språk('nb');
 
   // Frakobling.
   await back(p);

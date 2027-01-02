@@ -172,13 +172,15 @@ holde() {
     $PSQL >"$T/$1.out" 2>&1 <<SQL
 begin;
 select pg_advisory_xact_lock(hashtextextended('note_project_owners:$2', 0));
-select pg_sleep(1.5);
+\! touch "$T/$1.har"; for i in \$(seq 400); do [ -f "$T/$1.slipp" ] && break; sleep 0.05; done
 commit;
 SQL
     echo $? >"$T/$1.rc" ) &
   echo $! >"$T/$1.pid"
-  sleep 0.3
+  til "[ -f '$T/$1.har' ]" || feil "$1: fikk ikke holdt eierlåsen"
 }
+# Venter til <kommando> er sann (tid på en treg maskin skal ikke felle testen).
+til() { local i; for i in $(seq 200); do eval "$1" && return 0; sleep 0.05; done; return 1; }
 # midt_i <nr> <kokebok> <bruker> <operasjon> <radsjekk> [forventet feil]
 # <radsjekk> teller radene operasjonen skal låse, med FOR UPDATE NOWAIT;
 # den må lykkes og finne minst én rad.
@@ -186,21 +188,20 @@ midt_i() {
   local ut
   holde "h$1" "$2"
   SOV=0 treigt "o$1" "$3" "$4"
+  til "[ -f '$T/o$1.rc' ] || venter_advisory" || feil "$1: operasjonen står ikke og venter på eierlåsen"
   [ -f "$T/o$1.rc" ] && feil "$1: operasjonen ventet ikke på eierlåsen: $(cat "$T/o$1.out")"
-  [ "$($PSQL -c "select count(*) from pg_stat_activity
-                  where wait_event_type = 'Lock' and wait_event = 'advisory'")" -ge 1 ] \
-    || feil "$1: operasjonen står ikke og venter på eierlåsen"
   ut=$($PSQL -c "$5" 2>&1) || feil "$1: operasjonen låste en rad FØR eierlåsen: $ut"
   [ "$ut" -ge 1 ] || feil "$1: radsjekken fant ingen rad å prøve ($ut)"
+  touch "$T/h$1.slipp"
   vent_ok "h$1" "$1"
   if [ -n "${6:-}" ]; then vent_feiler "o$1" "$6" "$1"; else vent_ok "o$1" "$1"; fi
 }
-# Står økten som kjører <mønster> og venter på en rådgivende lås (og ikke på
+# Står økten som kjører <mønster> (utelatt: en hvilken som helst) og venter på en rådgivende lås (og ikke på
 # en rad)?
 venter_advisory() {
   [ "$($PSQL -c "select count(*) from pg_stat_activity
                   where wait_event_type = 'Lock' and wait_event = 'advisory'
-                    and query like '%$1%' and pid <> pg_backend_pid()")" -ge 1 ]
+                    and query like '%${1:-}%' and pid <> pg_backend_pid()")" -ge 1 ]
 }
 ledig() { echo "select count(*) from (select 1 from public.memberships
                  where note_project_id = '$1' and user_id = '${2:-$B}' for update nowait) x"; }
@@ -604,7 +605,7 @@ som "$A" "$(avslutt "$S")" >/dev/null
 # på en rad — og så ta med den nye eierraden.
 treigt t31 "$D6" "select public.accept_share_invite('$INV_D6'::uuid) is not null"
 SOV=0 treigt t31b "$D6" "select public.delete_account()"
-venter_advisory "delete_account" || feil "31: kontoslettingen venter ikke på brukerlåsen"
+til 'venter_advisory "delete_account"' || feil "31: kontoslettingen venter ikke på brukerlåsen"
 vent_ok t31 "31"; vent_ok t31b "31"
 d=$(rolle "$W1" "$D6"); n=$(eiere "$W1")
 [ "$d" = "ingen" ] && [ "$n" = 1 ] \
@@ -615,7 +616,7 @@ ok "31. eierskapsaksept treig, kontosletting imellom: slettingen venter på bruk
 # ---------- 32. D7 sletter kontoen treigt, godtar eierskap i en annen økt imellom ----------
 treigt t32 "$D7" "select public.delete_account()"
 SOV=0 treigt t32b "$D7" "select public.accept_share_invite('$INV_D7'::uuid) is not null"
-venter_advisory "accept_share_invite" || feil "32: aksepten venter ikke på brukerlåsen"
+til 'venter_advisory "accept_share_invite"' || feil "32: aksepten venter ikke på brukerlåsen"
 vent_ok t32 "32"; vent_feiler t32b "finnes ikke" "32"
 d=$(rolle "$W1" "$D7"); n=$(eiere "$W1")
 [ "$d" = "ingen" ] && [ "$n" = 1 ] || feil "32: D7 skulle ikke fått noen rad ($d, $n eiere)"

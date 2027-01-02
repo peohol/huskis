@@ -971,6 +971,8 @@
     'ai.denied': ['Tilkoblingen ble avvist.', 'The connection was declined.'],
     'ai.allow': ['Gi tilgang', 'Allow access'],
     'ai.deny': ['Avvis', 'Decline'],
+    'ai.denyTitle': ['Avvise tilkoblingen?', 'Decline the connection?'],
+    'ai.denyMsg': ['{name} får ikke tilgang, og du sendes tilbake dit.', '{name} gets no access, and you are sent back there.'],
     'ai.editTitle': ['Tilgang for {name}', 'Access for {name}'],
     'ai.nameLabel': ['Navn i Huskis', 'Name in Huskis'],
     'ai.permsTitle': ['Hva får den gjøre?', 'What may it do?'],

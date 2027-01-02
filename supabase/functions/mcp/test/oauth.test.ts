@@ -4,7 +4,7 @@ import { asUser, assert, call, connect, eq, form, ISS, sql, tool, user } from '.
 import { handler } from '../lib/router.ts';
 import { cimdSource, LIMITS } from '../lib/oauth.ts';
 import { httpComplete, isPublicIp, parseHttp, pinnedGet, readCapped, TooLarge } from '../lib/net.ts';
-import { logError } from '../lib/util.ts';
+import { ipKeys, logError } from '../lib/util.ts';
 import { b64url, sha256, sha256Hex } from '../lib/util.ts';
 import { closeDb } from '../lib/db.ts';
 
@@ -235,6 +235,15 @@ Deno.test('takt: 429 per adresse — forfalskede videresendingshoder gir ikke fr
   } finally { LIMITS.tok = tok; }
 });
 
+Deno.test('takt: IPv6 telles per /64, uansett skrivemåte', opts, () => {
+  const peer = (v: string) => ipKeys(new Request('http://x', { headers: { 'cf-connecting-ip': v } })).peer;
+  const nett = '2001:db8:0:12::/64';
+  for (const v of ['2001:db8:0:12::1', '2001:DB8:0000:0012:ffff:1:2:3', '2001:db8::12:0:0:0:9']) eq(peer(v), nett, v);
+  eq(peer('2001:db8:0:13::1') === nett, false, 'nabonettet telles for seg');
+  eq([peer('::1'), peer('fe80::1%eth0'), peer('*'), peer('a:b')], ['0:0:0:0::/64', 'fe80:0:0:0::/64', 'ukjent', 'ukjent'], 'kortform, sone og tekst');
+  for (const v of ['203.0.113.9', '::ffff:203.0.113.9', '::FFFF:cb00:7109']) eq(peer(v), '203.0.113.9', v);
+});
+
 Deno.test('refresh: klientpåstand gir 401 invalid_client; et annet client_id avvises', opts, async () => {
   const c = await connect(await user('påstand'));
   const p = await form('/mcp/oauth/token', { grant_type: 'refresh_token', refresh_token: c.refresh, client_id: c.clientId,
@@ -244,6 +253,8 @@ Deno.test('refresh: klientpåstand gir 401 invalid_client; et annet client_id av
   eq(annen.body.error, 'invalid_grant', 'annen klient');
   const ok = await form('/mcp/oauth/token', { grant_type: 'refresh_token', refresh_token: c.refresh, client_id: c.clientId });
   eq(ok.status, 200, 'tokenet er ikke brent av forsøkene');
+  const uten = await form('/mcp/oauth/token', { grant_type: 'refresh_token', refresh_token: ok.body.refresh_token });
+  eq(uten.status, 200, 'uten client_id godtas: tokenet er bundet til tilkoblingen');
 });
 
 Deno.test('refresh: et nytt forsøk etter tapt svar virker — men gir ingenting når det nye paret alt er tatt i bruk', opts, async () => {
@@ -266,6 +277,23 @@ Deno.test('refresh: et nytt forsøk etter tapt svar virker — men gir ingenting
   const r4 = await form('/mcp/oauth/token', { grant_type: 'refresh_token', refresh_token: c.refresh, client_id: c.clientId });
   eq(r4.body.error, 'invalid_grant', 'gjenbruk');
   eq((await tool(r2.body.access_token, 'get_overview')).http, 401, 'familien er trukket');
+});
+
+Deno.test('CIMD: kan dokumentet ikke hentes, brukes bare en rad som er hentet siste uke', opts, async () => {
+  // Releasesjekken nullstiller fetched_at og stoler på at det tvinger fram en ekte henting.
+  const id = 'https://finnes-ikke.invalid/x.json';
+  const spør = async (hentet: string | null) => {
+    await sql`insert into public.mcp_clients (id, kind, name, redirect_uris, fetched_at)
+              values (${id}, 'cimd', 'Borte', ${[CHATGPT_CB]}, now() - ${hentet}::interval)
+              on conflict (id) do update set fetched_at = excluded.fetched_at`;
+    const q = new URLSearchParams({ response_type: 'code', client_id: id, redirect_uri: CHATGPT_CB,
+      code_challenge: 'x'.repeat(43), code_challenge_method: 'S256', resource: ISS + '/mcp' });
+    const r = await medDokument({}, () => handler(new Request(`http://x/mcp/oauth/authorize?${q}`, { headers: { 'x-real-ip': '10.9.0.4' } })));
+    return new URL(r.headers.get('location')!).searchParams;
+  };
+  eq((await spør(null)).get('mcp_auth_error'), 'client', 'aldri hentet (nullstilt)');
+  eq((await spør('8 days')).get('mcp_auth_error'), 'client', 'for gammel');
+  assert((await spør('2 days')).get('mcp_auth'), 'to døgn gammel godtas');
 });
 
 Deno.test('CIMD: hentingen skjer utenfor databasetransaksjonen', opts, async () => {

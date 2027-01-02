@@ -1,4 +1,5 @@
-// Små, rene hjelpere uten avhengigheter: koding, hashing, svar og feil.
+// Små, rene hjelpere: koding, hashing, svar og feil.
+import { isMappedV4, v4ToInt, v6ToBytes } from './net.ts';
 
 const enc = new TextEncoder();
 
@@ -86,6 +87,15 @@ export function clip(s: string, n: number): string {
   return s.length > n ? s.slice(0, Math.max(0, n - 1)) + '…' : s;
 }
 
+/** Adressen slik takten teller den (se `ipKeys`), uansett skrivemåte. Ikke en adresse: tom tekst. */
+function ipKey(v: string): string {
+  if (v4ToInt(v) !== null) return v;
+  const b = v6ToBytes(v.split('%')[0]);
+  if (!b) return '';
+  if (isMappedV4(b)) return b.slice(12).join('.');
+  return [0, 2, 4, 6].map((i) => (b[i] * 256 + b[i + 1]).toString(16)).join(':') + '::/64';
+}
+
 /**
  * Adressene vi kan telle på, bare til takt (de hashes).
  * - `peer`: forbindelsen slik Supabases kant ser den (`cf-connecting-ip`,
@@ -94,15 +104,15 @@ export function clip(s: string, n: number): string {
  * - `claimed`: brukerens adresse slik Vercel videresender den. Den er riktig
  *   via huskis.no, men kan settes fritt av den som kaller funksjonen direkte.
  * Grensene settes derfor på BEGGE: en stram på `claimed` og en romsligere på
- * `peer`, så forfalskede hoder ikke gir fri takt.
+ * `peer`, så forfalskede hoder ikke gir fri takt. En IPv6-adresse telles som
+ * /64-nettet sitt: én abonnent har hele nettet og kan bytte adresse fritt.
  */
 export function ipKeys(req: Request): { claimed: string; peer: string } {
   const h = req.headers;
   const first = (v: string | null) => (v || '').split(',')[0].trim();
   // Bare noe som ser ut som en adresse telles; alt annet («*», tekst) er peer.
-  const ip = (v: string) => /^[0-9.]{7,15}$/.test(v) || /^(?=.*:)[0-9a-f:]{2,39}$/i.test(v) ? v : '';
-  const peer = ip(first(h.get('cf-connecting-ip'))) || ip(first(h.get('x-real-ip'))) || 'ukjent';
-  const claimed = ip(first(h.get('x-vercel-forwarded-for'))) || ip(first(h.get('x-forwarded-for'))) || peer;
+  const peer = ipKey(first(h.get('cf-connecting-ip'))) || ipKey(first(h.get('x-real-ip'))) || 'ukjent';
+  const claimed = ipKey(first(h.get('x-vercel-forwarded-for'))) || ipKey(first(h.get('x-forwarded-for'))) || peer;
   return { claimed, peer };
 }
 

@@ -248,6 +248,18 @@ insert into public.memberships (user_id, note_project_id, role) values (:'B', :'
 select public.t_check('… også når B får se bokhyllen etterpå', public.can_read('note', 'fa000000-0000-0000-0000-0000000000e5', :'B')
   and not public.t_on(:'B', 'fa000000-0000-0000-0000-0000000000e5'));
 delete from public.memberships where user_id = :'B' and note_project_id = :'P2';
+-- … og det samme for en oppskrift i et kapittel som slettes.
+insert into public.note_folders (id, owner_id, project_id, name, ts, org) values ('fa000000-0000-0000-0000-0000000000e6', :'A', :'RP', 'Slettes', 1, 'a');
+insert into public.notes (id, owner_id, project_id, folder_id, title, ts, org) values ('fa000000-0000-0000-0000-0000000000e7', :'A', :'RP', 'fa000000-0000-0000-0000-0000000000e6', 'I det', 1, 'a');
+insert into public.memberships (user_id, note_folder_id, role) values (:'B', 'fa000000-0000-0000-0000-0000000000e6', 'member');
+select set_config('request.jwt.claim.sub', :'B', false); set role authenticated;
+select public.t_fav('note', 'fa000000-0000-0000-0000-0000000000e7', true, 1);
+reset role; select set_config('request.jwt.claim.sub', :'A', false); set role authenticated;
+delete from public.note_folders where id = 'fa000000-0000-0000-0000-0000000000e6';
+reset role;
+select public.t_check('oppskriften i et slettet kapittel består, og favoritten på den er av',
+  (select kind from public.notes where id = 'fa000000-0000-0000-0000-0000000000e7') = 'recipe'
+  and not public.t_on(:'B', 'fa000000-0000-0000-0000-0000000000e7'));
 select set_config('request.jwt.claim.sub', :'A', false); set role authenticated;
 -- 6c. En mappe blir en mappekategori.
 insert into public.groups (id, owner_id, universe_id, name, ts, org) values ('fa000000-0000-0000-0000-0000000000f0', :'A', :'U', 'Blir kategori', 1, 'a');

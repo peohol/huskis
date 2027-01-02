@@ -56,7 +56,7 @@ const V4_BLOCKED: [number, number][] = [
   [0xc6120000, 15], [0xc6336400, 24], [0xcb007100, 24], [0xe0000000, 4], [0xf0000000, 4],
 ];
 
-function v4ToInt(ip: string): number | null {
+export function v4ToInt(ip: string): number | null {
   const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ip);
   if (!m) return null;
   const b = m.slice(1).map(Number);
@@ -64,7 +64,7 @@ function v4ToInt(ip: string): number | null {
   return ((b[0] << 24) >>> 0) + (b[1] << 16) + (b[2] << 8) + b[3];
 }
 
-function v6ToBytes(ip: string): number[] | null {
+export function v6ToBytes(ip: string): number[] | null {
   let s = ip.replace(/^\[|\]$/g, '').toLowerCase();
   if (s.includes('%')) return null;
   // Innebygd IPv4 i slutten (::ffff:1.2.3.4).
@@ -85,6 +85,10 @@ function v6ToBytes(ip: string): number[] | null {
   return groups.flatMap((g) => { const n = parseInt(g, 16); return [n >> 8, n & 255]; });
 }
 
+const zeros = (b: number[], from: number, to: number) => b.slice(from, to).every((x) => x === 0);
+/** IPv4 skrevet som IPv6 (::ffff:a.b.c.d). */
+export const isMappedV4 = (b: number[]) => zeros(b, 0, 10) && b[10] === 255 && b[11] === 255;
+
 /** Er dette en offentlig adresse vi trygt kan koble til? Alt privat, lokalt, reservert eller ukjent avvises. */
 export function isPublicIp(ip: string): boolean {
   const n4 = v4ToInt(ip);
@@ -94,9 +98,8 @@ export function isPublicIp(ip: string): boolean {
   const b = v6ToBytes(ip);
   if (!b) return false;
   // IPv4 innebygd (::ffff:a.b.c.d, ::a.b.c.d, 64:ff9b::a.b.c.d): vurderes som IPv4.
-  const zeros = (from: number, to: number) => b.slice(from, to).every((x) => x === 0);
-  if ((zeros(0, 10) && b[10] === 255 && b[11] === 255) || zeros(0, 12)
-    || (b[0] === 0 && b[1] === 0x64 && b[2] === 0xff && b[3] === 0x9b && zeros(4, 12))) {
+  if (isMappedV4(b) || zeros(b, 0, 12)
+    || (b[0] === 0 && b[1] === 0x64 && b[2] === 0xff && b[3] === 0x9b && zeros(b, 4, 12))) {
     return isPublicIp(b.slice(12).join('.'));
   }
   // Bare global unicast (2000::/3), og ikke dokumentasjon (2001:db8::/32), 6to4 (2002::/16) eller Teredo (2001::/32).

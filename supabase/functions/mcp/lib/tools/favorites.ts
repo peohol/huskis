@@ -24,6 +24,8 @@ const favId = (o: Obj) => `${FAV[o.table]![0]}:${o.id}`;
 const tableOf = (id: string) => (Object.keys(FAV) as Table[]).find((t) => id.startsWith(FAV[t]![0] + ':'))!;
 const targetId = (id: string) => id.slice(id.indexOf(':') + 1);
 
+const BUSY = 'Favorittene ble endret et annet sted akkurat nå. Prøv igjen.';
+
 type Fav = { id: string; active: boolean; pos: number; ts: number; org: string; pos_ts: number; pos_org: string };
 const favOf = (r: Row): Fav => ({ id: r.id, active: !!r.active, pos: Number(r.pos), ts: Number(r.ts), org: r.org, pos_ts: Number(r.pos_ts), pos_org: r.pos_org });
 const byPos = (a: Fav, b: Fav) => (a.pos - b.pos) || (a.id < b.id ? -1 : 1);
@@ -69,13 +71,17 @@ export async function lockTargets(t: Sql, targets: { table: Table; id: string }[
 /**
  * Brukerens favoritter, låst og ferske. Alle radene låses (rekken kan bli telt
  * opp på nytt), så målene til ALLE tas først: ellers kunne vi holdt
- * favorittlåsen og ventet på en rad som slettes sammen med objektet sitt.
+ * favorittlåsen og ventet på en rad som slettes sammen med objektet sitt. Av
+ * samme grunn låses BARE radene vi har målet til (`locked`). En favoritt en
+ * annen enhet la til mens vi ventet, er med i rekken, men kan ikke skrives her.
  */
-async function lockFavorites(ctx: Ctx, targets: Obj[]): Promise<Fav[]> {
-  const ids: Row[] = await ctx.t`select id from public.favorites where user_id = ${ctx.uid}`;
-  await ctx.system(() => lockTargets(ctx.t, [...targets, ...ids.map((r) => ({ table: tableOf(r.id), id: targetId(r.id) }))]));
-  const rows: Row[] = await ctx.t`select * from public.favorites where user_id = ${ctx.uid} order by id for update`;
-  return rows.map(favOf);
+async function lockFavorites(ctx: Ctx, targets: Obj[]): Promise<{ before: Fav[]; locked: Set<string> }> {
+  const known: Row[] = await ctx.t`select id from public.favorites where user_id = ${ctx.uid}`;
+  const ids = [...new Set([...targets.map(favId), ...known.map((r) => r.id)])];
+  await ctx.system(() => lockTargets(ctx.t, ids.map((id) => ({ table: tableOf(id), id: targetId(id) }))));
+  await ctx.t`select 1 from public.favorites where user_id = ${ctx.uid} and id = any(${ids}::text[]) order by id for update`;
+  const rows: Row[] = await ctx.t`select * from public.favorites where user_id = ${ctx.uid}`;
+  return { before: rows.map(favOf), locked: new Set(ids) };
 }
 
 /** Skriver én favoritt; bare registrene som endres stemples. Returnerer raden slik databasen har den. */
@@ -103,9 +109,9 @@ export async function writeFavorite(w: Writer, id: string, cur: Fav | null, next
   } catch (e) {
     throw dbError(e, 'edit');
   }
-  if (!out) fail('busy', 'Favorittene ble endret et annet sted akkurat nå. Prøv igjen.');
+  if (!out) fail('busy', BUSY);
   const f = favOf(out);
-  if (f.active !== next.active || f.pos !== next.pos) fail('busy', 'Favorittene ble endret et annet sted akkurat nå. Prøv igjen.');
+  if (f.active !== next.active || f.pos !== next.pos) fail('busy', BUSY);
   return f;
 }
 
@@ -216,7 +222,7 @@ const manageFavorites: ToolDef = {
       if (op.op === 'remove' && op.position !== undefined) fail('invalid', "op 'remove' har ingen position.");
       return { op, o: need(m, op.target_id, TARGETS, { allowDead: op.op !== 'add' }) };
     });
-    const before = await lockFavorites(ctx, ops.map((x) => x.o));
+    const { before, locked } = await lockFavorites(ctx, ops.map((x) => x.o));
     const was = new Map(before.map((f) => [f.id, f]));
 
     // Operasjonene regnes ut i minnet først; så skrives hver rad ÉN gang.
@@ -244,6 +250,8 @@ const manageFavorites: ToolDef = {
       const b = was.get(f.id);
       return b ? b.active !== f.active || b.pos !== f.pos : f.active;
     });
+    // Rekken må telles opp, og det gjelder en rad vi ikke har låst.
+    if (dirty.some((f) => !locked.has(f.id))) fail('busy', BUSY);
     const turn = (f: Fav) => !f.active ? 2 : was.get(f.id)?.active ? 1 : 0;
     for (const f of dirty.sort((x, y) => turn(x) - turn(y))) {
       const b = was.get(f.id) ?? null;

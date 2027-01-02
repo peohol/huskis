@@ -55,7 +55,7 @@ Serveren er sin egen autorisasjonsserver. Utsteder (`iss`) er
   `WWW-Authenticate: Bearer resource_metadata=…`.
 - **Klienter:** CIMD (klient-id er en https-adresse til et metadatadokument;
   caches 24 t, brukes inntil 7 døgn gammel) og DCR (`/oauth/register`,
-  takstbegrenset per adresse og totalt). CIMD hentes av `lib/net.ts`
+  takstbegrenset per adresse — IPv6 per /64-nett — og totalt). CIMD hentes av `lib/net.ts`
   (`pinnedGet`): navnet slås opp med Denos resolver, ALLE svarene må være
   offentlige adresser, og forbindelsen går til nøyaktig den adressen som ble
   sjekket (TLS mot vertsnavnet), så DNS-rebinding ikke når interne tjenester.
@@ -84,7 +84,8 @@ Serveren er sin egen autorisasjonsserver. Utsteder (`iss`) er
   forrige nye paret er brukt — ellers `invalid_grant` uten at familien
   trekkes; etter nåden trekkes familien. Første bruk av et tilgangstoken
   merkes `used_at`). Et oppgitt `client_id`
-  må være klientens. Bare SHA-256 lagres. Tokenet slås opp ved HVERT kall, så frakobling
+  må være klientens; mangler det ved fornyelse, godtas det (klientene er
+  offentlige, og tokenet er alt bundet til tilkoblingen). Bare SHA-256 lagres. Tokenet slås opp ved HVERT kall, så frakobling
   og endrede fullmakter virker på neste kall. Tokenet er bundet til ressursen
   (`…/mcp`), og et fornyelsestoken er aldri et tilgangstoken eller omvendt.
   Det er ikke et Supabase-JWT og gir aldri tilgang til PostgREST eller andre
@@ -276,6 +277,8 @@ veiledningen.
   uendret, også dem utenfor avgrensningen. Må rekken telles opp på nytt fordi
   det ikke er plass mellom to naboer, føres de usynlige radene som `aux` i
   angredataene: de settes tilbake ved angring, men nevnes aldri i et svar.
+  La en annen enhet til en favoritt midt i kallet, teller den med i rekken, men
+  må også den telles opp, skrives ingenting, og svaret er `busy`.
   Angring følger stempelregelen og krever «favoritter», ikke «redigere».
 - **Ingen skjulte kopier:** når noe slettes for godt (`mcp_forget_object`),
   forsvinner navnet og angredataene som nevner det. Det eneste innholdet
@@ -325,7 +328,7 @@ adressen med kopiknapp og veiledning for ChatGPT og Claude, tilkoblingene
 kokebok, kapittel, idékategori og tidssone; en som er borte vises som det)
 og Aktivitet med Angre («Du» for det brukeren angret selv). Delte mapper og
 notatbøker kan velges både som standard og som avgrensning. Samtykket er en modal som åpnes av `?mcp_auth=` etter
-innlogging; å lukke den er å avslå. Mock-backenden speiler RPC-ene og angringen.
+innlogging; å lukke den er å avslå, og Escape, tilbake og krysset spør først. Mock-backenden speiler RPC-ene og angringen.
 
 ## Drift og tester
 

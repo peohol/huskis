@@ -90,6 +90,12 @@ Deno.test('delt innhold: skjult uten «shared»-fullmakt; låst område for medl
   assert(locked.isError && ['forbidden', 'locked'].includes(locked.error.code), 'låst: ' + json(locked));
   const l = await tool(a.c.access, 'get_content', { id: a.hjem.listId });
   assert(!l.items.some((i: any) => i.text === 'te'), 'ingenting skrevet');
+  // Bare listen låst: medlemmet kan flytte den, og databasen ruller da et nytt
+  // navn STILLE tilbake. Det skal være et nei, aldri et «utført».
+  await asUser(a.u, (t) => t`update public.universes set locked = false where id = ${a.hjem.areaId}`);
+  await asUser(a.u, (t) => t`update public.cards set locked = true where id = ${a.hjem.listId}`);
+  const navn = await tool(all.access, 'update_list', { id: a.hjem.listId, name: 'Kapret' });
+  eq(navn.error?.code, 'forbidden', 'nytt navn på en låst liste: ' + json(navn));
   // B mister medlemskapet: neste kall ser ingenting.
   await sql`delete from public.memberships where user_id = ${b} and universe_id = ${a.hjem.areaId}`;
   eq((await tool(all.access, 'get_content', { id: a.hjem.listId })).error?.code, 'not_found', 'tapt tilgang gjelder straks');

@@ -328,6 +328,29 @@ select public.t_check('B sin forekomst ligger i B sin historikk, uten områdets 
 select public.t_check('A sin historikk har ingen av B sine rader',
   (select count(*) from public.t_rem_rows(:'A') where key like '%|r' || :'RB' || '.%') = 0);
 
+-- Planleggingen holder seg til dem den er bedt om. Med p_uid = A røres ikke
+-- B: en planlagt rad som er borte hos B, legges ikke tilbake. Og med p_ids
+-- leses bare varslene til den som eier påminnelsen, også når en annens nøkkel
+-- bærer den samme id-en.
+begin;
+delete from public.notifications where user_id = :'B' and key like '%|r' || :'RB' || '.%';
+select public.reminder_plan(:'A');
+select public.t_check('planlegging for A legger ikke tilbake B sin rad',
+  not exists (select 1 from public.t_rem_rows(:'B') where key like '%|r' || :'RB' || '.%'));
+select public.reminder_plan(:'B');
+select public.t_check('… men planlegging for B gjør det',
+  (select count(*) from public.t_rem_rows(:'B') where key like '%|r' || :'RB' || '.%') = 1);
+select public.reminder_plan(:'A');
+select public.t_check('… og den neste planleggingen for A lar B sin rad stå',
+  (select count(*) from public.t_rem_rows(:'B') where key like '%|r' || :'RB' || '.%') = 1);
+insert into public.notifications (user_id, key, type, obj_type, obj_id, name, path, value, at, snoozed)
+select user_id, 'fremmed|r' || :'R1' || '.1', type, obj_type, obj_id, name, path, value, at, false
+  from public.notifications where user_id = :'B' and key like '%|r' || :'RB' || '.%';
+select public.reminder_plan(null, array[:'R1']::uuid[]);
+select public.t_check('… og A sin påminnelse rydder ikke i B sine varsler',
+  (select count(*) from public.t_rem_rows(:'B') where key = 'fremmed|r' || :'R1' || '.1') = 1);
+rollback;
+
 -- Tap av tilgang MELLOM planleggingen og forfallet: B har web push, og
 -- forekomsten er allerede forfalt (planlagt 12:00, forfall 12:01, delingen
 -- trekkes 12:00:30) — tikket rekker ikke å avlyse en rad som har forfalt.

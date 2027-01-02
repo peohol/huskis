@@ -99,7 +99,9 @@ på, eksklusiv når det ryddes), så favorittradene. Den som alt holder en
 favorittrad, venter aldri på de to andre: å slå på en rad som finnes, prøver
 låsen og svarer `40001` («prøv igjen») om den er opptatt. Klienten skriver derfor
 en påslagning som en upsert, som tar låsene i rekkefølge, og MCP tar målene til
-alle brukerens favoritter før den låser radene. Er objektet eller brukeren
+favorittene den leste før den låser de samme radene. En favoritt en annen enhet
+legger til imens, låses ikke: den teller med i rekkefølgen, men må den skrives
+(rekken telles opp på nytt), svarer MCP «prøv igjen». Er objektet eller brukeren
 slettet, har kaskaden gjort jobben, og oppryddingen tar ingen lås (unntatt når en
 slettet notatbok etterlater notater: de ryddes som ellers).
 Låsen er én for alle kontoer: en flytting kan ta tilgangen fra hvem som helst, og

@@ -320,6 +320,22 @@ async function run(navn, viewport, touch) {
     hierarkiTilbake.join('|') === 'Skjelettet', JSON.stringify(hierarkiTilbake));
 
   /* ---------- 4. Tømming: gravsteiner og set-null ---------- */
+  // Serveren avbryter den første slettingen med en vranglås (40P01).
+  await p.evaluate(() => window.__huskis.cloudCycle());
+  const påServer = () => p.evaluate((id) => (window.HK_MOCK._loadDB().note_folders || []).some((f) => f.id === id), ids.bok);
+  const førTømming = await påServer();
+  await p.evaluate(() => {
+    const c = window.__huskis.client, from = c.from.bind(c);
+    window.__vranglås = 0;
+    c.from = (t) => {
+      const q = from(t);
+      if (t === 'note_folders' && !window.__vranglås) q.delete = () => ({ eq: async () => {
+        window.__vranglås++; c.from = from;
+        return { data: null, error: { code: '40P01', message: 'deadlock detected' } };
+      } });
+      return q;
+    };
+  });
   const tømBok = await p.evaluate((ids) => {
     const H = window.__huskis;
     H.deleteNoteObject('noteFolder', ids.bok);
@@ -339,6 +355,17 @@ async function run(navn, viewport, touch) {
     tømBok.bokBorte && tømBok.bokGravlagt && tømBok.notatLever && !tømBok.notatGravlagt &&
     tømBok.notatFritt && tømBok.frie.join('|') === 'Blodprøver|Skjelettet|Timeplan',
     JSON.stringify(tømBok));
+
+  const sletteforsøk = [];
+  for (let i = 0; i < 10 && (await påServer() || !i); i++) {
+    await p.evaluate(() => window.__huskis.cloudCycle());
+    sletteforsøk.push(await påServer());
+  }
+  const etterVranglås = await p.evaluate((id) => ({ vranglås: window.__vranglås, avvist: window.__huskis.syncStatus.snapshot().rejected.length,
+    tilbake: window.__huskis.state.noteProjects.some((x) => x.folders.some((f) => f.id === id)) }), ids.bok);
+  log(M('avbryter serveren slettingen med en vranglås, prøves den igjen, og boken kommer ikke tilbake'),
+    førTømming && etterVranglås.vranglås === 1 && !etterVranglås.avvist && !etterVranglås.tilbake && !(await påServer()),
+    JSON.stringify([førTømming, sletteforsøk, etterVranglås]));
 
   const tømHylle = await p.evaluate((ids) => {
     const H = window.__huskis;
