@@ -34,7 +34,6 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch'
       || github.event.label.name == 'krever menneskelig godkjenning'
-      || github.event.label.name == 'documentation'
     # På jobben, ikke workflowen: en annen etikett hopper over jobben og skal
     # ikke avbryte en forhåndsvisning som bygges.
     concurrency:
