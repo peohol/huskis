@@ -7516,9 +7516,9 @@ begin
   if p_secret_hash is null or p_secret_hash !~ '^[0-9a-f]{64}$' then
     raise exception 'ugyldig forespørsel' using errcode = '22023';
   end if;
-  perform public.login_request_cleanup();
   -- Samtidige forespørsler fra samme nett står i kø, ellers teller ingen de andre.
   perform pg_advisory_xact_lock(hashtextextended('login_start:' || coalesce(nett, ''), 0));
+  perform public.login_request_cleanup();
   -- En godkjent kode har ingen avsender lenger, men er ikke en ukjent avsender.
   select count(*), count(*) filter (where sender is null and approved_by is null),
          count(*) filter (where sender = avs), count(*) filter (where sender_net = nett)

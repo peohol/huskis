@@ -45,6 +45,9 @@
         slått av.
     13. … og motsatt vei: et «av» fra oppstartsrunden overkjører ikke et
         «slå på» brukeren rakk å trykke mens det hang.
+    14. En automatisk runde som kommer MENS brukeren slår varslene på igjen
+        etter en fjern-avslåing, slår dem ikke av.
+    15. Slått av mens en runde venter på pluginbroen: serveren ender på av.
 
   Kjør:
     python3 -m http.server 8000                        # fra repo-roten, i egen terminal
@@ -251,6 +254,12 @@ function fakePlattform() {
           // Telles: en tur over pluginbroen skal ikke gå hvert femte sekund.
           checkPermissions: async () => {
             window.__kanal.broKall++;
+            // Neste svar fra broen holdes til testen slipper det (del 14 og 15).
+            const hold = window.__kanal.holdBro;
+            if (hold && hold()) {
+              window.__kanal.holdBro = null;
+              await new Promise((r) => { window.__kanal.slippBro = r; });
+            }
             return { display: window.__kanal.perm };
           },
           requestPermissions: async () => {
@@ -915,6 +924,56 @@ const omTiDager = (p) => p.evaluate(() => {
       })) === 1);
 
     log('13: ingen JS-feil i konsollen', feil.length === 0, feil.join(' | '));
+    await ctx.close();
+  }
+
+  /* ====== Del 14 og 15: et trykk på bryteren mens en runde er i gang ====== */
+  for (const del of [14, 15]) {
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 780 },
+      userAgent: AND_UA });
+    const p = await ctx.newPage();
+    const feil = [];
+    p.on('pageerror', (e) => feil.push(String(e)));
+    await ctx.addInitScript(fakePlattform);
+    const URL_E = BASE + '/?mock=1&ch=native';
+    await p.goto(URL_E);
+    await seed(p, URL_E, buildDB(await omTiDager(p), { web: true, appØkt: true }), SESS_APP,
+      { 'mine-lister-device': 'd-app' });
+    await p.evaluate(() => window.__huskis.setNotifChannel(true));
+    const broVenter = () => p.waitForFunction(() => !!window.__kanal.slippBro, null, { timeout: 8000, polling: 50 })
+      .then(() => true).catch(() => false);
+    const slipp = async () => {
+      await p.evaluate(() => window.__kanal.slippBro && window.__kanal.slippBro());
+      await p.waitForTimeout(1200);
+      return { vil: await p.evaluate(() => window.__huskis.notifChannelWanted()), rad: natRad(await dbOf(p), 'd-app') };
+    };
+    if (del === 14) {
+      await p.evaluate(async () => {
+        const c = window.HK_MOCK.createClient();
+        const liste = (await c.rpc('list_my_devices', { p_endpoint: null, p_device_id: 'd-annen', p_origin: 'localhost' })).data;
+        await c.rpc('native_notif_revoke', { p_id: liste.push.find((x) => x.kind === 'native').id });
+        await window.__huskis.setNotifChannel(false);
+        // Hold broen først når valget er «på»: da speiles alarmene, og statusen er ikke meldt.
+        window.__kanal.holdBro = () => window.__huskis.notifChannelWanted();
+        window.__huskis.setNotifChannel(true);
+      });
+      const venter = await broVenter();
+      await p.evaluate(() => window.__huskis.syncNativeNotifDevice());
+      const r = await slipp();
+      log('14: «slå på» etter en fjern-avslåing står, selv om en automatisk runde kom imens',
+        venter && r.vil === true && !!r.rad && r.rad.enabled === true && r.rad.revoked_at == null, JSON.stringify({ venter, ...r }));
+    } else {
+      await p.evaluate(() => {
+        window.__kanal.holdBro = () => true;
+        window.__huskis.syncNativeNotifDevice({ explicit: true });
+      });
+      const venter = await broVenter();
+      await p.evaluate(() => window.__huskis.setNotifChannel(false));
+      const r = await slipp();
+      log('15: slått av mens en runde ventet på broen — serveren står på AV',
+        venter && r.vil === false && !!r.rad && r.rad.enabled === false, JSON.stringify({ venter, ...r }));
+    }
+    log(del + ': ingen JS-feil i konsollen', feil.length === 0, feil.join(' | '));
     await ctx.close();
   }
 

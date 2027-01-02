@@ -473,7 +473,7 @@ check('vercel.json slår av git-deploy for alle grener (produksjon bare via rele
   check('… aldri til produksjon, og bare for grener i dette repoet',
     !/--prod|--target/.test(pv) && /"\$fra" != "\$REPO"/.test(pv));
   check('(linjeleseren ser blokker, enkeltlinjer og fortsettelser, og stopper ved neste nøkkel)',
-    skallLinjer('      - run: |\n          a\n\n          b\n        env:\r\n          X: n\n      -   name: y\n        run: c\n          d\n        with: n')
+    skallLinjer('      - run: |\n          a\n\n          b\n        env:\n          X: n\n      -   run: c\r\n            d\r\n          with: n')
       .map((l) => l.trim()).filter((l) => l && l !== '|').join('') === 'abcd');
   check('… uten at noe fra PR-en settes rett inn i et skall',
     !skallLinjer(pv).some((l) => l.includes('${{')) && skallLinjer(pv).some((l) => l.includes('vercel deploy')));
