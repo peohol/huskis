@@ -409,6 +409,9 @@ async function run(label, vp, mobile) {
   const lang = await over();
   log(label + ' C: … og dekker ikke lagringsstatusen, heller ikke når den er høyere enn fire linjer',
     lang.toast > 130 && kort.luft >= 8 && lang.luft >= 8, JSON.stringify([kort, lang]));
+  await m.evaluate(() => document.getElementById('toast').classList.remove('show'));
+  const etter = await over();
+  log(label + ' C: … og lagringsstatusen går ned igjen når beskjeden er borte', etter.luft < 0, JSON.stringify(etter));
   await m.reload();
   await loggedIn(m);
   log(label + ' C: … og vises bare én gang', !(await m.evaluate(() => sessionStorage.getItem('hk-qr-welcome'))));

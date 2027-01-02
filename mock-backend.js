@@ -3388,11 +3388,11 @@
           ageSeconds: Math.max(0, Math.floor((Date.now() - r.created_at) / 1000)) };
       },
       login_request_approve: function (p) {
+        var r = loginRequest(db, p.p_code);
+        if (!r || r.approved_by || r.claimed_at || r.expires_at <= Date.now()) return false;
         if (loginDb(db).login_requests.filter(function (x) { return x.approved_by === uid && x.expires_at > Date.now(); }).length >= LOGIN_MAX_APPROVED) {
           throw kode(new Error('for mange innloggingsforespørsler akkurat nå'), '53400');
         }
-        var r = loginRequest(db, p.p_code);
-        if (!r || r.approved_by || r.claimed_at || r.expires_at <= Date.now()) return false;
         r.approved_by = uid; r.approved_at = Date.now(); r.sender = null; r.expires_at = Date.now() + LOGIN_CLAIM_TTL_MS;
         return true;
       },

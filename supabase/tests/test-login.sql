@@ -206,6 +206,12 @@ begin
     exception when configuration_limit_exceeded then exit; end;
   end loop;
   perform public.t_check('en konto kan ha høyst 20 godkjente koder samtidig', n = 20);
+  perform public.t_check('… en ugyldig kode er fortsatt bare ugyldig', not public.login_request_approve('ABCDEFGH'));
+  -- Radene står en stund etter utløp; da teller de ikke lenger.
+  update public.login_requests set expires_at = now() - interval '1 second'
+   where code = (select code from public.login_requests where approved_by = auth.uid() limit 1);
+  perform public.t_check('… og en utløpt kode gir plass til en ny', public.login_request_approve(k));
+  perform public.login_request_start(repeat('c', 64), 'x');
 end $$;
 select set_config('request.jwt.claim.sub', (select id::text from auth.users order by id desc limit 1), true);
 select public.t_check('… en annen konto er upåvirket', public.login_request_approve(

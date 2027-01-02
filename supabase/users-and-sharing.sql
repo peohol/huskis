@@ -7517,6 +7517,8 @@ begin
     raise exception 'ugyldig forespørsel' using errcode = '22023';
   end if;
   perform public.login_request_cleanup();
+  -- Samtidige forespørsler fra samme nett står i kø, ellers teller ingen de andre.
+  perform pg_advisory_xact_lock(hashtextextended('login_start:' || coalesce(nett, ''), 0));
   -- En godkjent kode har ingen avsender lenger, men er ikke en ukjent avsender.
   select count(*), count(*) filter (where sender is null and approved_by is null),
          count(*) filter (where sender = avs), count(*) filter (where sender_net = nett)
@@ -7591,16 +7593,19 @@ declare
   uid uuid := auth.uid();
 begin
   if uid is null then raise exception 'ikke innlogget' using errcode = '42501'; end if;
-  if (select count(*) from public.login_requests where approved_by = uid and expires_at > now())
-     >= public.login_request_max_approved() then
-    raise exception 'for mange innloggingsforespørsler akkurat nå' using errcode = '53400';
-  end if;
+  -- Samtidige godkjenninger fra samme konto står i kø, ellers teller ingen de andre.
+  perform pg_advisory_xact_lock(hashtextextended('login_approve:' || uid::text, 0));
   update public.login_requests
      set approved_by = uid, approved_at = now(), sender = null, sender_net = null,
          expires_at = now() + public.login_request_claim_ttl()
    where code = public.login_code_norm(p_code)
      and approved_by is null and claimed_at is null and expires_at > now();
-  return found;
+  if not found then return false; end if;
+  if (select count(*) from public.login_requests where approved_by = uid and expires_at > now())
+     > public.login_request_max_approved() then
+    raise exception 'for mange innloggingsforespørsler akkurat nå' using errcode = '53400';
+  end if;
+  return true;
 end;
 $$;
 
