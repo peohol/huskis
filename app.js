@@ -28866,7 +28866,11 @@
      (Supabase Auth user_metadata) — så man lander på samme sted når appen lastes
      på nytt, også på tvers av enheter. Gjelder kun kontomodus (uten konto finnes
      ingen konto å lagre på; da holder den gamle per-enhet-oppførselen). Skrives
-     debouncet ved navigering, gjenopprettes ved første sky-pull etter innlogging.
+     debouncet ved navigering, og gjenopprettes i `cloudStart()` FØR første maling —
+     ellers vises et annet sted til første pull er framme. Bare det bufferen ikke
+     kjenner (en mappe laget på en annen enhet), må vente på den pullen.
+     `state.navUnsaved` følger bufferen: posisjonen på enheten er nyere enn kontoens
+     (appen ble lukket, eller var uten nett, før skrivingen landet), og vinner.
      `authUser.meta.nav` = sist BEKREFTET skrevet posisjon; `navPending` = ønsket
      posisjon som ennå ikke er bekreftet. Vi markerer først som lagret når skrivingen
      lykkes, og prøver igjen ved feil — så en forbigående offline/rate-limit-feil ikke
@@ -28878,14 +28882,17 @@
     (a.np || null) === (b.np || null) && (a.nf || null) === (b.nf || null) &&
     (a.rb || null) === (b.rb || null) && (a.rc || null) === (b.rc || null);
   function saveNavPref() {
-    if (!authUser || applyingRemote || !navRestored) return;
+    if (!authUser || applyingRemote) return;
     if (demoActive) return; // demoens posisjon er en kulisse, ikke brukerens
+    navRestored = true; // brukeren har valgt et sted: første pull skal ikke flytte hen
     const nav = { u: state.activeUniverse || null, g: state.activeGroup || null,
       np: state.activeProject || null, nf: state.activeFolder || null,
       rb: state.activeBook || null, rc: state.activeChapter || null };
-    if (navEq(nav, authUser.meta && authUser.meta.nav) && !navPending) return; // allerede lagret
+    if (navEq(nav, authUser.meta && authUser.meta.nav) && !navPending) { state.navUnsaved = false; return; } // allerede lagret
     if (navEq(nav, navPending)) return; // allerede planlagt
     navPending = nav;
+    state.navUnsaved = true;
+    saveLocal();
     clearTimeout(navSaveTimer);
     navSaveTimer = setTimeout(flushNavPref, 800);
   }
@@ -28894,41 +28901,54 @@
     if (!nav) return;
     const client = acli();
     if (!client || !authUser) return;
+    const user = authUser.id;
+    const elsewhere = () => !authUser || authUser.id !== user;
     try {
       const { error } = await client.auth.updateUser({ data: { nav } });
+      if (elsewhere()) return;
       if (error) throw error;
       authUser.meta = Object.assign({}, authUser.meta, { nav }); // marker lagret KUN ved suksess
-      if (navEq(navPending, nav)) navPending = null; // (ellers kom en nyere posisjon → la timeren ta den)
+      // (ellers kom en nyere posisjon → la timeren ta den)
+      if (navEq(navPending, nav)) { navPending = null; state.navUnsaved = false; saveLocal(); }
     } catch (e) {
+      if (elsewhere()) return;
       clearTimeout(navSaveTimer);
       navSaveTimer = setTimeout(flushNavPref, 5000); // behold navPending, prøv igjen senere
     }
   }
-  // Sett aktivt område/mappe fra kontoens husket posisjon (hvis den fremdeles
-  // peker på synlige entiteter). Kalles én gang, ved første sky-pull.
-  function restoreNavPref() {
+  /* Sett posisjonen kontoen husker, i alle tre fanene. Svarer på om alt ble
+     funnet. `cached` = vi har bare bufferen: et sted den ikke kjenner, hoppes over
+     (enhetens eget siste sted blir stående) og prøves igjen ved første pull. */
+  function restoreNavPref(cached) {
     const nav = authUser && authUser.meta && authUser.meta.nav;
-    if (!nav) return;
-    // Notatposisjonen står i den samme posten (docs/notater-plan.md).
-    if (nav.np && state.noteProjects.some((p) => p.id === nav.np && live(p))) {
-      state.activeProject = nav.np;
-      state.activeFolder = nav.nf && findNoteFolder(nav.nf) ? nav.nf : null;
-      validateActiveNotes(state);
-    }
-    // … og oppskriftsposisjonen (docs/oppskrifter.md).
-    if (nav.rb && recipeBooks().some((p) => p.id === nav.rb && live(p))) {
-      state.activeBook = nav.rb;
-      state.activeChapter = nav.rc && findRecipeChapter(nav.rc) ? nav.rc : null;
-      validateActiveNotes(state);
-    }
-    if (!nav.u) return;
-    const uni = state.universes.find((u) => u.id === nav.u && !u.trashed && !u._pendingDelete);
-    if (!uni) return;
-    state.activeUniverse = uni.id;
-    const vis = uni.groups.filter((g) => !g.trashed && !g._pendingDelete).sort(posCmp);
-    const grp = vis.find((g) => g.id === nav.g);
-    state.activeGroup = grp ? grp.id : (vis[0] ? vis[0].id : null);
-    state.activeGroups[uni.id] = state.activeGroup;
+    if (!nav) return true;
+    let all = true;
+    // Notatposisjonen (docs/notater-plan.md) og oppskriftsposisjonen
+    // (docs/oppskrifter.md) står i den samme posten.
+    const restoreTree = (kind, projectId, folderId, projects, findFolder) => {
+      if (!projectId) return;
+      const folder = folderId ? findFolder(folderId) : null;
+      const found = projects.some((p) => p.id === projectId && live(p));
+      if (!found || (folderId && !folder)) all = false;
+      if (!found || (cached && folderId && !folder)) return;
+      state[NOTE_NAV_KEYS[kind].project] = projectId;
+      state[NOTE_NAV_KEYS[kind].folder] = folder ? folderId : null;
+    };
+    restoreTree('note', nav.np, nav.nf, state.noteProjects, findNoteFolder);
+    restoreTree('recipe', nav.rb, nav.rc, recipeBooks(), findRecipeChapter);
+    validateActiveNotes(state);
+    if (!nav.u) return all;
+    // Mappen kan ha byttet område siden sist; da følger vi den.
+    const grp = nav.g ? findGroupAnywhere(nav.g) : null;
+    const grpOk = !!grp && live(grp) && !grp.isCat;
+    const uniId = grpOk ? containerIdOf(grp) : nav.u;
+    const uniOk = state.universes.some((u) => u.id === uniId && live(u));
+    if (!uniOk || (nav.g && !grpOk)) all = false;
+    if (!uniOk || (cached && nav.g && !grpOk)) return all;
+    state.activeUniverse = uniId;
+    state.activeGroup = grpOk ? grp.id : null;
+    validateActive(state); // er mappen borte: nærmeste gyldige i området
+    return all;
   }
 
   /* ---------------- Auth-UI: innlogging uten passord ----------------
@@ -30403,6 +30423,7 @@
       const lostChapter = hadChapter && state.activeChapter && !findRecipeChapter(state.activeChapter);
       const lostBook = hadBook && state.activeBook && !findRecipeBook(state.activeBook);
       const lostOpenRecipe = hadOpenRecipe && !findRecipe(hadOpenRecipe);
+      followActiveGroup(); // flyttet til et annet område: bli i mappen
       validateActive(state);
       validateActiveNotes(state);
       if (lostGroup || lostUni) noteAccessLoss(lostGroup ? 'group' : 'universe');
@@ -30412,8 +30433,8 @@
       if (lostOpenRecipe || lostChapter || lostBook) {
         noteAccessLoss(lostOpenRecipe ? 'recipe' : lostChapter ? 'recipeChapter' : 'recipeBook');
       }
-      // Første pull etter innlogging: land på posisjonen kontoen husker.
-      if (!navRestored) { navRestored = true; restoreNavPref(); }
+      // Første pull: resten av posisjonen kontoen husker, om bufferen manglet den.
+      if (!navRestored) { navRestored = true; restoreNavPref(false); }
       reapplyPendingDeletes(); // hold buffer-slettede skjult etter rebuild
       // Editoren holder ETT notat åpent i fullskjerm: er det borte, eller er
       // låsen endret under føttene, må bildet følge etter.
@@ -34314,6 +34335,10 @@
     state.notes = [];
     state.links = [];
     state.favorites = [];
+    state.activeUniverse = null;
+    state.activeGroup = null;
+    state.activeGroups = {};
+    state.navUnsaved = false;
     state.activeProject = null;
     state.activeFolder = null;
     state.activeFolders = {};
@@ -34370,6 +34395,10 @@
       state.notes = s.notes;
       state.links = s.links;
       state.favorites = s.favorites;
+      state.activeUniverse = s.activeUniverse || null;
+      state.activeGroup = s.activeGroup || null;
+      state.activeGroups = s.activeGroups || {};
+      state.navUnsaved = !!s.navUnsaved;
       state.activeProject = s.activeProject || null;
       state.activeFolder = s.activeFolder || null;
       state.activeFolders = s.activeFolders || {};
@@ -34431,6 +34460,11 @@
       if (loadCache()) adoptHandoffs();
       loadNoteOps();   // samskrivingskøen er per konto, som resten av bufferen
       loadNoteDrafts();   // …og det samme gjelder de strandede utkastene
+      // Posisjonen FØR første maling (se «Aktiv posisjon»). En skriving som venter,
+      // tilhørte den forrige innloggingen.
+      clearTimeout(navSaveTimer);
+      navPending = null;
+      if (state.navUnsaved) saveNavPref(); else navRestored = restoreNavPref(true);
       render();
       // Rendringen bestiller en skriving, men viser bare det som nettopp ble
       // lest: brukeren har ikke endret noe ennå.
@@ -34452,7 +34486,6 @@
     notifNativeMark = null; notifNativeMarkAt = 0; notifNativeRetryAt = 0;
     resetDevices();
     migrationChecked = false;
-    navRestored = false; // gjenopprett husket posisjon ved neste (første) pull
     loadMyAvatar();      // eget kall: bildet ligger ikke i det pollede doc-et
     startCloudRealtime();
     startCloudPoll();

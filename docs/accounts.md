@@ -106,7 +106,7 @@ hvilken versjon (`user_metadata.onboarding`) — og hvilke gest-tips som er vist
 **Aktiv posisjon på kontoen**: hvilket område/mappe man står i lagres i
 `user_metadata.nav = {u,g,np,nf}` via `auth.updateUser({ data })` — `u`/`g` er
 listefanens område og mappe, `np`/`nf` notatfanens bokhylle og notatbok (debouncet,
-`saveNavPref`), og gjenopprettes ved første pull (`restoreNavPref`). Se
+`saveNavPref`), og gjenopprettes før første maling (`restoreNavPref`). Se
 `docs/data-model.md` for semantikken. Mock-backenden speiler dette:
 `user_metadata` ligger på profilen i den delte «databasen», settes av
 `updateUser`, og leses inn i sesjonsbrukeren ved innloggingen — så to
