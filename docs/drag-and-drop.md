@@ -435,7 +435,8 @@ falt til ro (`dndRuller`), gjelder plassen hullet viser i hele lista fingeren er
 også når neste kategori eller et mellomrom glir inn under den. Tre ting skrur
 rullingen ALDRI på, i noen av flatene: ny liste/nytt område, søppelkassen og
 arkivet. Glir de inn under en finger som venter nederst, blir raden der hullet står
-til fingeren selv flytter seg (`dndVenterPåRulling`). Da må ikke draget selv
+til fingeren selv flytter seg (`dndVenterPåRulling`). Lå kassen der fingeren er også
+før rullingen, gikk fingeren dit selv (`dndSikterPåKasse`). Da må ikke draget selv
 rulle siden: et hull som lukker seg, gir tilbake hele plassen sin, også
 skillemargene (`holeSepPx`), ellers klemmes scrollen nederst på siden. Et fingerskjelv er ikke en flytting, hverken her eller når
 hullet venter på ro (`dndNær`). Går den siste bevegelsen inn i en liste, skrur

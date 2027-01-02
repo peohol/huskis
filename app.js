@@ -5879,16 +5879,19 @@
            y >= r.top && y <= r.bottom + DRAG_TRASH_PAD;
   }
   // Rullet kassen inn under en finger som står stille, er det ikke et sikte. Er
-  // den alt siktet på, gjelder den så lenge fingeren er på den.
+  // den alt siktet på, gjelder den så lenge fingeren er på den. Og er fingeren
+  // der kassen lå FØR rullingen, gikk den dit selv, mens siden begynte å rulle.
+  function dndSikterPåKasse(x, y, btn, alt) {
+    return pointerOnCan(x, y, btn) && (alt || !dndVenterPåRulling(x, y)
+      || pointerOnCan(x, y + dndInnholdTopp() - dndRullPunkt.topp, btn));
+  }
   function pointerOnDragTrash(x, y) {
-    return !!drag.trashArmed && (drag.overTrash || !dndVenterPåRulling(x, y))
-      && pointerOnCan(x, y, dragTrashBtn());
+    return !!drag.trashArmed && dndSikterPåKasse(x, y, dragTrashBtn(), drag.overTrash);
   }
   // Arkivet står ved siden av kassen, er nøyaktig like lite å treffe, og har
   // samme regel.
   function pointerOnDragArchive(x, y) {
-    return !!drag.archiveArmed && (drag.overArchive || !dndVenterPåRulling(x, y))
-      && pointerOnCan(x, y, dragArchiveBtn());
+    return !!drag.archiveArmed && dndSikterPåKasse(x, y, dragArchiveBtn(), drag.overArchive);
   }
   // Kalles fra finishDrag — altså på ALLE veier ut av et drag, også avbrudd.
   function disarmDragTrash() {
@@ -7635,7 +7638,7 @@
      slark for en hånd som skjelver). */
   let dndRuller = false;
   const DND_RULL_SLARK = 16;
-  let dndRullPunkt = null;        // der fingeren sto da siden begynte å rulle
+  let dndRullPunkt = null;        // der fingeren sto, og innholdet lå, da siden begynte å rulle
   const dndVenterPåRulling = (x, y) => dndNær(dndRullPunkt, DND_RULL_SLARK, x, y);
   let dndPolicyRunde = null;      // { b, update, topp, x, y }: den siste politikkrunden
   window.addEventListener('scroll', () => {
@@ -7643,7 +7646,7 @@
     if (!r || !drag.active || Math.abs(dndInnholdTopp() - r.topp) < 1) return;
     dndRuller = true;
     // Punktet sist runde så: en bevegelse den ikke har svart på, er fingerens egen.
-    if (!dndVenterPåRulling()) dndRullPunkt = { x: r.x, y: r.y };
+    if (!dndVenterPåRulling()) dndRullPunkt = { x: r.x, y: r.y, topp: r.topp };
     dndPolicyX = dndPolicyY = null;
     dndRowPolicy(r.b, r.update);
   }, { capture: true, passive: true });

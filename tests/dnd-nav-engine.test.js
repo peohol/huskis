@@ -580,6 +580,7 @@ async function venterNederst(label, viewport, touch, notater) {
     const fra = await G.centre(p, rot + ' .item[data-id="' + dratt() + '"]');
     const bunn = await p.evaluate((kropp) => document.querySelector(kropp).getBoundingClientRect().bottom, kropp);
     await G.lift(p, fra, touch);
+    if (dy === null) return;                 // bare løftet
     const pkt = { x: fra.x + dx, y: bunn + dy };
     await G.travel(p, pkt, touch, { settle: 0 });
     await ro();
@@ -631,6 +632,23 @@ async function venterNederst(label, viewport, touch, notater) {
     log(M('… og ' + knapp + ' virker når fingeren går dit selv'),
       etter === (knapp.includes('archive') ? 'arkivet' : 'kassen'), etter);
   }
+  // Fingeren er på vei inn på kassen idet vinduet begynner å rulle: det siste
+  // steget er kortere enn et skjelv rommer, men det er fingeren som kommer.
+  await løftOgVent(0, null);
+  const k = await p.evaluate(({ rot, knapp }) => {
+    const r = document.querySelector(rot + ' ' + knapp + '.drag-trash').getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top };
+  }, { rot, knapp: knapper[0] });
+  await G.travel(p, { x: k.x, y: k.y - 6 }, touch);
+  await p.evaluate((kropp) => { document.querySelector(kropp).scrollTop += 4; }, kropp);
+  await p.waitForTimeout(60);
+  const utenfor = (await les()).sikte;
+  await flytt(k.x, k.y + 6);
+  await p.waitForTimeout(60);
+  await flytt(k.x, k.y + 7);
+  await p.waitForTimeout(150);
+  log(M('… også når vinduet begynner å rulle idet fingeren kommer'), !utenfor && (await les()).sikte);
+  await G.drop(p, undefined, touch);
   log(M('ingen JS-feil'), errs.length === 0, errs.join(' | '));
   await browser.close();
 }
