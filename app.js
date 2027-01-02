@@ -7618,12 +7618,13 @@
   const DND_RULL_SLARK = 16;
   let dndRullPunkt = null;        // der fingeren sto da siden begynte å rulle
   const dndVenterPåRulling = () => dndNær(dndRullPunkt, DND_RULL_SLARK);
-  let dndPolicyRunde = null;      // { b, update, topp }: den siste politikkrunden
+  let dndPolicyRunde = null;      // { b, update, topp, x, y }: den siste politikkrunden
   window.addEventListener('scroll', () => {
     const r = dndPolicyRunde;
     if (!r || !drag.active || dndEdgeRules() || Math.abs(dndInnholdTopp() - r.topp) < 1) return;
     dndRuller = true;
-    if (!dndVenterPåRulling()) dndRullPunkt = { x: drag.lastX, y: drag.lastY };
+    // Punktet sist runde så: en bevegelse den ikke har svart på, er fingerens egen.
+    if (!dndVenterPåRulling()) dndRullPunkt = { x: r.x, y: r.y };
     dndPolicyX = dndPolicyY = null;
     dndRowPolicy(r.b, r.update);
     // dnd-kit måler ikke på nytt av rulling: en kasse som gled forbi, sto som mål.
@@ -9690,7 +9691,7 @@
       if (drag.lastX === dndPolicyX && drag.lastY === dndPolicyY) return;
       dndPolicyX = drag.lastX;
       dndPolicyY = drag.lastY;
-      dndPolicyRunde = { b, update, topp: dndInnholdTopp() };
+      dndPolicyRunde = { b, update, topp: dndInnholdTopp(), x: drag.lastX, y: drag.lastY };
       updatePeek(drag.lastX, drag.lastY);
       update();
       dndPreviewKantHull(b);
