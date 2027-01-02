@@ -143,7 +143,7 @@ serverversjonen den sist flettet mot (`mergeRecipeContent` i `reconcile`):
 - Er resultatet noe ingen av sidene hadde, stemples raden nyere enn begge.
 - Utgangspunktet (basen) er den siste versjonen enheten VET at serveren tok imot.
   Svarer serveren på en skriving med vårt eget stempel, byttes raden inn i den
-  lagrede basen med en gang (`ackRecipeWrite`). Går svaret tapt, avgjør neste
+  lagrede basen med en gang (`ackNoteWrite`). Går svaret tapt, avgjør neste
   pull: raden huskes på enheten før den sendes (`state._sent`), og serverens rad
   bærer stemplene til versjonene den bygger på (`recipe_seen`). Det en annen
   enhet slettet eller rettet i mellomtiden, kommer derfor ikke tilbake — heller

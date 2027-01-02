@@ -200,7 +200,7 @@ const stepTexts = (r) => (r ? r.step.items.map((l) => l.t) : []);
     const ekko = doc(row('Stek A', 10, 'd-x'));
     const lokal = doc(row('Stek AB', 11, 'd-x'));
     const steg = (r) => r.merged.notes[0].recipe.step.items.map((l) => l.t);
-    // Serveren bekreftet `ekko` → den er byttet inn i basen (ackRecipeWrite).
+    // Serveren bekreftet `ekko` → den er byttet inn i basen (ackNoteWrite).
     const medEkko = H.reconcile(doc(row('Stek A', 10, 'd-x')), lokal, ekko, {});
     const utenEkko = H.reconcile(base, lokal, ekko, {});
     const lok2 = doc(Object.assign(row('Stek B', 11, 'd-x')));

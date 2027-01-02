@@ -308,7 +308,7 @@ samme nested `state` som før; synken går slik (`cloudCycle`):
    eksistens avgjøres 3-veis (base skiller «lokalt slettet» fra
    «fjern-opprettet»). `opts` bærer de tre vaktene under (gravsteiner, kjent
    base, fremmede rader). For en oppskrift er basen den siste versjonen
-   serveren har BEKREFTET å ha tatt imot fra oss (`ackRecipeWrite`), lagret
+   serveren har BEKREFTET å ha tatt imot fra oss (`ackNoteWrite`), lagret
    sammen med resten av basen.
 3. **Push**: rad-CRUD (`insert`/`update`/`delete`) mot tabellene for radene der
    vår tilstand vant. Serveren håndhever RLS + felt-LWW (BEFORE UPDATE-
@@ -625,9 +625,14 @@ skriving, og fanen legger bare til og fjerner enkeltrader (`mergeNoteQueue`).
   det (loggen, eller `body` når loggen er tom), lagres bildet uten beskjed.
   Et eldre utkast **kastes uten å bli sendt** når et nyere utkast, eller selve
   loggen, er skrevet videre fra nøyaktig det innholdet.
-- Har en annen endret `body` i et notat uten logg mens teksten vår ventet, står
-  deres versjon (`mergeNote`, `noteLiveSettleSeed`). Vår legges i historikken, og
-  den som skrev den, får beskjeden.
+- Et notat flettes felt for felt (`mergeNoteContent`): den som bare byttet tittelen
+  eller arkiverte, skriver ikke sin gamle tekst over den andres, og omvendt.
+- Har en annen endret `body` i et notat uten logg mens teksten vår ventet, skrives
+  den ikke over. Står arket vårt åpent, flettes de to (`noteLiveMerge`). Ellers
+  står deres, vår legges i historikken, og den som skrev den, får beskjeden.
+  Det som gjenstår: to enheter som henter og skriver `body` i samme øyeblikk.
+  Da vinner den nyeste raden, og den andre teksten ligger bare i historikken,
+  uten beskjed.
 - Mangler teksten i notatet, får brukeren beskjed neste gang det åpnes, med
   en vei til historikken. Nekter serveren å ta imot en rad, sies det fra med en gang at
   teksten ikke ble lagret (`tellNoteTextLost`); klientens egen antakelse om

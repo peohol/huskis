@@ -236,8 +236,8 @@
     'notes.rescued': ['Noe du skrev, kunne ikke settes rett inn her. Det ligger i Historikk.',
                       'Something you wrote could not be put straight in here. You will find it in History.'],
     'notes.rescuedOpen': ['Vis historikk', 'Show history'],
-    'notes.historyStranded': ['Noen andre hadde skrevet i notatet. Deres versjon står nå — det du rakk å skrive er tatt vare på, og legges i Historikk.',
-                              'Someone else had written in the note. Their version is showing — what you managed to write has been kept, and goes into History.'],
+    'notes.historyStranded': ['Notatet var endret et annet sted, og den versjonen står nå. Det du rakk å skrive er tatt vare på, og legges i Historikk.',
+                              'The note had been changed elsewhere, and that version is showing now. What you managed to write has been kept, and goes into History.'],
     /* … og går DET ikke — verken enhetens lagring eller kontoen tar imot —
        kastes ingenting. Teksten blir stående i editoren, og toasten sier det
        som er sant: den er ikke lagret ennå, så la notatet stå åpent. */

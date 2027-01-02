@@ -85,7 +85,14 @@
        imens, sier den det. Utkastet venter til det kan avgjøres.
    40. Skriver to uten nett i et notat som aldri er samskrevet, står den enes
        tekst i notatet, og den andre får vite at sin ligger i Historikk. Det
-       gjelder to brukere og to faner, i begge rekkefølger, åpent og lukket.
+       gjelder to brukere og to faner, i begge rekkefølger. Står notatet åpent hos
+       den andre, kommer begges tekst med.
+
+   41. Den som bare endret tittelen eller arkiverte uten nett, tar ikke ut
+       teksten en annen skrev imens.
+   42. Svarer ikke serveren når teksten hentes, avgjøres ingenting.
+   43. Byttes arket mens det skrives, står markøren, og ingen tegn blir borte.
+   44. Setter en annen et felt tilbake etter at vår endring er lagret, står det.
 
   Ett viewport: ren lagringslogikk, uten avhengighet av layout eller pekertype.
 
@@ -1383,7 +1390,7 @@ let browser;
       await one.waitForFunction(() => !window.__huskis.noteLiveInfo.seedPending, null, { timeout: 15000, polling: 100 });
       await one.waitForTimeout(150);
       const t = await toastText(one);
-      check('39: en annen skrev imens, og notatet står åpent: brukeren får vite det med en gang', /Noen andre hadde skrevet/.test(t), t);
+      check('39: en annen skrev imens, og notatet står åpent: brukeren får vite det med en gang', /Notatet var endret et annet sted/.test(t), t);
     }
     await one.evaluate(() => { window.__slipp = true; return window.__huskis.cloudCycle(); });
     await utenUtkast(one, N1);
@@ -1433,10 +1440,22 @@ let browser;
       await kari.waitForTimeout(300);
       const sagt = [await hørt(kari), await hørt(annen)].map((l) => l.some((t) => /Historikk/.test(t)));
       const tekst = await logText(kari, N1), hist = (await historikk(kari, N1)).join();
-      check('40: den enes tekst står i notatet (' + navn + ')', tekst === 'Litt tekst KARI', tekst);
-      check('40: … og bare den andre får vite at sin ligger i Historikk (' + navn + ')',
-        hist.includes('ANNEN') && !sagt[0] && sagt[1], [sagt, hist]);
-      if (sist === 'lukket') {
+      if (sist === 'åpent') {
+        check('40: begges tekst står i notatet (' + navn + ')', /^Litt tekst( KARI ANNEN| ANNEN KARI)$/.test(tekst), tekst);
+        check('40: … og ingen av dem får beskjed om Historikk (' + navn + ')', !sagt[0] && !sagt[1], sagt);
+      } else {
+        check('40: den enes tekst står i notatet (' + navn + ')', tekst === 'Litt tekst KARI', tekst);
+        check('40: … og bare den andre får vite at sin ligger i Historikk (' + navn + ')',
+          hist.includes('ANNEN') && !sagt[0] && sagt[1], [sagt, hist]);
+        await annen.evaluate((id) => {   // den reddede teksten ble lagt inn sist
+          window.HK_MOCK._edit((db) => { db.note_versions.find((v) => v.note_id === id && JSON.stringify(v).includes('ANNEN')).created_at = Date.now() + 1000; });
+          window.__huskis.openNoteHistory(id);
+        }, N1);
+        await annen.waitForSelector('.note-history-row');
+        await annen.waitForTimeout(300);
+        const nå = await annen.evaluate(() => [...document.querySelectorAll('.note-history-row')]
+          .filter((r) => r.querySelector('.note-history-now')).map((r) => r.querySelector('.note-history-text').textContent));
+        check('40: … og «Nå» står på notatet slik det er, ikke på den (' + navn + ')', nå.length === 1 && /KARI/.test(nå[0]) && !/ANNEN/.test(nå[0]), nå);
         const rad = await kari.evaluate((id) => JSON.parse(localStorage.getItem('hk-mock-db')).notes.find((n) => n.id === id).ts, N1);
         check('40: … og raden til den første er ikke skrevet på nytt (' + navn + ')', rad === karis, [karis, rad]);
       }
@@ -1501,14 +1520,161 @@ let browser;
     await type(page, ' MITT');
     await page.waitForTimeout(900);
     await page.evaluate(() => window.__huskis.cloudCycle());
+    const status = await page.evaluate(() => document.getElementById('note-save-status').textContent);
+    check('40: «Lagret» står ikke mens teksten bare er i arket', status === 'Lagrer …', status);
+    check('40: … og den ligger som utkast på enheten', await utkast(page, N1) === 1);
+    await page.evaluate(() => window.__huskis.cloudCycle());
     await page.waitForTimeout(300);
     await page.evaluate(() => { window.__stopp = null; });
     await avgjort(page);
     await page.waitForTimeout(600);
-    check('40: skrives det videre oppå et gammelt ark, står likevel den andres tekst', await logText(page, N1) === 'Litt tekst ANNEN', await logText(page, N1));
+    const tekst = await logText(page, N1);
+    check('40: skrives det videre oppå et gammelt ark, blir begges tekst med', /^Litt tekst( MITT ANNEN| ANNEN MITT)$/.test(tekst), tekst);
     await utenUtkast(page, N1);
     const sagt = await hørt(page);
-    check('40: … og brukeren får vite hvor sin ble av', sagt.some((t) => /Historikk/.test(t)) && (await historikk(page, N1)).join().includes('MITT'), sagt);
+    check('40: … uten at noe må til Historikk', !sagt.some((t) => /Historikk/.test(t)), sagt);
+    await ctx.close();
+  });
+
+  for (const felt of ['tittel', 'arkivert']) for (const hvem of ['uB', 'uMe']) for (const sist of ['først', 'sist']) parts.push(async () => { // 41)
+    const navn = [felt, hvem === 'uB' ? 'to brukere' : 'to faner', 'endret ' + sist].join(', ');
+    const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 } });
+    const kari = await open(ctx, hosBo()), annen = await open(ctx);
+    if (hvem === 'uB') {
+      await annen.evaluate((s) => sessionStorage.setItem('hk-mock-session', JSON.stringify(s)), Object.assign({}, SESSION, { id: 'uB', email: 'b@x.no' }));
+      await annen.goto(BASE + '/?mock=1');
+      await annen.waitForFunction(() => window.__huskis && window.__huskis.authUser && window.__huskis.authUser.id === 'uB'
+        && window.__huskis.lastMy && window.__huskis.updateSafety().safe, null, { timeout: 15000, polling: 100 });
+    }
+    for (const p of [kari, annen]) { await hør(p); await p.evaluate(() => window.HK_MOCK.setOffline(true)); }
+    const ord = [
+      () => annen.evaluate(([id, f]) => {
+        const h = window.__huskis, n = h.state.notes.find((x) => x.id === id);
+        if (f === 'tittel') n.title = 'Nytt navn'; else n.archived = true;
+        n.ts = Date.now(); n.org = 'd-annen'; h.save();
+      }, [N1, felt]),
+      () => skrivUtenNett(kari, N1, ' KARI'),
+    ];
+    for (const f of sist === 'sist' ? ord.reverse() : ord) { await f(); await kari.waitForTimeout(20); }
+    for (const p of [kari, annen]) await p.evaluate(() => { window.HK_MOCK.setOffline(false); return window.__huskis.cloudCycle(); });
+    await annen.evaluate(() => window.__huskis.cloudCycle());
+    await utenUtkast(kari, N1);
+    await kari.evaluate(() => window.__huskis.cloudCycle());
+    const rad = await kari.evaluate((id) => JSON.parse(localStorage.getItem('hk-mock-db')).notes.find((n) => n.id === id), N1);
+    check('41: den som bare endret ett felt, tar ikke ut teksten (' + navn + ')', JSON.stringify(rad.body).includes('KARI'), rad);
+    check('41: … og feltet er med (' + navn + ')', felt === 'tittel' ? rad.title === 'Nytt navn' : !!rad.archived, rad);
+    await ctx.close();
+  });
+
+  parts.push(async () => { // 42) lesefeil på `body` er ikke et svar
+    for (const endret of [true, false]) {
+      const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 } });
+      const page = await open(ctx, fullDB());
+      await styrt(page); await hør(page);
+      await page.evaluate((n) => {
+        const c = window.__huskis.client, from = c.from.bind(c);
+        window.__lest = 0;
+        c.from = (t) => {
+          const q = from(t), select = q.select && q.select.bind(q);
+          if (t === 'notes' && select) q.select = (k) => {
+            if (k !== 'body' || window.__les) return select(k);
+            window.__lest++;
+            const nei = { eq: () => nei, maybeSingle: () => nei, single: () => nei, limit: () => nei, then: (ok) => Promise.resolve({ data: null, error: { code: '500', message: 'feil' } }).then(ok) };
+            return nei;
+          };
+          return q;
+        };
+        window.__stopp = /note_crdt_|get_my_doc/; window.__huskis.openNoteEditor(n);
+      }, N1);
+      await type(page, ' MITT');
+      if (endret) await annenBody(page, N1, 'ANNEN Litt tekst');
+      await page.evaluate(() => { window.__stopp = /get_my_doc/; });
+      await page.waitForFunction(() => window.__lest > 1 || (window.__huskis.noteLivePull(), false), null, { timeout: 8000, polling: 200 }).catch(() => {});
+      await page.waitForTimeout(300);
+      const s = await page.evaluate(() => [window.__lest > 0, window.__huskis.noteLiveInfo.seedPending, document.getElementById('note-doc').innerText.trim(), window.__kalt.includes('note_crdt_push')]);
+      const navn = endret ? 'endret' : 'uendret', sagt = await hørt(page);
+      check('42: svarer ikke serveren om teksten, avgjøres ingenting (' + navn + ')', s[0] && s[1] && s[2] === 'Litt tekst MITT' && !s[3]
+        && !sagt.some((t) => /Historikk|endret et annet/.test(t)), [s, sagt]);
+      await page.evaluate(() => { window.__les = true; window.__stopp = null; return window.__huskis.noteLivePull(); });
+      await avgjort(page);
+      await page.waitForTimeout(600);
+      await delivered(page);
+      const t = await logText(page, N1);
+      check('42: … og går rett inn når den gjør det (' + navn + ')', t === (endret ? 'ANNEN Litt tekst MITT' : 'Litt tekst MITT'), t);
+      await ctx.close();
+    }
+  });
+
+  parts.push(async () => { // 44) bekreftet skriving er det nye utgangspunktet
+    const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 } });
+    const page = await open(ctx, fullDB());
+    await styrt(page);
+    await page.evaluate((id) => {
+      const h = window.__huskis, n = h.state.notes.find((x) => x.id === id), c = h.client, from = c.from.bind(c);
+      c.from = (t) => { if (t === 'notes') window.__stopp = /get_my_doc/; return from(t); };   // runden etter skrivingen uteblir
+      window.__gammel = n.title;
+      n.title = 'Mitt navn'; n.ts = Date.now(); n.org = 'd-meg'; h.save();
+    }, N1);
+    const tittel = () => page.evaluate((id) => JSON.parse(localStorage.getItem('hk-mock-db')).notes.find((n) => n.id === id).title, N1);
+    await page.waitForFunction((id) => JSON.parse(localStorage.getItem('hk-mock-db')).notes.find((n) => n.id === id).title === 'Mitt navn', N1, { timeout: 15000, polling: 50 });
+    await page.waitForTimeout(200);
+    await page.evaluate((id) => window.HK_MOCK._edit((db) => {   // en annen setter det gamle navnet tilbake
+      Object.assign(db.notes.find((n) => n.id === id), { title: window.__gammel, ts: Date.now() + 1000, org: 'x' });
+      db.note_mark = (db.note_mark || 1) + 1;
+    }), N1);
+    for (let i = 0; i < 3; i++) { await page.evaluate(() => { window.__stopp = null; return window.__huskis.cloudCycle(); }); await page.waitForTimeout(150); }
+    const nå = await page.evaluate((id) => window.__huskis.state.notes.find((n) => n.id === id).title, N1);
+    check('44: setter en annen navnet tilbake etter at vårt er lagret, står det', await tittel() === 'Notat' && nå === 'Notat', [await tittel(), nå]);
+    await ctx.close();
+  });
+
+  parts.push(async () => { // 43) arket byttes mens det skrives
+    const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 } });
+    const page = await open(ctx, fullDB());
+    await styrt(page); await hør(page);
+    await page.evaluate((n) => { window.__stopp = /note_crdt_|get_my_doc/; window.__huskis.openNoteEditor(n); }, N1);
+    await annenBody(page, N1, 'KARI Litt tekst');
+    const alt = 'abcdefghijklmnopqrstuvwxyz0123456789';
+    await type(page, ' ');
+    const skriving = page.keyboard.type(alt, { delay: 60 });
+    await page.waitForTimeout(700);
+    await page.evaluate(() => {
+      window.__stopp = null;
+      window.__status = [];
+      const el = document.getElementById('note-doc');
+      setInterval(() => window.__status.push([el.innerText.includes('KARI'), (document.getElementById('note-save-status') || {}).textContent]), 10);
+      window.__huskis.cloudCycle();
+      return window.__huskis.noteLivePull();
+    });
+    await skriving;
+    await avgjort(page);
+    await page.waitForTimeout(900);
+    await delivered(page);
+    const ark = await page.evaluate(() => document.getElementById('note-doc').innerText.trim()), t = await logText(page, N1);
+    check('43: den som skriver mens arket byttes, får all teksten på rett plass', ark === 'KARI Litt tekst ' + alt && t === ark, [ark, t]);
+    check('43: … og ingen beskjed om Historikk', !(await hørt(page)).some((x) => /Historikk/.test(x)), await hørt(page));
+    check('43: … og «Lagret» står ikke før arket er byttet', !(await page.evaluate(() => window.__status.some(([k, s]) => !k && s === 'Lagret'))));
+    await ctx.close();
+  });
+
+  parts.push(async () => { // 40) … en annen skrev videre på det vi alt hadde sendt
+    const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 } });
+    const page = await open(ctx, fullDB());
+    await styrt(page); await hør(page);
+    await page.evaluate((n) => { window.__stopp = /note_crdt_(load|since)/; window.__huskis.openNoteEditor(n); }, N1);
+    await type(page, ' EN');
+    await serverBody(page, 'EN').catch(() => {});
+    await page.waitForTimeout(600);
+    await annenBody(page, N1, 'Litt tekst EN ANNEN');
+    await type(page, ' TO');
+    await page.waitForTimeout(600);
+    await page.evaluate(() => { window.__stopp = null; return window.__huskis.noteLivePull(); });
+    await avgjort(page);
+    await utenUtkast(page, N1);
+    await page.waitForTimeout(400);
+    const t = await logText(page, N1), sagt = await hørt(page);
+    check('40: skrev den andre videre på vår tekst, blir den ikke doblet', t === 'Litt tekst EN ANNEN', t);
+    check('40: … og resten av vår ligger i Historikk, med beskjed', (await historikk(page, N1)).join().includes('EN TO') && sagt.some((x) => /Historikk/.test(x)), sagt);
     await ctx.close();
   });
 
