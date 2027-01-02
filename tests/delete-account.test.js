@@ -323,6 +323,31 @@ async function run(label, vp, mobile) {
   log(label + ' 8: A ser fellesområdet (og ikke det slettede)',
     aSees.length === 1 && aSees[0] === 'Fellesområdet', JSON.stringify(aSees));
 
+  /* ---------- 9) Slettet fra en ANNEN enhet ---------- */
+  await p.evaluate((uid) => {
+    ['hk-note-ops:', 'hk-note-crdt:', 'hk-note-draft:', 'hk-note-rescued:'].forEach((k) => localStorage.setItem(k + uid, '[]'));
+    localStorage.setItem('hk-note-ops:' + uid + ':tab:x', '[]');
+    localStorage.setItem('hk-note-draft:uEnAnnen', '["behold"]');
+    return window.HK_MOCK._edit((db) => { db.profiles = db.profiles.filter((x) => x.id !== uid); });
+  }, ids.uA);
+  // Noe som alt var på vei, kan skrives mens utloggingen pågår.
+  await p.evaluate((uid) => {
+    const fjern = Storage.prototype.removeItem;
+    Storage.prototype.removeItem = function (k) {
+      fjern.call(this, k);
+      if (k === 'hk-note-rescued:' + uid && !window.__sen) { window.__sen = 1; queueMicrotask(() => localStorage.setItem('hk-sen:' + uid, '1')); }
+    };
+  }, ids.uA);
+  await p.evaluate(() => window.__huskis.cloudCycle());
+  await p.waitForFunction(() => !window.__huskis.authUser, null, { timeout: 8000 }).catch(() => {});
+  await p.waitForTimeout(300);
+  const rester = await p.evaluate((uid) => Object.keys(localStorage).filter((k) => k.split(':').includes(uid)), ids.uA);
+  log(label + ' 9: slettet fra en annen enhet — logget ut med samme kvittering',
+    /slettet/i.test(await p.locator('#auth-msg').textContent()));
+  log(label + ' 9: … og ingenting av kontoen ligger igjen på enheten', rester.length === 0, rester.join());
+  log(label + ' 9: … mens en annen kontos poster står',
+    await p.evaluate(() => localStorage.getItem('hk-note-draft:uEnAnnen')) === '["behold"]');
+
   log(label + ': ingen JS-feil i konsollen', errs.length === 0, errs.join(' | '));
   await browser.close();
 }

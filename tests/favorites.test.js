@@ -212,9 +212,9 @@ async function hoved(label, opts, touch) {
   await p.focus('#favorites-close');
   const stopp = [];
   for (let i = 0; i < 4; i++) { await p.keyboard.press('Tab'); stopp.push(await p.evaluate(() => document.activeElement.className.split(' ').pop())); }
-  const radRolle = await p.$$eval('#fav-list > li', (els) => els.map((e) => [e.getAttribute('role'), e.getAttribute('aria-roledescription'), e.tabIndex, e.getAttribute('aria-describedby')].join()));
+  const radRolle = await p.$$eval('#fav-list > li', (els) => els.map((e) => e.tabIndex + ' ' + e.getAttributeNames().filter((n) => n === 'role' || /^aria-/.test(n)).join()));
   L('to tabstopp per rad: åpne og stjerne', stopp.join() === 'fav-open,fav-star,fav-open,fav-star', stopp.join());
-  L('raden selv er et listepunkt, ikke en knapp', radRolle.every((x) => x === 'listitem,,-1,'), radRolle[0]);
+  L('raden selv er et listepunkt, ikke en knapp', radRolle.every((x) => x === '-1 '), radRolle[0]);
   L('filterfeltet er skjult ved ti eller færre', await p.$eval('#fav-filter-wrap', (e) => e.hidden));
   await lukk(p);
   // Fold sammen igjen det testen har åpnet, og stå i den ANDRE hylla.
@@ -412,7 +412,7 @@ async function resten() {
   const først = await tekst();
   await ctx.setOffline(true);
   const rettet = await p.waitForFunction(() => !window.__huskis.lastMy
-    && /^Du har ingen/.test(document.getElementById('fav-empty').innerText.trim()), null, { timeout: 4000 }).then(() => true, () => false);
+    && /når du er på nett igjen/.test(document.getElementById('fav-empty').innerText.trim()), null, { timeout: 4000 }).then(() => true, () => false);
   log('… og slutter å si det når enheten er uten nett', først === 'Henter favorittene …' && rettet, først + ' → ' + await tekst());
   await ctx.setOffline(false);
   await p.goto(BASE + '/?mock=1');

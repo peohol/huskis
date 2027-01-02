@@ -530,7 +530,8 @@
   // sin post kunne den ene lande og den andre feile (kvote) — og en base som
   // beskriver rader staten ikke har, leses av fletteren som «slettet lokalt» og
   // ville pushet DELETE på gyldige rader.
-  const CACHED_META = new Set(['_tomb', '_hlc', '_createdByMe', '_base', '_baseV']);
+  // _sent er skrivingene av oppskrifter og notater som ennå ikke er bekreftet (settleSentNotes).
+  const CACHED_META = new Set(['_tomb', '_hlc', '_createdByMe', '_base', '_baseV', '_sent']);
   function stateReplacer(k, v) {
     return (k && k[0] === '_' && !CACHED_META.has(k)) ? undefined : v;
   }
@@ -556,11 +557,10 @@
     saveTimer = null; // «ingen skriving venter» — leses av updateSafety()/syncStatus
     const key = pendingCacheKey || (authUser ? (STORAGE_KEY + ':' + authUser.id) : STORAGE_KEY);
     pendingCacheKey = null;
-    if (authUser && key === cacheKey()) noteAccountGone();
+    if (authUser && key === cacheKey() && accountDeleted(authUser.id)) { syncStatus.refresh(); return; }
     try {
-      state._hlc = hlc;
-      setItemMakingRoom(key, () => JSON.stringify(state, stateReplacer));
-      if (authUser && key === cacheKey()) bufferSeenFor = authUser.id;
+      // Ryddes det plass, kan overleveringene ha flyttet både gravsteinene og klokken.
+      setItemMakingRoom(key, () => { state._hlc = hlc; return JSON.stringify(state, stateReplacer); });
       cacheDirty = false; // brukerens endringer ligger nå i bufferen
       syncStatus.clearRejected(CACHE_REJECT_KEY);
     } catch (e) {
@@ -607,6 +607,7 @@
     const flush = () => {
       if (authUser && cacheDirty) flushCacheWrite();
       handOffUnsynced();
+      leaveNoteRows();
     };
     window.addEventListener('pagehide', flush);
     document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
@@ -618,23 +619,36 @@
      i tillegg igjen innholdet sitt i en EGEN post. Neste synk-runde — i en annen
      fane eller ved neste oppstart — fletter den inn (`handoffsIn`) og fjerner
      den. Se docs/accounts.md, «Flere faner deler bufferen». */
+  /* HVILKE FANER LEVER? Hver innlasting av siden holder en Web Lock så lenge den
+     finnes, så en annen fane kan se om det en post tilhører, er borte. Uten Web
+     Locks (gamle nettlesere) regnes ingen andre som levende. */
+  const thisTab = (() => {
+    const id = uid();
+    const name = (tab) => 'hk-tab:' + tab;
+    const locks = typeof navigator !== 'undefined' && navigator.locks;
+    if (locks) locks.request(name(id), () => new Promise(() => {})).catch(() => {});
+    async function alive() {
+      if (!locks) return { has: (tab) => tab === id };
+      const held = new Set((((await locks.query()).held) || []).map((l) => l.name));
+      return { has: (tab) => tab === id || held.has(name(tab)) };
+    }
+    const exclusive = (key, run) => (locks ? locks.request(key, run) : run());
+    return { id, alive, exclusive };
+  })();
   let handoffTab = uid();   // ny for hver innlasting av kontoens buffer (cloudStart)
   const handoffPrefix = (userId) => STORAGE_KEY + ':' + userId + ':tab:';
   const ownHandoffKey = () => handoffPrefix(authUser.id) + handoffTab;
-  /* Kontoen er slettet: ingenting av den skal igjen på disken. Fanen som
-     sletter, vet det selv. De andre ser det på at bufferen de har lest eller
-     skrevet, er borte — det må sjekkes FØR en skriving legger den tilbake. */
-  let goneAccount = null;
-  let bufferSeenFor = null;
-  function noteAccountGone() {
-    if (bufferSeenFor === authUser.id && !(cacheKey() in localStorage)) goneAccount = authUser.id;
-  }
+  /* Kontoen er slettet: ingenting av den skal igjen på disken. Fanen som får vite
+     det, setter et merke alle fanene ser (`forgetAccount`), og det må sjekkes FØR
+     en skriving. At postene mangler, er ikke nok: nettleserdataene kan være tømt,
+     og da skal det brukeren gjør etterpå, lagres som vanlig. */
+  const DELETED_KEY = 'hk-deleted-accounts';
+  const deletedAccounts = () => { const v = readJsonStore(DELETED_KEY, []); return Array.isArray(v) ? v : []; };
+  const accountDeleted = (id) => deletedAccounts().includes(id);
   /* Innholdet skrives som det synkes (`docFromMyState`): personlig rekkefølge og
      de virtuelle beholderne er visning, og finnes ikke på serveren. */
   function handOffUnsynced() {
-    if (!authUser || demoActive || saveSeq === syncedSeq) return;
-    noteAccountGone();
-    if (goneAccount === authUser.id) return;
+    if (!authUser || demoActive || saveSeq === syncedSeq || accountDeleted(authUser.id)) return;
     try {
       localStorage.setItem(ownHandoffKey(), JSON.stringify({
         doc: docFromMyState(), foreign: [...foreignIds()], _tomb: state._tomb,
@@ -4573,16 +4587,21 @@
      først med `settleEdit`. Da kjedes det ikke videre til en ny blank rad. */
   let openEdit = null;       // { input, finish }
   let settlingEdit = false;
-  function settleEdit(root) {
+  function settleEdit(root, commit = true) {
     if (!openEdit || (root && !root.contains(openEdit.input))) return;
     const outer = settlingEdit;
     settlingEdit = true;
-    try { openEdit.finish(true); } finally { settlingEdit = outer; }
+    try { openEdit.finish(commit); } finally { settlingEdit = outer; }
+  }
+  /* Brukeren gikk fra siden midt i navngivingen. Et TØMT felt er da ikke et svar:
+     det gamle navnet blir stående i stedet for at «Uten navn» synkes til alle. */
+  function settleEditLeaving() {
+    settleEdit(null, !!openEdit && openEdit.input.value.trim() !== '');
   }
   // Skjules siden, kan den bli avsluttet uten flere hendelser (en app iOS stopper
   // i bakgrunnen). `wireLeaveFlush` skriver bufferen etterpå.
-  document.addEventListener('visibilitychange', () => { if (document.hidden) settleEdit(); });
-  window.addEventListener('pagehide', () => settleEdit());
+  document.addEventListener('visibilitychange', () => { if (document.hidden) settleEditLeaving(); });
+  window.addEventListener('pagehide', settleEditLeaving);
   function editText(displayEl, current, onSave, opts) {
     opts = opts || {};
     if (displayEl.dataset.editing === '1') return;
@@ -4633,7 +4652,9 @@
       const val = input.value.trim();
       input.replaceWith(displayEl);
       delete displayEl.dataset.editing;
-      if (commit) onSave(val);
+      // Et uendret navn er ingen endring: lagret og stemplet ville det slått et
+      // navn noen andre ga i mellomtiden.
+      if (commit && val !== String(current || '').trim()) onSave(val);
       else if (opts.onCancel) opts.onCancel();
     };
     const self = openEdit = { input, finish };
@@ -4651,10 +4672,26 @@
   // Enter på et tomt felt, klikk ut, eller Escape — fjernes raden igjen
   // (gravstein + ut av state), for et navnløst objekt er ingenting verdt og skal
   // ikke bli liggende igjen. Brukes av ＋-knappene i lista og i en kategori.
+  // Navnet raden har i det siste svaret fra serveren ('' når den er ukjent der).
+  function serverNameOf(id) {
+    for (const key of ['items', 'groups', 'ideas', 'cards', 'noteFolders']) {
+      const row = ((lastMy && lastMy[key]) || []).find((r) => r.id === id);
+      if (row) return nameOfAny(row).trim();
+    }
+    return '';
+  }
   function nameNewRow(obj, cont, rowEl, displayEl, scope, onNamed, opts) {
     const S = scope || boardScope;
     const rows = S.rowsOf(cont);
     const discard = () => {
+      // Noen andre kan ha navngitt raden mens feltet sto tomt her. Da er den ikke
+      // lenger navnløs, og skal ikke slettes for dem.
+      const theirs = serverNameOf(obj.id);
+      if (theirs) {
+        S.setRowName(obj, theirs);
+        displayEl.textContent = theirs;
+        return;
+      }
       tombSubtree(obj, S.rowKind);
       const i = rows.indexOf(obj);
       if (i > -1) rows.splice(i, 1);
@@ -4662,7 +4699,6 @@
       save();
     };
     editText(displayEl, '', (val) => {
-      if (!val) { discard(); return; }
       S.setRowName(obj, val);
       displayEl.textContent = val;
       stampContent(obj);
@@ -4794,7 +4830,26 @@
      `style-src` må slippe gjennom med en egen sjekksum. Å melde dem av er
      derfor både mindre duplisering og én færre hash i policyen. Den ENE som
      blir igjen er `Feedback`s, og den er uunnværlig: den er hele
-     posisjoneringen av det løftede objektet (`docs/sikkerhetsheadere.md`). */
+     posisjoneringen av det løftede objektet (`docs/sikkerhetsheadere.md`).
+
+     `Accessibility` beskriver dnd-kits EGET tastaturdrag — «press the space
+     bar», på engelsk — som vi ikke bruker, og gjør hver rad til en knapp som er
+     «ikke trykket inn». Radene bærer sin egen semantikk (`attachKeyHandle`), og
+     setningene under draget leses opp av appens eget live-område. */
+  function dndSpeakSelf(b) {
+    b.manager.registry.plugins.unregister(Smett.Accessibility);
+    let wait = null;
+    const say = (text, delay) => {
+      if (!text) return;   // draget gjelder et annet board på samme manager
+      clearTimeout(wait);
+      if (delay) wait = setTimeout(() => announce(text), delay); else announce(text);
+    };
+    const on = (ev, fn) => b.manager.monitor.addEventListener(ev, fn);
+    on('dragstart', () => say(b.pickedUpText()));
+    // Underveis kommer det én per bevegelse: bare der pekeren stanser, leses opp.
+    on('dragover', () => say(b.movingText(), 500));
+    on('dragend', (e) => say(e.canceled ? b.cancelledText() : b.droppedText()));
+  }
   /* Den ØVRE auto-scroll-sonen skal rekke UNDER den faste toppmenyen: man skal
      ikke måtte dra objektet opp BAK panelet for at siden skal begynne å rulle.
      dnd-kits `AutoScroller` måler sonen som en BRØKDEL av scroll-containeren,
@@ -4855,6 +4910,7 @@
   function dndTuneManager(b) {
     b.manager.registry.plugins.unregister(Smett.Cursor);
     b.manager.registry.plugins.unregister(Smett.PreventSelection);
+    dndSpeakSelf(b);
     b.manager.modifiers = dndModifiers();
     /* Sorteringsdetektoren og hysterese-hukommelsen, ett sted for alle
        board-ene: `dragmove` fordi Smett kan synke midt i gesten og da legger
@@ -12332,7 +12388,8 @@
     favList.hidden = !rows.length;
     favEmptyEl.hidden = !!all.length;
     // «Ingen» er ikke sant før serveren har svart (en ny enhet).
-    favEmptyText.textContent = tr(!lastMy && syncStatus.snapshot().state !== 'offline' ? 'fav.loading' : 'fav.empty');
+    favEmptyText.textContent = tr(lastMy ? 'fav.empty'
+      : syncStatus.snapshot().state === 'offline' ? 'fav.offline' : 'fav.loading');
     favNoHitsEl.hidden = !(all.length && !rows.length);
     if (!favNoHitsEl.hidden) favNoHitsEl.textContent = tr('search.noHits', { q: quoted(favFilter.value.trim()) });
     applyFocusIntent();
@@ -12344,11 +12401,6 @@
     const li = document.createElement('li');
     li.className = 'search-result fav-row';
     li.dataset.id = r.favId;
-    // Raden er bare en rad: uten disse gjør dra-motoren den til en egen knapp.
-    li.tabIndex = -1;
-    li.setAttribute('role', 'listitem');
-    li.setAttribute('aria-roledescription', '');
-    li.setAttribute('aria-describedby', '');
     // I et filtrert utsnitt betyr «mellom disse to» ikke noe bestemt.
     if (!sortable) li.dataset.dndIgnore = '';
     const open = document.createElement('div');
@@ -21029,7 +21081,9 @@
     if (!noteEditorOpen() || !noteStatusEl) return;
     const n = noteOpenId ? findNoteById(noteOpenId) : null;
     if (!noteEditable(n)) { setNoteStatus('notes.readOnly'); return; }
-    const venter = !!noteSaveTimer || !!noteFlushTimer || noteOpsFor(noteOpenId).length > 0;
+    const live = noteProvisional();
+    const venter = !!noteSaveTimer || !!noteFlushTimer || noteOpsFor(noteOpenId).length > 0
+      || !!(live && !live.known.has(noteDocSig(n.doc)));   // arket er ikke skrevet noe sted ennå
     const key = noteOpsBlocked ? 'notes.savedDevice' : venter ? 'notes.saving' : 'notes.saved';
     /* Statusen males på nytt ved hver synk-runde — hvert femte sekund. Er
        tilstanden den SAMME, skal den ikke skrives om: «Lagret» slukner etter
@@ -21093,6 +21147,7 @@
       else noteDocEl.focus();
     }
     refreshNoteTools();
+    tellNoteRescued(id);
   }
 
   /* `opts.tvang`: lukk selv om det du skrev ikke er lagret noe holdbart sted.
@@ -21131,7 +21186,9 @@
           }, { sticky: true });
           return false;
         }
-        showToast(tr(holdbar ? 'notes.historyStranded' : 'notes.historyStrandedRam'));
+        // Ligger utkastet trygt, er det ikke avgjort om teksten må til Historikk.
+        // Skjer det, får brukeren vite det når notatet åpnes (`noteRescued`).
+        if (!holdbar) showToast(tr('notes.historyStrandedRam'));
       }
       stopNoteVersionClock();
     } else {
@@ -21220,6 +21277,7 @@
     if (holdbar && row && s.keptDraft !== row.id) {
       dropNoteDraft(s.keptDraft);
       s.keptDraft = row.id;
+      dropNoteDrafts(sameDraft(s.id, s.seedBase, row.id));
     }
     return holdbar;
   }
@@ -21249,13 +21307,14 @@
   /* Er notatet redigerbart for MEG akkurat nå? Serverens capability er
      autoritativ; mangler den, følger anslaget den lokale låsen — aldri «alt er
      lov» (docs/rettigheter-og-deling.md del 3). */
-  function noteEditable(n) { return !!n && cap(n, 'editContent', !frozen(n)); }
+  function noteEditable(n) { return !!n && !(noteLiveOf(n.id) || {}).denied && cap(n, 'editContent', !frozen(n)); }
   // Editorens skrivetilstand males på nytt: ved åpning, og hver gang synken har
   // bygget state om (en lås eller en rolle kan ha endret seg under føttene).
   function applyNoteEditorAccess() {
     if (!noteEditorOpen()) return;
     const n = noteOpenId ? findNoteById(noteOpenId) : null;
     const on = noteEditable(n);
+    if (!on) noteLiveFlush();
     if (noteDocEl) noteDocEl.contentEditable = on ? 'true' : 'false';
     if (noteTitleInput) noteTitleInput.readOnly = !on;
     if (noteEditorEl) noteEditorEl.classList.toggle('is-readonly', !on);
@@ -21315,7 +21374,13 @@
        (Yjs mangler) faller vi tilbake på DOM-et, som før. */
     const live = noteLive && noteLive.id === noteOpenId ? noteLive : null;
     if (live) noteLiveFlush();
-    const doc = live ? noteYDoc(live.ydoc) : noteDocFromEl(noteDocEl);
+    // Har noen andre skrevet mens frøet er foreløpig, skal ikke vår `body` legge
+    // seg over deres. Teksten blir stående i arket til `noteLiveSettleSeed`.
+    // Til da ligger den som et utkast på enheten.
+    const replaced = live && live.seedPending && !live.known.has(noteDocSig(n.doc));
+    if (replaced) keepProvisionalNote();
+    const doc = replaced ? n.doc : live ? noteYDoc(live.ydoc) : noteDocFromEl(noteDocEl);
+    if (live && live.seedPending && !replaced) live.known.add(noteDocSig(doc));
     // Ingen endring → ingen skriving. Ellers ville hvert tastetrykk som ikke
     // endret noe (piltaster, markering) stemplet raden på nytt og gitt synken
     // en runde uten innhold.
@@ -21388,6 +21453,7 @@
     catch (e) { return fallback; }
   }
   function writeJsonStore(key, value) {
+    if (authUser && accountDeleted(authUser.id)) return false;
     try { setItemMakingRoom(key, () => JSON.stringify(value)); return true; }
     catch (e) { return false; }
   }
@@ -21409,14 +21475,32 @@
   let noteRowsOwn = new Set();
   let noteRowsSettled = new Set();
   function mergeNoteQueue(key, mine, valid) {
-    const stored = readJsonStore(key, []);
-    const rows = (Array.isArray(stored) ? stored : [])
-      .filter((o) => valid(o) && !noteRowsSettled.has(o.id));
-    const seen = new Set(rows.map((o) => o.id));
+    const seen = new Set();
+    const rows = [key, ...noteTabPosts(key)].flatMap((k) => readRows(k))
+      .filter((o) => valid(o) && !noteRowsSettled.has(o.id) && !seen.has(o.id) && seen.add(o.id));
     return rows.concat(mine.filter((o) => noteRowsOwn.has(o.id) && !seen.has(o.id)));
   }
   function settleNoteRows(rows) {
     rows.forEach((o) => { noteRowsOwn.delete(o.id); noteRowsSettled.add(o.id); });
+    // En fanes egen post har gjort sitt når alt i den er avgjort.
+    [noteOpsKey(), noteDraftKey()].flatMap(noteTabPosts).forEach((k) => {
+      if (readRows(k).every((o) => o && noteRowsSettled.has(o.id))) localStorage.removeItem(k);
+    });
+  }
+  /* FANENS EGEN POST. To faner som skriver den felles posten i samme øyeblikk,
+     kan ta hverandres siste rad. En levende fane legger sin inn igjen ved neste
+     skriving, men en som lukkes, gjør ikke det. På vei ut legger den derfor sine
+     egne uleverte rader i en post bare den skriver. Det samme gjelder den som går
+     ut av kontoen. Posten er ny for hver innlasting av kontoen (`handoffTab`),
+     så den som kommer tilbake, skriver ikke over den forrige. */
+  const readRows = (key) => { const v = readJsonStore(key, []); return Array.isArray(v) ? v : []; };
+  const noteTabPosts = (key) => Object.keys(localStorage).filter((k) => k.startsWith(key + ':tab:'));
+  function leaveNoteRows() {
+    if (!authUser) return;
+    [[noteOpsKey(), noteOps], [noteDraftKey(), noteDrafts]].forEach(([key, rows]) => {
+      const own = rows.filter((o) => noteRowsOwn.has(o.id));
+      if (own.length) writeJsonStore(key + ':tab:' + handoffTab, own);
+    });
   }
 
   /* ---- Køen av rader som ennå ikke har nådd kontoen ----
@@ -21429,13 +21513,48 @@
       (o) => o && o.id && o.note && typeof o.u === 'string');
   }
   function saveNoteOps() { noteOpsUnsaved = !writeJsonStore(noteOpsKey(), noteOps); }
+  // Svarer med radene som ble tatt ut.
   function dropNoteOps(gone) {
     loadNoteOps();
     const rows = noteOps.filter(gone);
-    if (!rows.length) return;
+    if (!rows.length) return rows;
     settleNoteRows(rows);
     noteOps = noteOps.filter((o) => !noteRowsSettled.has(o.id));
     saveNoteOps();
+    return rows;
+  }
+  /* Skrevet tekst som aldri kan leveres: skriveretten eller notatet er borte.
+     Radene slippes — innholdet er ikke vårt lenger — men ikke i stillhet. Et frø
+     ingen har skrevet på, og et notat brukeren selv slettet, er ikke et tap. */
+  function tellNoteTextLost(rows) {
+    const lost = rows.filter((o) => !o.seed && !(state._tomb.notes || {})[o.note]);
+    if (!lost.length) return;
+    if (!textLostStands()) textLost = { names: {}, first: '', shown: '' };
+    lost.forEach((o) => {
+      textLost.names[o.note] = quoted((findVersioned(o.note) || o).title || textLost.names[o.note] || tr('common.theObject'));
+    });
+    showTextLost();
+  }
+  /* Beskjeden SAMLER: flere notater kan miste tekst i samme runde, og tilgangen
+     meldes i tillegg. Ingen av dem skal legge seg over en som ikke er lest. */
+  let textLost = null;                // { names: {notat: navn}, first, shown }
+  function textLostStands() {
+    const t = document.getElementById('toast');
+    return !!textLost && !!t && t.classList.contains('show') && t.firstChild.textContent === textLost.shown;
+  }
+  function showTextLost() {
+    const names = Object.values(textLost.names);
+    const list = new Intl.ListFormat(I18N.lang() === 'en' ? 'en' : 'nb').format(names);
+    const many = names.length > 1;
+    const first = many && textLost.first === tr('access.lostNote') ? tr('access.lostNotes') : textLost.first;
+    textLost.shown = (first ? first + '. ' : '')
+      + tr(many ? 'notes.textLostMany' : 'notes.textLost', { name: list });
+    showToast(textLost.shown, { label: tr('common.ok'), fn: hideToast }, { sticky: true, tip: true });
+  }
+  function showKeepingTextLost(msg) {
+    if (!textLostStands()) { showToast(msg); return; }
+    textLost.first = msg;
+    showTextLost();
   }
   // Radenes bytes; en rad som ikke lar seg lese, hoppes over.
   const noteRowBytes = (rows) => rows.map((o) => {
@@ -21443,8 +21562,10 @@
   }).filter(Boolean);
   const noteOpsFor = (id) => noteOps.filter((o) => o.note === id);
   const dropNoteOpsFor = (id) => dropNoteOps((o) => o.note === id);
-  function queueNoteOp(noteId, bytes) {
-    const row = { id: uid(), note: noteId, u: bytesB64url(bytes) };
+  function queueNoteOp(noteId, bytes, seed) {
+    // Tittelen er til beskjeden om notatet skulle forsvinne (`tellNoteTextLost`).
+    const row = { id: uid(), note: noteId, title: (findNoteById(noteId) || {}).title, u: bytesB64url(bytes) };
+    if (seed) row.seed = true;
     noteRowsOwn.add(row.id);
     loadNoteOps();
     noteOps.push(row);
@@ -21471,9 +21592,10 @@
   function dropNoteDrafts(gone) {
     loadNoteDrafts();
     const rows = noteDrafts.filter(gone);
-    if (!rows.length) return;
+    if (!rows.length) return rows;
     settleNoteRows(rows);
     saveNoteDrafts();
+    return rows;
   }
   /* Sier enhetens lagring nei, er det så godt som alltid fordi den er FULL — og
      da ligger det noe der som kan hentes igjen. Men BARE noe: en lokal kopi av
@@ -21520,7 +21642,7 @@
      ingenting. Ved en runde som prøver på nytt tas den ut igjen, ellers ville
      køen vokst med en ny rad for hver runde. */
   function queueNoteDraft(noteId, st, behold) {
-    const row = { id: uid(), note: noteId, title: st.title || '', doc: st.doc };
+    const row = { id: uid(), note: noteId, title: st.title || '', doc: st.doc, tab: thisTab.id };
     noteRowsOwn.add(row.id);
     noteDrafts.push(row);
     if (saveNoteDrafts()) return true;
@@ -21528,6 +21650,8 @@
     return false;
   }
   const dropNoteDraftsFor = (id) => dropNoteDrafts((d) => d.note === id);
+  // Utkast med nøyaktig dette innholdet, når noe nyere bygger på det.
+  const sameDraft = (id, sig, but) => (d) => !!sig && d.note === id && d.id !== but && noteDocSig(d.doc) === sig;
   const dropNoteDraft = (rowId) => dropNoteDrafts((d) => d.id === rowId);
   /* Tømmingen rir på den SAMME synk-runden som samskrivingskøen, så den får
      pollets kadens og reconnect-en gratis. Kallene serialiseres, som pushene:
@@ -21537,6 +21661,36 @@
     noteDraftsChain = noteDraftsChain.then(pushNoteDraftsOnce, pushNoteDraftsOnce);
     return noteDraftsChain;
   }
+  const serverNote = (id) => ((lastMy && lastMy.notes) || []).find((n) => n.id === id);
+  // Notater med tekst som ennå ikke har nådd samskrivingsloggen.
+  function provisionalNotes() {
+    loadNoteDrafts();
+    const ids = new Set(noteDrafts.map((d) => d.note));
+    if (noteProvisional()) ids.add(noteLive.id);
+    return ids;
+  }
+  const noteDocSig = (doc) => JSON.stringify(sanitizeNoteDoc(doc));
+  /* Er notatet slik serveren har det, det samme som utkastet? Da mangler
+     ingenting, og brukeren skal ikke få høre at teksten ligger i Historikk.
+     Loggen er notatet; er den tom, er det `body`. `null`: det vet ingen før
+     radene i den delte køen, eller `body`, er synket. Kaster når svaret uteblir. */
+  async function draftIsThere(client, d, n) {
+    const row = serverNote(d.note), Y = noteYLib();
+    if (!row) return null;
+    if (row.kind === 'recipe' || !Y) return false;
+    loadNoteOps();
+    if (noteOpsFor(d.note).length) return null;
+    const res = await client.rpc('note_crdt_load', { p_note: d.note });
+    if (res && res.error && noteWriteDenied(res.error)) return false;
+    if (!res || res.error || !res.data) throw new Error('intet svar om loggen');
+    const log = noteRowBytes(res.data.updates || []), sig = noteDocSig(d.doc);
+    if (!log.length) return noteDocSig(n.doc) === noteDocSig(row.body) ? noteDocSig(row.body) === sig : null;
+    const ydoc = noteYEmpty();
+    log.forEach((u) => { try { Y.applyUpdate(ydoc, u, 'remote'); } catch (e) { /* ignore */ } });
+    const same = noteDocSig(noteYDoc(ydoc)) === sig;
+    ydoc.destroy();
+    return same;
+  }
   async function pushNoteDraftsOnce() {
     if (!authUser) return;
     loadNoteDrafts();
@@ -21544,18 +21698,22 @@
     if (noteDraftsUnsaved) saveNoteDrafts();
     const client = acli();
     if (!client) return;
+    const user = authUser.id;
+    const alive = noteDrafts.some((d) => d.tab !== thisTab.id) ? await thisTab.alive() : null;
     for (const d of noteDrafts.slice()) {
-      // Skriver noen fortsatt på det, avgjør økten om det trengs.
+      // Skriver noen fortsatt på det, avgjør økten om det trengs — her eller i
+      // fanen som skrev det.
       if (noteLive && noteLive.keptDraft === d.id && !noteDraftsUnsaved) continue;
+      if (d.tab && d.tab !== thisTab.id && alive && alive.has(d.tab)) continue;
       const n = findVersioned(d.note);
       // Ukjent her betyr ikke borte: en annen fane kan ha laget notatet. Er det
       // borte, ryddes raden når serveren har svart (`pruneNoteCollabStore`).
       if (!n) continue;
-      // Skriveretten er borte: raden kan aldri leveres, og å beholde den ville
-      // vært en evig retry OG en kopi av innhold vi ikke lenger har.
-      if (!noteEditable(n)) { dropNoteDraft(d.id); continue; }
-      let res = null;
+      let res = null, there = false;
       try {
+        there = await draftIsThere(client, d, n);
+        if (!authUser || authUser.id !== user) return;
+        if (there === null) continue;
         /* ID-EN ER KØENS EGEN, ikke en ny for hvert forsøk. Committer serveren
            bildet mens svaret blir borte, blir raden stående i køen — og et
            nytt forsøk med en NY id ville lagt inn det samme utkastet en gang
@@ -21572,13 +21730,40 @@
       } catch (e) {
         return;                        // nett — neste runde prøver igjen
       }
+      // Kontoen kan være byttet mens kallet var i lufta: resten er den forriges.
+      if (!authUser || authUser.id !== user) return;
       if (res && res.error) {
-        if (noteWriteDenied(res.error)) { dropNoteDraft(d.id); continue; }
+        // Skriveretten er borte (serverens svar, ikke fanens egen antakelse):
+        // raden kan aldri leveres, og å beholde den ville vært en evig retry OG
+        // en kopi av innhold vi ikke lenger har.
+        if (noteWriteDenied(res.error)) { tellNoteTextLost(dropNoteDraft(d.id)); continue; }
         return;                        // forbigående — behold raden og prøv igjen
       }
       dropNoteDraft(d.id);
+      if (!there) noteRescued(d.note);
     }
   }
+  /* DET SOM BLE REDDET INN I HISTORIKK, SKAL BRUKEREN FÅ VITE OM. Utkastet
+     leveres gjerne lenge etter at notatet ble lukket, og den som åpner det igjen,
+     ser bare at teksten mangler. Merket står til beskjeden er gitt. */
+  const noteRescuedKey = () => 'hk-note-rescued:' + (authUser ? authUser.id : '-');
+  function noteRescued(id) {
+    const all = readJsonStore(noteRescuedKey(), {}) || {};
+    all[id] = true;
+    writeJsonStore(noteRescuedKey(), all);
+    if (versionedOnScreen(id)) tellNoteRescued(id);
+  }
+  function tellNoteRescued(id) {
+    const all = readJsonStore(noteRescuedKey(), {}) || {};
+    if (!all[id]) return;
+    delete all[id];
+    if (Object.keys(all).length) writeJsonStore(noteRescuedKey(), all);
+    else localStorage.removeItem(noteRescuedKey());
+    showToast(tr('notes.rescued'), {
+      label: tr('notes.rescuedOpen'), fn: () => { hideToast(); openNoteHistory(id); },
+    }, { sticky: true, tip: true });
+  }
+  const versionedOnScreen = (id) => (noteEditorOpen() && noteOpenId === id) || recipeOpenId === id;
 
   /* Den lokale kopien av CRDT-en, per notat. Uten den ville en enhet som
      åpner et notat UTEN nett vært nødt til å så det på nytt fra `body` — og et
@@ -21615,8 +21800,20 @@
      fjern-utlogging skal ikke kunne bli et datatap — samme konto får dem igjen
      ved neste innlogging (`cloudStart`), og radene bærer sine egne id-er, så det
      som alt hadde nådd fram ikke legges inn to ganger. Kontosletting fjerner dem
-     (`noteCollabKeys`). */
+     (`forgetAccount`).
+
+     Fanen lever videre uten kontoen, men det er siste gang den kan legge igjen
+     radene sine (`leaveNoteRows`). Utkastene slippes fri, ellers ville en annen
+     fane på kontoen ventet på at denne skulle lukkes. */
   function clearNoteCollabStore() {
+    if (authUser) {
+      loadNoteDrafts();
+      const mine = noteDrafts.filter((d) => d.tab === thisTab.id);
+      mine.forEach((d) => { d.tab = ''; });
+      // Direkte: `saveNoteDrafts` leser posten på nytt, og da vinner den gamle eieren.
+      if (mine.length) writeJsonStore(noteDraftKey(), noteDrafts);
+      leaveNoteRows();
+    }
     noteOps = []; noteOpsBlocked = false; noteOpsUnsaved = false; noteDrafts = []; noteDraftsUnsaved = false;
     noteRowsOwn = new Set(); noteRowsSettled = new Set(); noteRowsAtPull = new Set();
     clearTimeout(noteOpsTimer); noteOpsTimer = null;
@@ -21625,7 +21822,6 @@
     noteVersionLast = { id: null, sig: '' };
     stopNoteVersionClock();
   }
-  const noteCollabKeys = () => [noteOpsKey(), noteSnapKey(), noteDraftKey()];
 
   /* ---- Push: køen inn i loggen ----
      Radene sendes PER NOTAT og i én RPC, slik at en tømt offline-kø enten
@@ -21662,8 +21858,8 @@
           if (noteWriteDenied(res.error)) {
             // Retten er borte. Radene kan aldri leveres; å beholde dem ville
             // vært en evig retry OG en kopi av innhold vi ikke lenger har.
-            dropNoteOpsFor(noteId);
-            if (noteLive && noteLive.id === noteId) noteLiveDenied();
+            if (noteTabs) noteTabs.postMessage({ user: authUser.id, denied: noteId });
+            noteDenied(noteId);
             continue;
           }
           noteOpsBlocked = true;      // nett eller forbigående feil — prøv igjen
@@ -21813,9 +22009,13 @@
          inn i det. Se `noteLiveSettleSeed`. */
       seedPending: false,
       seedBase: null,     // dokumentet frøet ble sådd FRA (se noteLiveSettleSeed)
+      known: new Set(),   // `body` slik vi har sett eller skrevet den; er serverens en annen, har noen andre skrevet
+      serverBody: null,   // serverens `body`, hentet når loggen viste seg å være tom
+      name: '',           // det notatet het ved åpning
       seedTitle: null,    // tittelen notatet hadde da økten åpnet (åpningsbildet)
       dirty: false,       // noen skrev mens frøet fortsatt var foreløpig
       keptDraft: null,    // utkastet av det, lagt i køen da siden ble skjult
+      denied: false,      // serveren avviste noe i dokumentet (`noteDenied`)
       pending: [],        // fjern-endringer som venter på at en komposisjon tar slutt
       mark: null,
       adopted: new Set(),  // rader fra den delte køen som alt er flettet inn
@@ -21860,8 +22060,12 @@
     /* TITTELEN VED ÅPNING huskes alltid, ikke bare når vi sår: åpningsbildet
        skal pare dokumentet med tittelen slik den var i det SAMME øyeblikket,
        uansett hvilken vei dokumentet kommer fra. */
-    s.seedTitle = String(note.title || '');
-    if (seedPending) s.seedBase = JSON.stringify(sanitizeNoteDoc(note.doc));
+    s.name = s.seedTitle = String(note.title || '');
+    if (seedPending) {
+      s.seedBase = noteDocSig(note.doc);
+      const synced = ((cloudBase && cloudBase.notes) || []).find((n) => n.id === note.id);
+      [note.doc].concat(synced ? [synced.doc] : []).forEach((d) => s.known.add(noteDocSig(d)));
+    }
     noteLive = s;
     noteLiveBindDoc(s, ydoc);
     /* FRØET KØES IKKE HER. Et frø som møter en logg noen andre alt har sådd,
@@ -21900,7 +22104,7 @@
       queueNoteOp(s.id, update);
       s.snapTimer = s.snapTimer || setTimeout(() => {
         s.snapTimer = null;
-        if (noteLive === s && !s.seedPending) writeNoteSnap(s.id, Y.encodeStateAsUpdate(s.ydoc));
+        if (noteLive === s && !s.seedPending && !s.denied) writeNoteSnap(s.id, Y.encodeStateAsUpdate(s.ydoc));
       }, NOTE_LIVE_SNAP_DEBOUNCE);
     });
   }
@@ -21934,6 +22138,10 @@
   function noteLiveSettleSeed(s) {
     const Y = noteYLib();
     if (!Y) return;
+    // Midt i et sammensatt tegn kan arket verken leses eller byttes. Neste henting avgjør.
+    if (noteComposing && noteEditorOpen() && noteOpenId === s.id) { scheduleNoteLivePull(1000); return; }
+    // Den som skriver uten opphold, har ennå ikke fått noe flushet.
+    noteLiveFlush();
     const skrev = s.dirty;
     const base = s.seedBase;
     const tittelFør = s.seedTitle;
@@ -21959,10 +22167,25 @@
        en tidligere økt alt sådd det, og frøet deres er bare ikke levert ennå. */
     loadNoteOps();
     const kø = noteOpsFor(s.id);
-    if (!s.log.size && !kø.length) {
+    /* ER LOGGEN TOM, ER `body` NOTATET. Skrev noen andre i den mens vi var uten
+       nett, ville frøet vårt tatt teksten deres ut av notatet uten at noen fikk
+       vite det. Da gjelder det samme som for en logg med rader: deres versjon
+       står, og vår legges i historikken. */
+    const tom = !s.log.size && !kø.length;
+    const replaced = tom && !s.known.has(noteDocSig(s.serverBody));
+    const kanSå = noteEditable(findNoteById(s.id));
+    if (tom && !replaced) {
+      /* Den som bare kan lese, sår ikke. Da er frøet fortsatt foreløpig: låses
+         notatet opp, ville det som ble skrevet, pekt på et frø ingen har. Har
+         brukeren skrevet, avgjør serveren om det er lov — ikke det vi tror her. */
+      if (!skrev && !kanSå) return;
       ferdig();
-      const n = findNoteById(s.id);
-      if (noteEditable(n)) { queueNoteOp(s.id, Y.encodeStateAsUpdate(s.ydoc)); releaseKeptDraft(); }
+      // Et utkast frøet bygger på, er med i det. Avvises frøet, er det et tap.
+      loadNoteDrafts();
+      const eldre = sameDraft(s.id, base);
+      queueNoteOp(s.id, Y.encodeStateAsUpdate(s.ydoc), !skrev && !noteDrafts.some(eldre));
+      if (!noteOpsUnsaved) dropNoteDrafts(eldre);
+      releaseKeptDraft();
       refreshNoteSaveStatus();
       /* Her BEHOLDES det foreløpige dokumentet — og det inneholder alt brukeren
          rakk å skrive mens hentingen sto på. Åpningsbildet må derfor tas av
@@ -21972,7 +22195,7 @@
       return;
     }
     const gammel = s.ydoc;
-    const ydoc = noteYEmpty();
+    const ydoc = replaced ? noteYSeed(s.serverBody) : noteYEmpty();
     [...s.log.values(), ...noteRowBytes(kø)]
       .forEach((u) => { try { Y.applyUpdate(ydoc, u, 'remote'); } catch (e) { /* ignore */ } });
     kø.forEach((o) => s.adopted.add(o.id));
@@ -21981,20 +22204,39 @@
     // Sto projeksjonen vi sådde fra på det SAMME som serveren har? Bare da er
     // en forskjell mot serverens dokument det samme som tastetrykkene.
     const trygt = base === JSON.stringify(serverDoc);
+    // Skrev begge det samme, mangler ingenting i notatet.
+    const mangler = skrev && !trygt && noteDocSig(mittUtkast.doc) !== noteDocSig(serverDoc);
+    /* INGEN BYTTER ARKET UNDER HENDENE PÅ DEN SOM SKRIVER: da havnet det de rakk
+       før byttet, i historikken, og resten midt i den andres tekst. Byttet venter
+       på et opphold; til da ligger teksten som et utkast på enheten. */
+    if (mangler && påSkjermen && noteSaveTimer) {
+      keepProvisionalNote();
+      ydoc.destroy();
+      scheduleNoteLivePull(NOTE_SAVE_DEBOUNCE);
+      return;
+    }
     /* HOLDBARHETEN AVGJØRES FØR NOE KASTES. Er utkastet strandet, skal det
        ligge trygt et sted før det foreløpige dokumentet ryker. Går det ikke,
        gjør vi INGENTING: økten blir stående foreløpig, arket beholder teksten,
        ingenting publiseres, og neste runde prøver igjen. Å kaste den eneste
        kopien fordi den ikke lot seg lagre ville vært datatap i nettopp det
        nettet som skal hindre datatap. */
-    if (skrev && !trygt && påSkjermen && !noteKeepStrandedDraft(s.id, mittUtkast)) {
+    if (mangler && påSkjermen && !noteKeepStrandedDraft(s.id, mittUtkast)) {
       try { ydoc.destroy(); } catch (e) { /* ignore */ }
       if (!s.strandWarned) { s.strandWarned = true; showToast(tr('notes.historyStrandedWait')); }
       return;
     }
     noteLiveBindDoc(s, ydoc);
     try { gammel.destroy(); } catch (e) { /* ignore */ }
+    // Et utkast serverens dokument er lik, er kommet fram.
+    if (trygt && !kø.length) dropNoteDrafts(sameDraft(s.id, base));
     ferdig();          // FØRST nå er dokumentet serverens, og skrivinger kan ut
+    if (replaced && kanSå) queueNoteOp(s.id, Y.encodeStateAsUpdate(ydoc), true);
+    else if (replaced) {   // den som bare kan lese, sår ikke
+      s.seedPending = true;
+      s.seedBase = noteDocSig(s.serverBody);
+      s.known.add(s.seedBase);
+    }
     /* Dokumentet er serverens — det er det autoritative — men TITTELEN skal
        være den fra åpningen: rakk brukeren å endre den mens hentingen sto på,
        ville bildet ellers blitt en blanding. Kildene velges hver for seg. */
@@ -22008,10 +22250,19 @@
       return;
     }
     releaseKeptDraft();
+    // Markøren står der den sto: den som skriver akkurat nå, skal ikke havne øverst.
+    const sel = window.getSelection();
+    const r = sel && sel.rangeCount ? sel.getRangeAt(0) : null;
+    const at = r && noteDocEl.contains(r.startContainer) ? noteCaretGlobal(noteDocEl, r.startContainer, r.startOffset) : null;
     noteApplyingDoc = true;
     noteDocIntoEl(noteDocEl, serverDoc);
     noteApplyIndent();
     noteApplyingDoc = false;
+    if (at) {
+      const pos = noteFlatPos(noteYReadFlat(s.ydoc), at.g, at.atStart);
+      noteSetCaret(noteDocEl, pos.i, pos.off);
+      noteTrackRange();
+    }
     scheduleNoteSave();   // projeksjonen tar igjen
     refreshNoteTools();
   }
@@ -22084,7 +22335,7 @@
          neste økt med det samme spørsmålet — og det som ble skrevet i mellom-
          tiden står trygt i projeksjonen (`body`), akkurat som før samskrivingen
          fantes. */
-      if (!s.seedPending) {
+      if (!s.seedPending && !s.denied) {
         try { writeNoteSnap(s.id, Y.encodeStateAsUpdate(s.ydoc)); } catch (e) { /* ignore */ }
       }
     }
@@ -22135,7 +22386,9 @@
         ? await client.rpc('note_crdt_since', { p_note: s.id, p_mark: s.mark })
         : await client.rpc('note_crdt_load', { p_note: s.id });
       if (!res || res.error || !res.data) {
-        if (res && res.error && noteWriteDenied(res.error) && noteLive === s) noteLiveDenied();
+        // Et nytt notat kan åpnes før raden er synket, og nektes da av samme grunn
+        // som et vi har mistet. Ingenting er avvist: neste henting får svar.
+        if (serverNote(s.id) && res && res.error && noteWriteDenied(res.error) && noteLive === s) noteDenied(s.id);
         return;
       }
       if (noteLive !== s) return;
@@ -22150,7 +22403,13 @@
         s.log.set(row.id, bytes);
         fresh.push(bytes);
       });
-      if (s.seedPending) noteLiveSettleSeed(s);
+      if (s.seedPending && !s.log.size) {
+        const rad = await client.from('notes').select('body').eq('id', s.id);
+        if (noteLive !== s || !rad || rad.error || !rad.data || !rad.data[0]) return;
+        s.serverBody = rad.data[0].body;
+      }
+      if (s.denied) noteLiveRebase(s);
+      else if (s.seedPending) noteLiveSettleSeed(s);
       else if (fresh.length) noteLiveApply(s, fresh);
       s.loaded = true;
       noteLiveCompactMaybe();
@@ -22238,7 +22497,9 @@
        den. Endringen kommer med i flushen `compositionend` bestiller. */
     if (noteComposing) return false;
     const n = findNoteById(s.id);
-    if (!noteEditable(n)) return false;   // lesemodus skriver ingenting
+    // Lesemodus skriver ingenting. Men kom låsen mens noen skrev, skal det som
+    // alt står i arket, med: serveren avgjør om det er lov.
+    if (!noteEditable(n) && noteDocEl.contentEditable !== 'true') return false;
     return noteYWriteFlat(s.ydoc, noteDocToFlat(noteDocFromEl(noteDocEl)), 'local');
   }
   function scheduleNoteFlush() {
@@ -22297,7 +22558,7 @@
   async function noteLiveCompact(s) {
     const Y = noteYLib();
     const client = acli();
-    if (!Y || !client || noteLive !== s || noteOps.length) return;
+    if (!Y || !client || noteLive !== s || s.denied || noteOps.length) return;
     const ids = [...s.log.keys()];
     let snap;
     try { snap = Y.mergeUpdates([Y.encodeStateAsUpdate(s.ydoc)].concat([...s.log.values()])); }
@@ -22311,24 +22572,76 @@
     if (res.data && res.data.mark) s.mark = res.data.mark;
   }
 
-  /* Skriveretten er borte, men LESERETTEN kan være i behold — en lås som ble
-     satt gjør en redaktør til en ren leser. Klienten feiler LUKKET på
-     skrivingen: køen for notatet tømmes (radene kan aldri leveres) og bildet
-     blir skrivebeskyttet — men ØKTEN BLIR STÅENDE, så man fortsatt ser hva de
-     andre skriver. Er også LESERETTEN borte, forsvinner notatet fra `get_my_doc`
-     og `closeNoteEditorIfGone` rydder resten (`forgetNoteCollab`). */
-  function noteLiveDenied() {
-    const id = noteLive ? noteLive.id : noteOpenId;
-    if (id) dropNoteOpsFor(id);
+  /* Serveren tar ikke imot det vi skrev. Køen for notatet tømmes (radene kan
+     aldri leveres) og brukeren får vite det. Men LESERETTEN kan være i behold —
+     en lås gjør en redaktør til en ren leser — og låsen kan bli tatt av igjen.
+     Den avviste teksten står i dokumentet vårt, og alt som skrives oppå den,
+     peker på noe serveren ikke har: det ville aldri kommet fram, mens statusen
+     sa «Lagret». Derfor kastes den lokale kopien, og en åpen økt bygges på nytt
+     av det serveren har, ved første henting som får svar (`noteLiveRebase`).
+     De andre fanene har flettet inn de samme radene, og gjør det samme.
+     Er også LESERETTEN borte, forsvinner notatet fra `get_my_doc`, og
+     `closeNoteEditorIfGone` rydder resten (`forgetNoteCollab`). */
+  const noteTabs = typeof BroadcastChannel !== 'undefined' && new BroadcastChannel('hk-note-denied');
+  if (noteTabs) {
+    noteTabs.onmessage = ({ data }) => {
+      if (authUser && authUser.id === data.user) noteDenied(data.denied);
+    };
+  }
+  const noteLiveOf = (id) => (noteLive && noteLive.id === id ? noteLive : null);
+  // Alt som er skrevet i notatet og ikke er levert. `loose`: også det som er
+  // skrevet oppå et foreløpig frø, og ikke står i noen kø ennå.
+  function dropUnsentNote(id, loose) {
+    const s = noteLiveOf(id);
+    if (s) noteLiveFlush();
+    // Er notatet alt borte, er det bare økten som vet hva det het.
+    return dropNoteOpsFor(id).map((o) => Object.assign({}, o, { title: o.title || (s && s.name) }))
+      .concat(loose && s && s.seedPending && s.dirty ? [{ note: id, title: s.name }] : []);
+  }
+  function noteDenied(id) {
+    const s = noteLiveOf(id);
+    tellNoteTextLost(dropUnsentNote(id));
+    dropNoteSnap(id);
+    if (!s) return;
+    s.denied = true;
     applyNoteEditorAccess();
+    refreshNoteSaveStatus();
+    noteLivePull();
+  }
+  function noteLiveRebase(s) {
+    const Y = noteYLib();
+    if (!Y) return;
+    tellNoteTextLost(dropUnsentNote(s.id, true));
+    // Er loggen tom, er serverens `body` det eneste som finnes. Den hos oss kan
+    // ha den avviste teksten i seg ennå.
+    const row = serverNote(s.id) || {};
+    const body = sanitizeNoteDoc(row.body);
+    const ydoc = s.log.size ? noteYEmpty() : noteYSeed(body);
+    s.log.forEach((u) => { try { Y.applyUpdate(ydoc, u, 'remote'); } catch (e) { /* ignore */ } });
+    const gammel = s.ydoc;
+    s.seedPending = !s.log.size;
+    s.seedBase = s.seedPending ? JSON.stringify(body) : null;
+    s.seedTitle = s.seedPending ? String(row.title || '') : null;
+    s.dirty = s.denied = false;
+    s.pending = [];
+    noteLiveBindDoc(s, ydoc);
+    try { gammel.destroy(); } catch (e) { /* ignore */ }
+    if (!noteEditorOpen() || noteOpenId !== s.id || !noteDocEl) return;
+    noteApplyingDoc = true;
+    noteDocIntoEl(noteDocEl, noteYDoc(ydoc));
+    noteApplyIndent();
+    noteApplyingDoc = false;
+    applyNoteEditorAccess();
+    scheduleNoteSave();
+    refreshNoteTools();
     refreshNoteSaveStatus();
   }
   // Tilgangen til notatet er borte HELT: ingen spor av innholdet skal bli
   // liggende igjen i enhetens lagring.
   function forgetNoteCollab(id) {
-    if (noteLive && noteLive.id === id) closeNoteLive();
-    dropNoteOpsFor(id);
-    dropNoteDraftsFor(id);
+    const lost = dropUnsentNote(id, true);
+    if (noteLiveOf(id)) closeNoteLive();
+    tellNoteTextLost([...lost, ...dropNoteOpsFor(id), ...dropNoteDraftsFor(id)]);
     dropNoteSnap(id);
   }
   /* …og det gjelder de LUKKEDE notatene like mye. Et notat man leste i går, og
@@ -22352,8 +22665,7 @@
     if (!authUser || !lastMy) return;
     const finnes = new Set((state.notes || []).map((n) => n.id));
     const gone = (o) => !finnes.has(o.note) && noteRowsAtPull.has(o.id);
-    dropNoteOps(gone);
-    dropNoteDrafts(gone);
+    tellNoteTextLost([...dropNoteOps(gone), ...dropNoteDrafts(gone)]);
     const alle = readJsonStore(noteSnapKey(), {}) || {};
     const døde = Object.keys(alle).filter((id) => !finnes.has(id));
     if (!døde.length) return;
@@ -23320,8 +23632,13 @@
       return;
     }
     noteHistoryNoteEl.hidden = true;
-    ctx.versions.forEach((v, i) => {
-      noteHistoryListEl.appendChild(noteHistoryRow(ctx, v, i === 0, kanSkrive, isRecipeObj(n)));
+    // Øverst kan det også stå tekst som ikke kom inn i notatet. Den er ikke «Nå»:
+    // merket følger den øverste raden som er lik notatet slik det er.
+    const nå = ctx.now && versionText(n, ctx.now.doc);
+    const erNå = (v) => nå == null || (v.chars === nå.length && (v.excerpt || '') === clipText(nå, NOTE_VERSION_EXCERPT));
+    const øverst = ctx.versions.find(erNå);
+    ctx.versions.forEach((v) => {
+      noteHistoryListEl.appendChild(noteHistoryRow(ctx, v, v === øverst, kanSkrive, isRecipeObj(n)));
     });
     if (!tilbake) return;
     const igjen = noteHistoryListEl.querySelector('.note-history-row[data-id="' + tilbake + '"]');
@@ -25713,6 +26030,7 @@
     recipeBody.scrollTop = 0;
     if (recipeEditing) { recipeTitleInput.focus(); recipeTitleInput.select(); }
     else recipeBackBtn.focus();
+    tellNoteRescued(id);
   }
   /* `opts.force`: oppskriften er borte eller utilgjengelig — lukk uten å vise
      tilbake til noe. Ellers lagres det som venter FØR bildet forsvinner. */
@@ -26816,17 +27134,47 @@
   function mergeNote(a, b, base, ctx) {
     const content = newer(a.ts, a.org, b.ts, b.org) ? a : b;
     const posw = newer(a.posTs, a.posOrg, b.posTs, b.posOrg) ? a : b;
+    const won = { title: content.title, doc: content.doc, trashed: !!content.trashed, archived: !!content.archived,
+      ts: content.ts || 0, org: content.org || '' };
+    if (base && noteKindOfTree(b.kind || a.kind) === 'note') mergeNoteContent(won, a, b, base, ctx);
     const out = {
       id: a.id, kind: noteKindOfTree(b.kind || a.kind),
-      title: content.title, doc: content.doc, recipe: content.recipe || null, trashed: !!content.trashed,
-      archived: !!content.archived,
-      ts: content.ts || 0, org: content.org || '',
+      title: won.title, doc: won.doc, recipe: content.recipe || null, trashed: won.trashed,
+      archived: won.archived,
+      ts: won.ts, org: won.org,
       project: posw.project != null ? posw.project : (a.project || b.project || null),
       folder: posw.folder || null,
       pos: posw.pos || 0, posTs: posw.posTs || 0, posOrg: posw.posOrg || '',
     };
     if (out.kind === 'recipe') mergeRecipeContent(out, a, b, base, ctx);
     return out;
+  }
+  /* ET NOTAT FLETTES FELT FOR FELT: bare det en side faktisk endret siden `base`,
+     teller. Den som bare byttet tittelen eller arkiverte, skriver ikke sin gamle
+     tekst over den andres, og omvendt. Endret begge det samme, vinner den nyeste.
+     Unntaket er tekst som ikke har nådd samskrivingsloggen: da står serverens, for
+     vår ligger i utkastkøen eller i det åpne arket, og derfra får brukeren vite
+     hvor den ble av. */
+  function mergeNoteContent(won, a, b, base, ctx) {
+    const sig = { title: (n) => String(n.title || ''), doc: (n) => noteDocSig(n.doc),
+      trashed: (n) => !!n.trashed, archived: (n) => !!n.archived };
+    const fields = Object.keys(sig);
+    const own = !!(ctx && ctx.provisional && ctx.provisional.has(a.id));
+    fields.forEach((f) => {
+      const [A, B, G] = [a, b, base].map(sig[f]);
+      if (A === B) return;
+      const from = A === G || (f === 'doc' && own && B !== G) ? b : B === G ? a : null;
+      if (from) won[f] = typeof won[f] === 'boolean' ? !!from[f] : from[f];
+    });
+    // Den som skrev, skal få vite at notatet havnet i papirkurven, og om teksten er med der.
+    if (own && won.trashed && !a.trashed && sig.doc(a) !== sig.doc(base)) ctx.trashed.push(sig.doc(won) === sig.doc(a));
+    const like = (n) => fields.every((f) => sig[f](won) === sig[f](n));
+    const same = [a, b].find((n) => like(n) && won.ts === (n.ts || 0) && won.org === (n.org || ''));
+    if (same) return;
+    if (like(b)) { won.ts = b.ts || 0; won.org = b.org || ''; return; }
+    // Noe ingen av sidene hadde, må stemples nyere enn begge: ellers avviser serveren det.
+    won.ts = Math.max(tick(), (a.ts || 0) + 1, (b.ts || 0) + 1);
+    won.org = deviceId;
   }
   /* EN OPPSKRIFT FLETTES TRE-VEIS, ikke som én verdi (docs/oppskrifter.md,
      «Samtidige endringer»). `a` er den lokale raden, `b` serverens og `base`
@@ -28435,9 +28783,6 @@
     deletingAccount = true;
     paintDeleteProgress(1);
     delSwipeIcon.classList.add('shake');
-    const uid = authUser.id;
-    const cache = cacheKey();
-    const noteKeys = noteCollabKeys();
     const { error } = await acli().rpc('delete_account');
     if (error) {
       // Kontoen står — vis hvorfor, og la feltet kunne sveipes på nytt.
@@ -28452,18 +28797,30 @@
     // Kvitteringen hører hjemme på innloggingssiden, ikke i en toast: toasten
     // ligger UNDER auth-skjermen (z-index 300 mot 400), og det er hit brukeren
     // nettopp er sendt. Settes FØR utloggingen — den maler skjermen selv.
+    accountGone();
+  }
+  /* KONTOEN FINNES IKKE LENGER — slettet her, eller i en annen fane eller på en
+     annen enhet (`account_ok` i doc-et). Da er ikke postene på enheten en kopi
+     noen kan få bruk for. Utloggingen skriver på vei ut, så det ryddes også
+     etterpå. */
+  function accountGone() {
+    const id = authUser.id;
     authNotice = tr('account.deleted');
-    goneAccount = uid;
-    logout(); // stopper synken, tømmer minnet og viser innloggingssiden
-    // Ingen lokale spor heller. En cache-skriving som allerede var bestilt ville
-    // ellers ha skrevet posten inn igjen 120 ms senere (nøkkelen fanges når
-    // skrivingen bestilles), så den avbestilles først.
-    clearTimeout(saveTimer); saveTimer = null; cacheDirty = false;
+    remoteSignOutDone = true;
+    forgetAccount(id);
+    logout().then(() => forgetAccount(id)); // stopper synken, tømmer minnet og viser innloggingssiden
+  }
+  // Hver post som tilhører en konto, har konto-id-en som et ledd i nøkkelen.
+  function forgetAccount(id) {
+    const mine = (key) => key.split(':').includes(id);
+    if (saveTimer && pendingCacheKey && mine(pendingCacheKey)) {
+      clearTimeout(saveTimer); saveTimer = null; cacheDirty = false;
+    }
+    try { localStorage.setItem(DELETED_KEY, JSON.stringify([...new Set([...deletedAccounts(), id])])); }
+    catch (e) { /* fullt: det blir plass når postene er borte, og det ryddes én gang til */ }
     try {
-      localStorage.removeItem(cache);
-      localStorage.removeItem('hk-migrated:' + uid);
-      noteKeys.concat(handoffKeys(uid), opStore.keys(uid)).forEach((k) => localStorage.removeItem(k));
-      remindForget(uid);
+      Object.keys(localStorage).filter(mine).forEach((k) => localStorage.removeItem(k));
+      remindForget(id);
     } catch (e) { /* ignore */ }
   }
 
@@ -29667,6 +30024,8 @@
                         skrives ikke før de er sjekket mot serverens gravsteiner
                         (cloudCycle). Alt som er laget ETTER cachen ble lest, er
                         utvilsomt nytt og skrives som før.
+       • `provisional` — notater med tekst som ikke har nådd samskrivingsloggen
+                        (se mergeNote).
        • `foreign`    — id-er som ALDRI skal gjenskapes: rader cachen sier
                         er opprettet av noen andre. Er en slik rad
                         borte fra serveren, er delingen opphørt eller objektet
@@ -29689,7 +30048,7 @@
     const merged = emptyDoc();
     const ops = [];
     const unverified = [];
-    const ctx = { recipeKeep: [] };
+    const ctx = { recipeKeep: [], trashed: [], provisional: opts.provisional };
     const TYPES = [
       { key: 'universes', t: 'universe', merge: mergeUniverseScalar },
       { key: 'groups', t: 'group', merge: mergeGroupScalar },
@@ -29739,7 +30098,7 @@
         }
       });
     });
-    return { merged, ops, unverified, recipeKeep: ctx.recipeKeep };
+    return { merged, ops, unverified, recipeKeep: ctx.recipeKeep, trashed: ctx.trashed };
   }
 
   /* ---------------- merged (kanonisk) + metadata → nested state ----------------
@@ -30084,7 +30443,7 @@
       closeNoteHistoryIfGone();
     }
     if (RECIPE_KINDS[kind]) closeRecipeViewIfGone();
-    showToast(tr(ACCESS_LOSS_KEY[kind] || 'access.lostUniverse'));
+    showKeepingTextLost(tr(ACCESS_LOSS_KEY[kind] || 'access.lostUniverse'));
   }
 
   /* ---------------- Push: rad-CRUD mot tabellene ---------------- */
@@ -30146,8 +30505,7 @@
      rukket å lagre imellom, beholdes deres, og neste runde fletter på nytt
      (docs/oppskrifter.md, «Samtidige endringer»). */
   const recipeStamp = (r) => (r.ts || 0) + ':' + (r.org || '');
-  const isRecipeOp = (o) => o.t === 'note' && !!o.row && noteKindOfTree(o.row.kind) === 'recipe';
-  /* BASEN FOR EN OPPSKRIFT er den siste versjonen denne enheten VET at
+  /* BASEN FOR EN OPPSKRIFT ELLER ET NOTAT er den siste versjonen denne enheten VET at
      serveren tok imot — ikke bare den siste den hentet. Lander en skriving, men
      ikke runden etter (nettbrudd, appen lagt bort), og en annen enhet skriver
      videre, ville basen ellers vært versjonen FØR vår skriving: det den andre
@@ -30157,17 +30515,44 @@
      beholde sin egen versjon i stillhet (`recipe_base`, LWW), og da er det
      DENS stempel som kommer tilbake. Bare rader som ligger i `state` (se
      cloudCycle), ellers ville basen beskrevet noe staten ikke har. */
-  function ackRecipeWrite(o, res) {
+  function ackNoteWrite(o, res) {
     if (!o.ack || !cloudBase) return;
     if (o.op === 'update') {
       const got = res && Array.isArray(res.data) ? res.data[0] : null;
       if (!got || Number(got.ts) !== (o.row.ts || 0) || String(got.org || '') !== (o.row.org || '')) return;
     }
-    const row = JSON.parse(JSON.stringify(o.row));
+    noteLanded(JSON.parse(JSON.stringify(o.row)));
+  }
+  function noteLanded(row) {
+    if (state._sent) delete state._sent[row.id];
     const notes = (cloudBase.notes || []).filter((n) => n.id !== row.id);
     notes.push(row);
     cloudBase = Object.assign({}, cloudBase, { notes });
-    persistBase(cloudBase);
+    persistBase(cloudBase, true);
+  }
+  /* KOM BEKREFTELSEN ALDRI FRAM, kan skrivingen likevel ha landet. Raden huskes
+     derfor på disken FØR den sendes, og neste pull avgjør: serverens rad bærer
+     stemplene til versjonene den bygger på (`recipe_seen`). Står vårt der — eller
+     er raden vår egen — blir den sendte raden basen. Har raden gått videre uten
+     oss, landet skrivingen ikke (og en oppskrift kan ikke lande senere: `recipe_base`). */
+  function rememberSentNotes(ops) {
+    const rows = cloudBase ? ops.filter((o) => o.ack && o.op !== 'delete').map((o) => o.row) : [];
+    if (!rows.length) return;
+    // Hele tilstanden skrives hver gang, så det gjøres én gang per runde.
+    state._sent = Object.assign({}, state._sent, Object.fromEntries(rows.map((r) => [r.id, JSON.parse(JSON.stringify(r))])));
+    saveLocal();
+    flushCacheWrite();
+  }
+  function settleSentNotes(my) {
+    Object.values(state._sent || {}).forEach((row) => {
+      const at = (my.notes || []).find((n) => n.id === row.id);
+      const before = ((cloudBase && cloudBase.notes) || []).find((n) => n.id === row.id);
+      if (cloudBase && at && (recipeStamp(at) === recipeStamp(row)
+          || (at.recipeSeen || {})[row.org || ''] === (row.ts || 0))) { noteLanded(row); return; }
+      if ((at && recipeStamp(at)) === (before && recipeStamp(before))) return;   // kan fortsatt være underveis
+      delete state._sent[row.id];
+      saveLocal();
+    });
   }
   function updatePayload(t, row, from) {
     if (t === 'favorite') return favoritePayload(row);
@@ -30391,6 +30776,7 @@
     let tombed = false;
     // Et kall som kastet er transport, ikke svar: skill det fra en avvisning.
     const noteThrow = (e) => { failed++; if (isNetworkError(e)) netFailed = true; };
+    rememberSentNotes(ops);
     for (const o of ins) {
       try {
         const payload = insertPayload(o.t, o.row, uid);
@@ -30421,7 +30807,7 @@
         }
         if (o.t === 'favorite' && dropDeadFavorite(o.row.id, res && res.error)) continue;
         if (!reportWriteResult(o.t, res, o.row.id)) failed++;
-        else ackRecipeWrite(o, res);
+        else ackNoteWrite(o, res);
       } catch (e) { noteThrow(e); /* nettverk – poll/realtime prøver igjen */ }
     }
     if (tombed) saveLocal();
@@ -30433,11 +30819,11 @@
           ? client.from(TABLE[o.t]).upsert(insertPayload(o.t, o.row, uid), { onConflict: 'user_id,id' })
           : client.from(TABLE[o.t]).update(updatePayload(o.t, o.row, o.base)).eq('id', o.row.id);
         if (o.t === 'favorite' && q.eq) q = q.eq('user_id', uid);
-        if (o.ack) q = q.select('ts,org');   // hvilken versjon står nå? (ackRecipeWrite)
+        if (o.ack) q = q.select('ts,org');   // hvilken versjon står nå? (ackNoteWrite)
         const res = await q;
         if (o.t === 'favorite' && dropDeadFavorite(o.row.id, res && res.error)) continue;
         if (!reportWriteResult(o.t, res, o.row.id)) failed++;
-        else ackRecipeWrite(o, res);
+        else ackNoteWrite(o, res);
       } catch (e) { noteThrow(e); /* nettverk */ }
     }
     for (const o of del) {
@@ -30854,15 +31240,12 @@
      den i køen. Fanen holder en Web Lock så lenge den lever, og en post uten
      levende fane tas over av den neste som synker (`adoptShareOps`). */
   const opStore = (() => {
-    const me = uid();                       // denne innlastingen av siden
+    const me = thisTab.id;
     const prefix = (userId) => 'hk-ops:' + userId + ':';
-    const aliveName = (tab) => 'hk-ops-tab:' + tab;
-    const locks = typeof navigator !== 'undefined' && navigator.locks;
-    if (locks) locks.request(aliveName(me), () => new Promise(() => {})).catch(() => {});
     const keys = (userId) => Object.keys(localStorage).filter((k) => k.startsWith(prefix(userId)));
     // Rekkefølgen brukeren valgte i, på tvers av fanene: et løpenummer, for
-    // klokken kan stilles. Klokkeslettet skiller bare to like nummer.
-    const newer = (a, b) => !!a && (!b || ((a.n || 0) - (b.n || 0) || a.at - b.at) > 0);
+    // klokken kan stilles. Klokkeslettet, og til sist id-en, skiller to like nummer.
+    const newer = (a, b) => !!a && (!b || ((a.n || 0) - (b.n || 0) || a.at - b.at || (a.id > b.id ? 1 : a.id < b.id ? -1 : 0)) > 0);
     const later = (a, b) => (newer(a, b) ? a : b);
     /* DET SISTE VALGET per konto, ting (`topic`) og handling — for alle fanene, og
        også når det er utført: `made` er valgt, `done` har serveren svart ja på. En
@@ -30923,7 +31306,7 @@
     function prune(userId) {
       const old = choiceKeys(userId).filter((k) =>
         !stamps(onDisk(k)).some((x) => Math.abs(Date.now() - x.at) <= SHARE_OP_MAX_AGE_MS));
-      if (old.length && !keys(userId).length) old.forEach((k) => localStorage.removeItem(k));
+      if (old.length && !read(userId).length) old.forEach((k) => localStorage.removeItem(k));
     }
     const unkept = new Map();               // id → post som bare ligger i minnet
     const write = (e) => {
@@ -30955,8 +31338,7 @@
         .sort((a, b) => (newer(a, b) ? 1 : -1));
     }
     function put(kind, args) {
-      noteAccountGone();
-      if (!authUser || goneAccount === authUser.id) return null;
+      if (!authUser || accountDeleted(authUser.id)) return null;
       const user = authUser.id;
       // Høyere enn alt enheten og fanene har sett, også det som bare ligger i minnet.
       const known = choiceKeys(user).map(onDisk).concat([...choices.values()]).flatMap(stamps).concat(read(user));
@@ -30972,7 +31354,7 @@
     // Serveren har svart.
     function answered(e, done) {
       drop(e);
-      if (goneAccount !== e.user) noteChoice(e, done);
+      if (!accountDeleted(e.user)) noteChoice(e, done);
     }
     // Utdatert. Er det bare på grunn av noe i minnet her, som kan gå tapt, blir
     // posten stående uten eier.
@@ -30982,7 +31364,7 @@
     // Fanen behandler ikke kontoen lenger, men lever videre: posten står uten
     // eier, så en annen fane på kontoen tar den over.
     function release(e) {
-      if (goneAccount === e.user) { unkept.delete(e.id); return; }
+      if (accountDeleted(e.user)) { unkept.delete(e.id); return; }
       // Hverken i minnet eller på disken: besvart. Får den fortsatt ikke plass,
       // ligger den i minnet til det blir plass eller kontoen er tilbake her.
       if (!unkept.has(e.id) && localStorage.getItem(prefix(e.user) + e.id) === null) return;
@@ -31002,12 +31384,7 @@
       if (!waiting(userId)) return [];
       const take = (alive) => read(userId).filter((e) => orphan(e, alive))
         .map((e) => { e.tab = me; write(e); return e; });
-      if (!locks) return take(new Set());
-      return locks.request('hk-ops-claim:' + userId, async () => {
-        const { held } = await locks.query();
-        const alive = new Set((held || []).map((l) => l.name));
-        return take({ has: (tab) => alive.has(aliveName(tab)) });
-      });
+      return thisTab.exclusive('hk-ops-claim:' + userId, async () => take(await thisTab.alive()));
     }
     return { keys: (userId) => keys(userId).concat(choiceKeys(userId)),
       put, drop, release, answered, discard, persist, prune, markSent, newer, outdated, replaced, waiting, claim };
@@ -31046,7 +31423,7 @@
     } catch (e) { return false; }
   }
   // Medlem, rolle og invitasjon er samme valg: hvilken tilgang DENNE personen har.
-  const accessTopic = (a) => ['access', a.type, a.id, (a.email || a.user || '').toLowerCase()].join(':');
+  const accessTopic = (a) => ['access', a.type, a.id, (a.email || a.user || '').trim().toLowerCase()].join(':');
   const inviteTopic = (a) => 'invite:' + a.invite;
   const linkTopic = (a) => 'link:' + a.type + ':' + a.id;
   const yes = () => true;
@@ -31419,7 +31796,7 @@
   let unknownHistory = new Set();
   const validBase = (s) =>
     ((s._baseV === BASE_VERSION && s._base && Array.isArray(s._base.universes)) ? s._base : null);
-  function persistBase(remote) {
+  function persistBase(remote, changed) {
     // Uavklart historikk (gravsteins-oppslaget har ikke svart ennå): basen må
     // IKKE gjøres gyldig på disk. Tvilen lever bare i minnet
     // (`unknownHistory`), så en reload ville lest en gyldig base som «vi vet hva
@@ -31432,8 +31809,9 @@
       saveLocal();
       return;
     }
-    const sig = canonical(remote);
-    if (sig === persistedBaseSig) return; // uendret siden sist skriving
+    // Vet kalleren at den er endret, spares sammenligningen: den går over hele basen.
+    const sig = changed ? null : canonical(remote);
+    if (!changed && sig === persistedBaseSig) return; // uendret siden sist skriving
     persistedBaseSig = sig;
     state._base = remote;
     state._baseV = BASE_VERSION;
@@ -31540,9 +31918,6 @@
        Å henge den på her gir den pollets kadens og reconnect-en gratis — en
        kø som ble stående etter et nettbrudd tømmes ved første runde etterpå. */
     pushNoteOps();
-    // …og det samme gjelder de strandede utkastene: en kø som ble stående etter
-    // et nettbrudd tømmes ved første runde etterpå (se noteKeepStrandedDraft).
-    pushNoteDrafts();
     if (cloudRunning) { cloudAgain = true; return; }
     cloudRunning = true;
     // Runden gjelder kontoen og tilstanden den startet med. Byttes en av dem
@@ -31566,6 +31941,8 @@
       markNoteRowsAtPull();
       const my = await rpcMyDoc();
       reached = true; // pull-en kom fram — skrivingene er ikke prøvd ennå
+      // FØR noe flettes: et tomt svar for en slettet konto er ikke innhold.
+      if (my && my.account_ok === false && authUser && authUser.id === user) { accountGone(); return; }
       if (!my) return;
       /* Demoen kan ha startet MENS pullen var i lufta. Da peker `state` på
          kulissen, og alt under — fletting, `applyMyDoc`, push — ville lest den
@@ -31587,6 +31964,7 @@
          lagret ut. `lastViewSig` nullstilles så gjentegningen faktisk skjer —
          staten er endret her, ikke i fletteresultatet. */
       if (revertUnwritableNoteEdits(my)) { lastViewSig = null; saveLocal(); }
+      settleSentNotes(my);
       const remote = contentDocFromMy(my);
       const meta = metaFromMy(my);
       // `unknownHistory` er ikke-tom når cachen ble lest uten en gyldig base (kald
@@ -31609,7 +31987,7 @@
         foreignIds().forEach((id) => { if (doubted.has(id)) f.add(id); });
         return f;
       };
-      const opts = () => ({ tombs: tombIds(), foreign: doubtedForeign(), unknown: unknownHistory });
+      const opts = () => ({ tombs: tombIds(), foreign: doubtedForeign(), unknown: unknownHistory, provisional: provisionalNotes() });
       // Fanges FØR staten leses: en endring som kommer mens runden pågår teller
       // som usynket (fail closed — heller «vent» enn en reload som mister den).
       const seq = saveSeq;
@@ -31655,13 +32033,17 @@
       // Bruk fletteresultatet lokalt — men ikke avbryt aktiv redigering/draging,
       // og bare når visningen faktisk endrer seg (ellers tegner hvert poll / hver
       // runde i en push-retry-løkke board-et på nytt → hover-flimmer).
+      /* Kallene over kan ha tatt tid, og et navnefelt som mistet fokus imens,
+         stopper ikke ombyggingen. Navnet må inn i `state` FØR flettingen, så
+         runden tas på nytt med det. */
+      if (openEdit && !isBusyEditing()) { settleEdit(); cloudAgain = true; return; }
       const sig = viewSignature(merged, meta);
       const applied = !isBusyEditing();
-      /* En bekreftet oppskriftsskriving kan bli basen (`ackRecipeWrite`) bare
+      /* En bekreftet skriving av en oppskrift eller et notat kan bli basen (`ackNoteWrite`) bare
          når innholdet faktisk ligger i `state`: enten fordi fletteresultatet
          tas i bruk nå, eller fordi raden er den lokale. Ellers ville neste
          runde lest det `state` mangler som slettet her. */
-      ops.forEach((o) => { o.ack = isRecipeOp(o) && (applied || (!!o.local && !handoffs.length)); });
+      ops.forEach((o) => { o.ack = o.t === 'note' && !!o.row && (applied || (!!o.local && !handoffs.length)); });
       if (applied) {
         if (sig !== lastViewSig) { applyMyDoc(merged, meta); lastViewSig = sig; }
         // Basen rykker fram KUN når fletteresultatet faktisk er tatt i bruk i
@@ -31670,6 +32052,7 @@
         // (en fjern-opprettet rad som kom mens brukeren skrev, f.eks.).
         cloudBase = remote;
         persistBase(remote);
+        if (r.trashed.length) showToast(tr(r.trashed.every(Boolean) ? 'notes.trashedElsewhere' : 'notes.trashedHistory'));
         if (handoffs.length) dropHandoffs(handoffs);
       } else if (sig !== lastViewSig) {
         cloudAgain = true; // utsatt visnings-endring → tegn på nytt når redigeringen er ferdig
@@ -31753,6 +32136,9 @@
       // Én verdikt per runde: ti rader som ikke kom fram er én nettverksfeil.
       if (reached === true) syncStatus.noteReachable();
       else if (reached === false) syncStatus.noteNetworkFailure();
+      // De strandede utkastene tas etter pullen: om teksten alt står i notatet,
+      // kan bare avgjøres mot det serveren har nå (se noteKeepStrandedDraft).
+      if (reached === true && !elsewhere()) pushNoteDrafts();
       cloudRunning = false;
       if (cloudAgain) { cloudAgain = false; scheduleCloud(150); }
       else syncStatus.endRetry(); // ingen flere runder i kø → forsøket er avgjort
@@ -33904,7 +34290,7 @@
      havner i, velges idet den bestilles. En feil her skal aldri stoppe en
      utlogging. */
   function flushEditors() {
-    [settleEdit, flushNoteEditor, flushRecipeSave].forEach((flush) => {
+    [settleEditLeaving, flushNoteEditor, flushRecipeSave].forEach((flush) => {
       try { flush(); } catch (e) { console.error('[huskis] Kunne ikke lagre en åpen editor.', e); }
     });
   }
@@ -33927,6 +34313,7 @@
     state._tomb = emptyTomb();
     state._base = null;
     state._baseV = 0;
+    state._sent = {};
     cloudBase = null;
     persistedBaseSig = null;
     unknownHistory = new Set();
@@ -33990,6 +34377,7 @@
       cloudBase = base;
       state._base = base;
       state._baseV = base ? BASE_VERSION : 0;
+      state._sent = (base && s._sent) || {};
       persistedBaseSig = base ? canonical(base) : null;
       // Uten base vet vi ikke om disse radene er laget her eller slettet et
       // annet sted — de må sjekkes mot serverens gravsteiner før de skrives.
@@ -34030,9 +34418,7 @@
       resetNotifications(authUser.id);
       resetLocalSync();
       handoffTab = uid();
-      goneAccount = null;
-      bufferSeenFor = null;
-      if (loadCache()) { bufferSeenFor = authUser.id; adoptHandoffs(); }
+      if (loadCache()) adoptHandoffs();
       loadNoteOps();   // samskrivingskøen er per konto, som resten av bufferen
       loadNoteDrafts();   // …og det samme gjelder de strandede utkastene
       render();
@@ -35926,7 +36312,7 @@
     get recipeOpenId() { return recipeOpenId; },
     addNoteProject, addNoteFolder, addNote,
     setActiveProject, setActiveNoteFolder,
-    openNoteEditor, closeNoteEditor, flushNoteSave, runNoteCommand,
+    openNoteEditor, closeNoteEditor, applyNoteEditorAccess, flushNoteSave, runNoteCommand,
     /* SANNTIDS SAMSKRIVING (docs/notater-plan.md). Broen mellom
        dokumentmodellen og CRDT-en, og selve økten. Testene bruker dem til å
        kjøre runden deterministisk — flush, hent, komprimer — i stedet for å

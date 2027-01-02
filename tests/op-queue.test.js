@@ -404,7 +404,8 @@ async function kjor() {
   const bok = { type: 'note_project', id: K1 };
   const svar = { invite: id(61), name: 'Felles' };
   const eier = ['invite', Object.assign({ role: 'owner' }, kari)];
-  const nyere = (side) => side.evaluate(() => /nyere valg/.test((document.getElementById('toast') || {}).textContent));
+  // Meldingen samles opp litt før den vises.
+  const nyere = (side) => side.waitForTimeout(400).then(() => side.evaluate(() => /nyere valg/.test((document.getElementById('toast') || {}).textContent)));
   const ventende = (d, epost) => d.share_invites.filter((i) => i.status === 'pending' && i.invitee_email === epost);
   const inne = (d) => d.memberships.some((m) => m.user_id === KARI && m.universe_id === U2);
   const saker = [
@@ -415,6 +416,8 @@ async function kjor() {
     ['lenke av, så på', ['unlink', bok], [['unlink', bok], ['link', bok]], (d) => d.recipe_links.length === 1],
     ['invitert, så trukket', ['invite', Object.assign({ role: 'member' }, ola)],
       [['invite', Object.assign({ role: 'member' }, ola)], ['uninvite', ola]], (d) => !ventende(d, 'ola@x.no').length],
+    ['invitert med mellomrom i adressen, så trukket', ['invite', Object.assign({ role: 'member' }, ola, { email: ' Ola@x.no ' })],
+      [['uninvite', ola]], (d) => !d.share_invites.some((i) => i.status === 'pending' && i.invitee_email.trim().toLowerCase() === 'ola@x.no')],
     ['trukket, så invitert', ['uninvite', ola], [['invite', Object.assign({ role: 'member' }, ola)]], (d) => ventende(d, 'ola@x.no').length === 1],
     ['hele biblioteket, så avsluttet', ['library', { fn: 'recipe_library_invite', args: { p_email: 'kari@x.no', p_mutual: true }, email: 'kari@x.no', dir: 'out' }],
       [['library', { fn: 'recipe_library_invite', args: { p_email: 'kari@x.no', p_mutual: true }, email: 'kari@x.no', dir: 'out' }], ['library', { avslutt: true }]],
@@ -565,6 +568,20 @@ async function kjor() {
     }
   }
 
+  // Er også tidspunktet likt, avgjør id-en: den høyeste gjelder.
+  for (const [utført, sen, gjelder] of [['b', 'a', 'deny'], ['a', 'b', 'allow']]) {
+    await start(p);
+    const legg = (valg, at) => p.evaluate(({ ME, U1, id, want, at }) => localStorage.setItem('hk-ops:' + ME + ':' + id, JSON.stringify({
+      id, user: ME, tab: 'borte', n: 1, at, kind: 'policy', args: { type: 'universe', id: U1, want, name: '' } })), Object.assign({ ME, U1, at }, valg));
+    const at = Date.now() - 5000;
+    for (const valg of [{ id: utført, want: 'deny' }, { id: sen, want: 'allow' }]) {
+      await legg(valg, at);
+      await p.evaluate(() => __huskis.cloudCycle()); await ro(p); await ro(p);
+    }
+    const ble = (await db(p)).universes.find((u) => u.id === U1).invite_policy;
+    check('15: samme nummer og tidspunkt — id-en avgjør (' + sen + ' etter ' + utført + ')', ble === gjelder && await poster(p, ME) === 0, ble);
+  }
+
   // Klokken er stilt én time tilbake i fanen som velger sist.
   {
     await start(p);
@@ -712,6 +729,8 @@ async function kjor() {
   await velg(p, 'deny'); await ro(p);
   await p.evaluate((ME) => localStorage.setItem('hk-ops-last:' + ME + ':policy:gammel',
     JSON.stringify({ policy: { made: { n: 1, at: Date.now() - 8 * 864e5 } } })), ME);
+  // … og en post av et slag denne versjonen ikke kjenner, hindrer det ikke.
+  await p.evaluate((ME) => localStorage.setItem('hk-ops:' + ME + ':ukjent', JSON.stringify({ id: 'ukjent', user: ME, n: 1, at: 1, kind: 'ukjent', args: {} })), ME);
   await ro(p); await ro(p);
   const valg = await p.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('hk-ops-last:')));
   check('15: valg eldre enn sju døgn ryddes, de nyere står', valg.length === 1 && valg[0].endsWith(U1), valg);

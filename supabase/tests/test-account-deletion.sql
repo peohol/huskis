@@ -206,6 +206,12 @@ select public.t_check('A kan redigere det arvede innholdet',
 select public.t_fails('owner_id kan fortsatt ikke endres av en klient',
   format('update public.items set owner_id = %L where id = %L', :'C', :'SI'));
 
+-- ---------- 12b. En annen enhet som fortsatt er pålogget, får vite det ----------
+select public.t_check('get_my_doc sier at kontoen finnes', (public.get_my_doc() ->> 'account_ok')::boolean);
+reset role; select set_config('request.jwt.claim.sub', :'D', false); set role authenticated;
+select public.t_check('… og at den slettede ikke gjør det, selv om tokenet fortsatt er gyldig',
+  not (public.get_my_doc() ->> 'account_ok')::boolean);
+
 -- ---------- 13. e-posten er ledig igjen ----------
 -- Ingen unik-indeks-rester: adressen kan registreres på nytt.
 reset role;

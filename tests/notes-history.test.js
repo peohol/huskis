@@ -415,6 +415,9 @@ async function runUtdatert() {
   await a.evaluate(async () => { window.__huskis.noteLiveFlush(); await window.__huskis.pushNoteOps(); });
   await lukkEditor(a);
   await a.waitForTimeout(250);
+  // Teksten må være synket: ellers er den en endring herfra som skal vinne over `body`.
+  await a.waitForFunction((x) => JSON.stringify((window.__huskis.lastMy.notes.find((n) => n.id === x) || {}).body).includes('AVSNITT FRA A'),
+    ids.N, { timeout: 15000, polling: 100 });
   const iLoggen = await loggRader(a, ids.N);
   check(navn + ' 15a: loggen har rader (forutsetningen)', iLoggen > 0, { rader: iLoggen });
 
@@ -487,6 +490,8 @@ async function runUtdatert() {
   await a.waitForTimeout(400);
   await a.evaluate(async () => { window.__huskis.noteLiveFlush(); await window.__huskis.pushNoteOps(); });
   await a.waitForTimeout(300);
+  // Loggen hentes før utkastet sendes, så forsøket kommer et kall senere.
+  await a.waitForFunction(() => window.__hkFeilet > 0, null, { timeout: 10000, polling: 50 }).catch(() => {});
 
   const etter = { crdt: await crdtTekst(a), ark: await arkTekst(a) };
   check(navn + ' 15: den andres avsnitt står — det ble ALDRI lest som en sletting',
@@ -569,11 +574,8 @@ async function runUtdatert() {
      samme utkastet ville blitt lagt inn en gang til. */
   await a.evaluate(() => window.__hkGjenopprett());
   // Tøm køen fra forrige sjekk: den hører ikke til dette scenariet.
-  await a.evaluate(() => {
-    Object.keys(localStorage).forEach((k) => {
-      if (k.indexOf('hk-note-draft:') === 0) localStorage.removeItem(k);
-    });
-  });
+  await a.evaluate(() => window.__huskis.pushNoteDrafts());
+  await a.waitForFunction(() => window.__huskis.noteDraftsInfo.count === 0, null, { timeout: 10000 });
   await a.reload();
   await a.waitForFunction(() => {
     const H = window.__huskis;
@@ -826,11 +828,15 @@ async function runUtenLagring() {
   check(navn + ' 18g5: … og «Lukk likevel» utfører arkiveringen brukeren ba om',
     etterLikevel.arkivert === true && etterLikevel.åpen === false, etterLikevel);
 
-  // Notatet hentes ut av arkivet igjen, så resten av løpet står som før.
+  // Notatet hentes ut av arkivet igjen, så resten av løpet står som før. Først når
+  // arkiveringen er synket: før det er den en endring herfra som skal stå.
+  await a.waitForFunction((x) => window.__huskis.lastMy.notes.some((n) => n.id === x && n.archived),
+    ids.N, { timeout: 15000, polling: 100 });
   await a.evaluate(async (x) => {
     await window.HK_MOCK._edit((d) => {
       const n = d.notes.find((m) => m.id === x);
       n.archived = false; n.ts = Date.now() + 1000; n.org = 'test';
+      n.body = { v: 1, blocks: [{ t: 'p', c: [{ s: 'OPPRINNELIG' }] }] };   // neste utkast bygger ikke på det første
     });
   }, ids.N);
   await a.waitForFunction((x) => {

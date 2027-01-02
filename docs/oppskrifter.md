@@ -141,12 +141,18 @@ serverversjonen den sist flettet mot (`mergeRecipeContent` i `reconcile`):
   notatenes strandede utkast), og slippes først når serveren har bekreftet den.
   Sier enhetens lagring nei, venter synk-runden.
 - Er resultatet noe ingen av sidene hadde, stemples raden nyere enn begge.
-- Utgangspunktet (basen) er den siste versjonen enheten VET at serveren tok imot:
-  svarer serveren på en skriving med vårt eget stempel, byttes raden inn i den
-  lagrede basen med en gang (`ackRecipeWrite`). Lander en skriving uten at neste
-  runde gjør det, og en annen enhet så sletter eller retter noe, kommer det
-  slettede ikke tilbake — heller ikke etter en omstart. Og det vi skrev mens
-  skrivingen var underveis, ser ikke ut som en konflikt med oss selv.
+- Utgangspunktet (basen) er den siste versjonen enheten VET at serveren tok imot.
+  Svarer serveren på en skriving med vårt eget stempel, byttes raden inn i den
+  lagrede basen med en gang (`ackNoteWrite`). Går svaret tapt, avgjør neste
+  pull: raden huskes på enheten før den sendes (`state._sent`), og serverens rad
+  bærer stemplene til versjonene den bygger på (`recipe_seen`). Det en annen
+  enhet slettet eller rettet i mellomtiden, kommer derfor ikke tilbake — heller
+  ikke etter en omstart — og det vi skrev mens skrivingen var underveis, ser ikke
+  ut som en konflikt med oss selv. Unntaket er en eldre app som har skrevet
+  blindt etter oss: da begynner rekken på nytt, og en linje kan heller komme
+  tilbake enn å bli borte.
+- La begge inn en linje på samme sted, står begge; rekkefølgen mellom dem er lik
+  på alle enheter, men vilkårlig.
 
 **2. Ingen blind overskriving** (`recipe_base` i `notes_before_update`). Klienten
 sender stempelet (`ts:org`) til serverversjonen den flettet mot. Har noen andre

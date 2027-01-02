@@ -19,6 +19,9 @@
        en omstart (basen er det serveren bekreftet)
     3e. Serverraden endres mellom pull og push: appens skriving bærer
        `recipe_base`, så den nyere versjonen skrives ikke over
+       Også når svaret på skrivingen gikk tapt (`recipe_seen`)
+    3f. Den flettede raden er skrevet, men ikke tatt i bruk (et felt har fokus):
+       den andres nye linje blir ikke lest som slettet
     4. Databasen skriver ikke over en nyere versjon med en skriving som er
        flettet mot en eldre (`recipe_base`) — og appen fletter den inn igjen
     5. En eldre app uten fletting skriver blindt — og den overskrevne versjonen
@@ -197,7 +200,7 @@ const stepTexts = (r) => (r ? r.step.items.map((l) => l.t) : []);
     const ekko = doc(row('Stek A', 10, 'd-x'));
     const lokal = doc(row('Stek AB', 11, 'd-x'));
     const steg = (r) => r.merged.notes[0].recipe.step.items.map((l) => l.t);
-    // Serveren bekreftet `ekko` → den er byttet inn i basen (ackRecipeWrite).
+    // Serveren bekreftet `ekko` → den er byttet inn i basen (ackNoteWrite).
     const medEkko = H.reconcile(doc(row('Stek A', 10, 'd-x')), lokal, ekko, {});
     const utenEkko = H.reconcile(base, lokal, ekko, {});
     const lok2 = doc(Object.assign(row('Stek B', 11, 'd-x')));
@@ -325,6 +328,13 @@ const stepTexts = (r) => (r ? r.step.items.map((l) => l.t) : []);
   // gjennom og mister nettet igjen. Alice sletter ingrediensen og retter steget
   // videre. Bo starter appen på nytt: det slettede skal forbli slettet, og
   // Alices retting skal stå alene — basen er det serveren BEKREFTET.
+  //
+  // Andre runde: også SVARET på skrivingen går tapt. Da er det serverens rad
+  // (`recipe_seen`) som sier at den landet.
+  for (const tapt of [false, true]) {
+  const navn = (t) => (tapt ? 'svaret tapt: ' : '') + t;
+  const nå = tapt ? 'Stek til den er brun.' : 'Stek til gyllen.';
+  const videre = nå.replace('.', ' på middels varme.');
   await B.evaluate((id) => window.__huskis.openRecipe(id, { edit: true }), ids.R);
   await B.waitForSelector('#recipe-sheet .recipe-step-input');
   await until(async () => { await sync(B); await sync(A);
@@ -340,20 +350,33 @@ const stepTexts = (r) => (r ? r.step.items.map((l) => l.t) : []);
   }, kjente), 3000);
   await B.waitForTimeout(100);
   await typeInto(B, syltId, 'recipe-name-input', 'syltetøy');
-  await typeInto(B, 's2', 'recipe-step-input', 'Stek til gyllen.');
-  await B.evaluate(async () => {
+  await typeInto(B, 's2', 'recipe-step-input', nå);
+  await B.evaluate(async (mister) => {
+    const c = window.__huskis.client;
+    const from = c.from.bind(c);
+    if (mister) c.from = (tabell) => {
+      const q = from(tabell);
+      if (tabell !== 'notes') return q;
+      const update = q.update.bind(q);
+      q.update = (v) => {
+        const u = update(v), then = u.then.bind(u);
+        u.then = (ok, feil) => then(() => { throw new TypeError('Failed to fetch'); }).then(ok, feil);
+        return u;
+      };
+      return q;
+    };
     window.HK_MOCK.setOffline(false);
     await window.__huskis.cloudCycle();     // skrivingen lander …
     window.HK_MOCK.setOffline(true);        // … men ikke runden etter
-  });
+  }, tapt);
   const landet = await dbRecipe(A, ids.R);
-  log('forutsetning: Bos skriving landet', !!ing(landet.recipe, syltId)
-    && landet.recipe.step.items.some((l) => l.id === 's2' && l.t === 'Stek til gyllen.'));
+  log(navn('forutsetning: Bos skriving landet'), !!ing(landet.recipe, syltId)
+    && landet.recipe.step.items.some((l) => l.id === 's2' && l.t === nå));
   await until(async () => { await sync(A); return !!ing(await stateRecipe(A, ids.R), syltId); });
   await typeInto(A, syltId, 'recipe-name-input', '');                       // tom linje = slettet
-  await typeInto(A, 's2', 'recipe-step-input', 'Stek til gyllen på middels varme.');
+  await typeInto(A, 's2', 'recipe-step-input', videre);
   await until(async () => { await sync(A); const d = (await dbRecipe(A, ids.R)).recipe;
-    return !ing(d, syltId) && d.step.items.some((l) => l.t === 'Stek til gyllen på middels varme.'); });
+    return !ing(d, syltId) && d.step.items.some((l) => l.t === videre); });
   await B.reload();                                                         // omstart (og nett igjen)
   await B.waitForFunction(() => !!(window.__huskis && window.__huskis.authUser && window.__huskis.lastMy),
     null, { timeout: 15000, polling: 200 });
@@ -366,11 +389,12 @@ const stepTexts = (r) => (r ? r.step.items.map((l) => l.t) : []);
   // Noen runder til: en gjenoppstått linje kan komme ett omløp senere.
   for (let i = 0; i < 3; i++) { await sync(B); await sync(A); }
   const d3d = (await dbRecipe(A, ids.R)).recipe;
-  log('det den andre slettet, kommer ikke tilbake (heller ikke etter omstart)', !!r3d && !ing(d3d, syltId),
+  log(navn('det den andre slettet, kommer ikke tilbake (heller ikke etter omstart)'), !!r3d && !ing(d3d, syltId),
     JSON.stringify(d3d.ing.items.map((l) => l.t)));
-  log('… og rettelsen står alene, uten den gamle teksten som ekstra linje', !!r3d
-    && JSON.stringify(stepTexts(d3d)) === JSON.stringify(stegFør.map((t) => (t === 'Stek gyllen.' ? 'Stek til gyllen på middels varme.' : t))),
+  log(navn('… og rettelsen står alene, uten den gamle teksten som ekstra linje'), !!r3d
+    && JSON.stringify(stepTexts(d3d)) === JSON.stringify(stegFør.map((t) => (t === (tapt ? 'Stek til gyllen på middels varme.' : 'Stek gyllen.') ? videre : t))),
     JSON.stringify(stepTexts(d3d)));
+  }
 
   // ---- 3e. Serverraden endres mellom pull og push ----
   // En annen enhet lagrer i øyeblikket etter at Alice har hentet, men før hun
@@ -404,6 +428,38 @@ const stepTexts = (r) => (r ? r.step.items.map((l) => l.t) : []);
   });
   log('en versjon lagret mellom henting og skriving blir ikke skrevet over: begge endringene står', !!r3e,
     JSON.stringify((r3e || (await dbRecipe(A, ids.R)).recipe).step.items[0]));
+
+  // ---- 3f. Flettingen skrives, men tas ikke i bruk ----
+  // Alice har markøren i et navnefelt (`isBusyEditing`) når nettet kommer tilbake, så skjermen bygges
+  // ikke om. Den flettede raden skrives likevel. Den kan ikke bli basen: Bos nye
+  // linje står ikke i Alices `state` ennå, og ville blitt lest som slettet av henne.
+  await sync(B);
+  await A.evaluate(() => window.HK_MOCK.setOffline(true));
+  await typeInto(A, 'i2', 'recipe-amt-input', '6');
+  await A.evaluate(async (id) => {   // Bo skriver, mens Alice er uten nett
+    const db = window.HK_MOCK._loadDB();
+    const n = db.notes.find((r) => r.id === id);
+    const r = JSON.parse(JSON.stringify(n.recipe));
+    r.ing.items.push({ id: 'i9', q: null, q2: null, f: 0, qs: '', u: '', t: 'vanilje' });
+    window.HK_MOCK.setOffline(false);
+    const felt = document.body.appendChild(document.createElement('input'));
+    felt.className = 'edit-input';
+    felt.focus();
+    await window.__huskis.client.from('notes').update({ recipe: r, ts: n.ts + 1, org: 'd-bo2' }).eq('id', id);
+    await window.__huskis.cloudCycle();
+  }, ids.R);
+  const skrevet = await dbRecipe(A, ids.R);
+  log('forutsetning: den flettede raden er skrevet mens feltet har fokus', skrevet.org === 'd-alice'
+    && ing(skrevet.recipe, 'i2').q === 6 && !!ing(skrevet.recipe, 'i9') && !ing(await stateRecipe(A, ids.R), 'i9'));
+  await sync(A);
+  await A.evaluate(() => document.activeElement.remove());
+  await until(async () => { await sync(A); return ing(await stateRecipe(A, ids.R), 'i9'); }, 6000);
+  const d3f = (await dbRecipe(A, ids.R)).recipe;
+  log('linjen den andre la til mens feltet hadde fokus, blir stående', !!ing(d3f, 'i9') && ing(d3f, 'i2').q === 6,
+    JSON.stringify(d3f.ing.items.map((l) => l.t)));
+  await typeInto(A, 'i9', 'recipe-name-input', '');
+  await typeInto(A, 'i2', 'recipe-amt-input', '5');
+  await until(async () => { await sync(A); return !ing((await dbRecipe(A, ids.R)).recipe, 'i9'); });
   await A.evaluate(() => window.__huskis.setRecipeEditing(false));
 
   // ---- 4. En skriving flettet mot en utdatert versjon ----
