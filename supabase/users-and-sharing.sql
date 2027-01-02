@@ -7429,6 +7429,8 @@ returns text language plpgsql stable set search_path = public as $$
 declare ip inet;
 begin
   ip := (nullif(current_setting('request.headers', true), '')::jsonb ->> 'cf-connecting-ip')::inet;
+  -- IPv4 skrevet som IPv6 er fortsatt én IPv4-adresse, ikke et felles nett.
+  if ip << '::ffff:0:0/96' then ip := '0.0.0.0'::inet + (ip - '::ffff:0:0'::inet); end if;
   if family(ip) = 6 then ip := network(set_masklen(ip, 64)); end if;
   return encode(sha256(convert_to(ip::text, 'UTF8')), 'hex');
 exception when others then return null;

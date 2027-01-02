@@ -105,6 +105,9 @@ begin
     'cards:responsible', 'cards:start_at', 'cards:due_at', 'cards:lock_times',
     'cards:ts', 'cards:org', 'cards:pos', 'cards:pos_ts', 'cards:pos_org',
 
+    -- Skrives bare av login_request_start; mangler den, feiler QR-innloggingen.
+    'login_requests:sender',
+
     'items:id', 'items:owner_id', 'items:card_id', 'items:text',
     'items:trashed', 'items:done', 'items:collapsed',
     'items:cat_id', 'items:is_cat', 'items:lock_times',

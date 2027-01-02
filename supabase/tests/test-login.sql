@@ -161,6 +161,8 @@ select public.t_check('én adresse får høyst 20 åpne koder', public.t_start_f
 select public.t_check('… en annen adresse er upåvirket', public.t_start_fra('203.0.113.10', 3) = 3);
 select public.t_check('IPv6 telles per /64-nett', public.t_start_fra('2001:db8:0:1::1', 15) = 15
   and public.t_start_fra('2001:db8:0:1:ffff::2', 15) = 5 and public.t_start_fra('2001:db8:0:2::1', 1) = 1);
+select public.t_check('IPv4 skrevet som IPv6 telles som den samme adressen, ikke som ett nett',
+  public.t_start_fra('::ffff:203.0.113.9', 1) = 0 and public.t_start_fra('::ffff:203.0.113.10', 18) = 17 and public.t_start_fra('::ffff:203.0.113.11', 1) = 1);
 select public.t_check('uten kjent avsender gjelder bare det felles taket',
   public.t_start_fra(null, 25) = 25 and public.t_start_fra('tull', 25) = 25);
 select public.t_check('adressen lagres aldri i klartekst',
