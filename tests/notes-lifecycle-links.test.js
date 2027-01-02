@@ -152,6 +152,10 @@ async function run(navn, viewport, touch) {
   const ctx = await browser.newContext(Object.assign({ viewport },
     touch ? { isMobile: true, hasTouch: true } : {}));
   const p = await ctx.newPage();
+  // En endring uten nytt stempel taper mot serverens rad i neste runde.
+  await p.addInitScript(() => {
+    window.__stemple = (n) => { n.ts = Math.max(Date.now(), (n.ts || 0) + 1); n.org = 'd-test'; };
+  });
   const jsFeil = [];
   p.on('pageerror', (e) => jsFeil.push(String(e)));
   const M = (t) => navn + ': ' + t;
@@ -864,7 +868,7 @@ async function run(navn, viewport, touch) {
     const H = window.__huskis;
     H.setActiveProject(ids.proj);
     H.setActiveNoteFolder(null);
-    H.state.notes.forEach((n) => { n.archived = false; n.trashed = false; n._pendingDelete = false; });
+    H.state.notes.forEach((n) => { n.archived = false; n.trashed = false; n._pendingDelete = false; window.__stemple(n); });
     const frie = H.state.notes.filter((n) => n.project === ids.proj && !n.folder);
     if (frie[0]) frie[0].archived = true;
     if (frie[1]) frie[1].trashed = true;
@@ -899,7 +903,7 @@ async function run(navn, viewport, touch) {
   // Etiketten over det løftede objektet sier hva slippet betyr.
   await p.evaluate(() => {
     const H = window.__huskis;
-    H.state.notes.forEach((n) => { n.archived = false; n.trashed = false; n._pendingDelete = false; });
+    H.state.notes.forEach((n) => { n.archived = false; n.trashed = false; n._pendingDelete = false; window.__stemple(n); });
     H.renderNotes();
   });
   await p.waitForTimeout(300);
@@ -962,7 +966,7 @@ async function run(navn, viewport, touch) {
   await p.evaluate(() => {
     const H = window.__huskis;
     H.setMainTab('notes');
-    (H.state.notes || []).slice().forEach((n) => { n.archived = false; n.trashed = false; });
+    (H.state.notes || []).slice().forEach((n) => { n.archived = false; n.trashed = false; window.__stemple(n); });
     H.renderNotes();
   });
   await p.waitForTimeout(300);
@@ -1024,6 +1028,7 @@ async function run(navn, viewport, touch) {
     const n = (H.state.notes || [])[0];
     if (!n) return;
     n.archived = true;
+    window.__stemple(n);
     n.doc = { v: 1, blocks: [{ t: 'p', c: [{ s: 'Hemoglobin, ferritin, CRP og SR måles på nytt om fjorten dager, og svaret ringes inn til pasienten samme dag.' }] }] };
     H.renderNotes();
     H.openNotesArchive();
@@ -1064,7 +1069,7 @@ async function run(navn, viewport, touch) {
   await p.waitForTimeout(250);
   await p.evaluate(() => {
     const H = window.__huskis;
-    (H.state.notes || []).slice(0, 2).forEach((n) => { n.archived = true; n.trashed = false; });
+    (H.state.notes || []).slice(0, 2).forEach((n) => { n.archived = true; n.trashed = false; window.__stemple(n); });
     H.renderNotes();
     H.openNotesArchive();
   });

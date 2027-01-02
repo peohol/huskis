@@ -237,6 +237,8 @@
                       'Something you wrote could not be put straight in here. You will find it in History.'],
     'notes.trashedElsewhere': ['Notatet du skrev i, er lagt i papirkurven et annet sted. Teksten din er med der.',
                                'The note you wrote in was moved to the trash elsewhere. Your text is in it.'],
+    'notes.trashedHistory': ['Notatet du skrev i, er endret og lagt i papirkurven et annet sted. Det du skrev, legges i Historikk.',
+                             'The note you wrote in was changed and moved to the trash elsewhere. What you wrote goes into History.'],
     'notes.rescuedOpen': ['Vis historikk', 'Show history'],
     'notes.historyStranded': ['Notatet var endret et annet sted, og den versjonen står nå. Det du rakk å skrive er tatt vare på, og legges i Historikk.',
                               'The note had been changed elsewhere, and that version is showing now. What you managed to write has been kept, and goes into History.'],

@@ -27166,8 +27166,8 @@
       const from = A === G || (f === 'doc' && own && B !== G) ? b : B === G ? a : null;
       if (from) won[f] = typeof won[f] === 'boolean' ? !!from[f] : from[f];
     });
-    // Teksten vår følger med i papirkurven. Det skal den som skrev den, få vite.
-    if (own && won.trashed && !a.trashed && sig.doc(a) !== sig.doc(base)) ctx.trashed.push(a.id);
+    // Den som skrev, skal få vite at notatet havnet i papirkurven, og om teksten er med der.
+    if (own && won.trashed && !a.trashed && sig.doc(a) !== sig.doc(base)) ctx.trashed.push(sig.doc(won) === sig.doc(a));
     const like = (n) => fields.every((f) => sig[f](won) === sig[f](n));
     const same = [a, b].find((n) => like(n) && won.ts === (n.ts || 0) && won.org === (n.org || ''));
     if (same) return;
@@ -30528,16 +30528,18 @@
     const notes = (cloudBase.notes || []).filter((n) => n.id !== row.id);
     notes.push(row);
     cloudBase = Object.assign({}, cloudBase, { notes });
-    persistBase(cloudBase);
+    persistBase(cloudBase, true);
   }
   /* KOM BEKREFTELSEN ALDRI FRAM, kan skrivingen likevel ha landet. Raden huskes
      derfor på disken FØR den sendes, og neste pull avgjør: serverens rad bærer
      stemplene til versjonene den bygger på (`recipe_seen`). Står vårt der — eller
      er raden vår egen — blir den sendte raden basen. Har raden gått videre uten
      oss, landet skrivingen ikke (og en oppskrift kan ikke lande senere: `recipe_base`). */
-  function rememberSentNote(o) {
-    if (!o.ack || !cloudBase) return;
-    state._sent = Object.assign({}, state._sent, { [o.row.id]: JSON.parse(JSON.stringify(o.row)) });
+  function rememberSentNotes(ops) {
+    const rows = cloudBase ? ops.filter((o) => o.ack && o.op !== 'delete').map((o) => o.row) : [];
+    if (!rows.length) return;
+    // Hele tilstanden skrives hver gang, så det gjøres én gang per runde.
+    state._sent = Object.assign({}, state._sent, Object.fromEntries(rows.map((r) => [r.id, JSON.parse(JSON.stringify(r))])));
     saveLocal();
     flushCacheWrite();
   }
@@ -30774,10 +30776,10 @@
     let tombed = false;
     // Et kall som kastet er transport, ikke svar: skill det fra en avvisning.
     const noteThrow = (e) => { failed++; if (isNetworkError(e)) netFailed = true; };
+    rememberSentNotes(ops);
     for (const o of ins) {
       try {
         const payload = insertPayload(o.t, o.row, uid);
-        rememberSentNote(o);
         // Favoritten kan alt stå på serveren (slått på fra en annen enhet, eller
         // avslått uten at vi fikk se raden): da er dette en vanlig LWW-skriving.
         const res = o.t === 'favorite'
@@ -30817,7 +30819,6 @@
           ? client.from(TABLE[o.t]).upsert(insertPayload(o.t, o.row, uid), { onConflict: 'user_id,id' })
           : client.from(TABLE[o.t]).update(updatePayload(o.t, o.row, o.base)).eq('id', o.row.id);
         if (o.t === 'favorite' && q.eq) q = q.eq('user_id', uid);
-        rememberSentNote(o);
         if (o.ack) q = q.select('ts,org');   // hvilken versjon står nå? (ackNoteWrite)
         const res = await q;
         if (o.t === 'favorite' && dropDeadFavorite(o.row.id, res && res.error)) continue;
@@ -31795,7 +31796,7 @@
   let unknownHistory = new Set();
   const validBase = (s) =>
     ((s._baseV === BASE_VERSION && s._base && Array.isArray(s._base.universes)) ? s._base : null);
-  function persistBase(remote) {
+  function persistBase(remote, changed) {
     // Uavklart historikk (gravsteins-oppslaget har ikke svart ennå): basen må
     // IKKE gjøres gyldig på disk. Tvilen lever bare i minnet
     // (`unknownHistory`), så en reload ville lest en gyldig base som «vi vet hva
@@ -31808,8 +31809,9 @@
       saveLocal();
       return;
     }
-    const sig = canonical(remote);
-    if (sig === persistedBaseSig) return; // uendret siden sist skriving
+    // Vet kalleren at den er endret, spares sammenligningen: den går over hele basen.
+    const sig = changed ? null : canonical(remote);
+    if (!changed && sig === persistedBaseSig) return; // uendret siden sist skriving
     persistedBaseSig = sig;
     state._base = remote;
     state._baseV = BASE_VERSION;
@@ -32050,7 +32052,7 @@
         // (en fjern-opprettet rad som kom mens brukeren skrev, f.eks.).
         cloudBase = remote;
         persistBase(remote);
-        if (r.trashed.length) showToast(tr('notes.trashedElsewhere'));
+        if (r.trashed.length) showToast(tr(r.trashed.every(Boolean) ? 'notes.trashedElsewhere' : 'notes.trashedHistory'));
         if (handoffs.length) dropHandoffs(handoffs);
       } else if (sig !== lastViewSig) {
         cloudAgain = true; // utsatt visnings-endring → tegn på nytt når redigeringen er ferdig

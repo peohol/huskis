@@ -96,7 +96,9 @@
        også når svaret på lagringen gikk tapt. En avvist skriving teller ikke.
    45. Endret den andre avsnittene, eller sendte en annen fane teksten, blir
        ingenting borte eller doblet i et åpent ark. Skrev begge det samme, er
-       ingenting tapt. Havner notatet i papirkurven imens, sies det fra.
+       ingenting tapt. Havner notatet i papirkurven imens, sies det fra, og hvor
+       teksten er.
+   46. Mange endrede notater i én runde skriver ikke tilstanden én gang hver.
 
   Ett viewport: ren lagringslogikk, uten avhengighet av layout eller pekertype.
 
@@ -1751,21 +1753,57 @@ let browser;
     await ctx.close();
   });
 
-  parts.push(async () => { // 45) … notatet havnet i papirkurven
+  for (const [endret, åpent] of [[false, false], [true, false], [true, true]]) parts.push(async () => { // 45) … notatet havnet i papirkurven
     const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 } });
     const page = await open(ctx, fullDB());
     await hør(page);
-    await skrivUtenNett(page, N1, ' MITT');
-    await page.evaluate((id) => window.HK_MOCK._edit((db) => {
-      Object.assign(db.notes.find((n) => n.id === id), { trashed: true, ts: Date.now() + 1000, org: 'x' });
+    if (åpent) {
+      await page.evaluate((n) => { window.HK_MOCK.setOffline(true); window.__huskis.openNoteEditor(n); }, N1);
+      await type(page, ' MITT');
+      await page.waitForTimeout(700);
+    } else await skrivUtenNett(page, N1, ' MITT');
+    await page.evaluate(([id, body]) => window.HK_MOCK._edit((db) => {
+      Object.assign(db.notes.find((n) => n.id === id), { trashed: true, ts: Date.now() + 1000, org: 'x' }, body ? { body } : null);
       db.note_mark = (db.note_mark || 1) + 1;
-    }), N1);
+    }), [N1, endret ? avsnitt('Litt tekst KARI') : null]);
     await page.evaluate(() => { window.HK_MOCK.setOffline(false); return window.__huskis.cloudCycle(); });
+    if (åpent) await avgjort(page);
+    await utenUtkast(page, N1);
     await page.waitForTimeout(400);
     await page.evaluate(() => window.__huskis.cloudCycle());
     const n = await page.evaluate((id) => JSON.parse(localStorage.getItem('hk-mock-db')).notes.find((x) => x.id === id), N1);
-    check('45: havnet notatet i papirkurven mens det ble skrevet, følger teksten med, og det sies fra', n.trashed && JSON.stringify(n.body).includes('MITT')
-      && (await hørt(page)).some((x) => /papirkurven/.test(x)), [n, await hørt(page)]);
+    const sagt = await hørt(page), medDer = sagt.some((x) => /Teksten din er med der/.test(x)), iHistorikk = sagt.some((x) => /legges i Historikk/.test(x));
+    if (!endret) check('45: havnet notatet i papirkurven mens det ble skrevet, følger teksten med, og det sies fra',
+      n.trashed && JSON.stringify(n.body).includes('MITT') && medDer && !iHistorikk, [n, sagt]);
+    else check('45: … var teksten også endret, sies det at vår ligger i Historikk (' + (åpent ? 'åpent' : 'lukket') + ')',
+      n.trashed && !JSON.stringify(n.body).includes('MITT') && (await historikk(page, N1)).join().includes('MITT') && iHistorikk && !medDer, [n, sagt]);
+    await ctx.close();
+  });
+
+  parts.push(async () => { // 46) lagringen vokser ikke med antall notater i runden
+    const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 } });
+    const db = fullDB(), mal = db.notes.find((n) => n.id === N1);
+    for (let i = 0; i < 40; i++) db.notes.push(Object.assign(JSON.parse(JSON.stringify(mal)), { id: '00000000-0000-4000-8000-0000000009' + String(10 + i), title: 'N' + i }));
+    const page = await open(ctx, db);
+    await page.waitForTimeout(500);
+    const s = await page.evaluate(async () => {
+      const h = window.__huskis, set = Storage.prototype.setItem, c = h.client, from = c.from.bind(c);
+      let antall = 0, sendt = 0, utenSpor = 0;
+      Storage.prototype.setItem = function (k, v) { if (k === 'mine-lister-v1:uMe') antall++; return set.call(this, k, v); };
+      c.from = (t) => {
+        const q = from(t), update = q.update && q.update.bind(q);
+        if (t === 'notes' && update) q.update = (p) => { sendt++; if (!(localStorage.getItem('mine-lister-v1:uMe') || '').includes('"_sent":{"')) utenSpor++; return update(p); };
+        return q;
+      };
+      h.state.notes.forEach((n) => { if (/^N\d/.test(n.title)) { n.title += '!'; n.ts = Date.now(); n.org = 'd-meg'; } });
+      h.save();
+      await h.cloudCycle();
+      for (let i = 0; i < 50 && sendt < 40; i++) await new Promise((ok) => setTimeout(ok, 100));
+      Storage.prototype.setItem = set;
+      return { antall, sendt, utenSpor };
+    });
+    check('46: førti endrede notater i én runde gir få skrivinger av hele tilstanden', s.sendt === 40 && s.antall <= 10, s);
+    check('46: … og det som sendes, er husket på enheten først', s.utenSpor === 0, s);
     await ctx.close();
   });
 
@@ -1787,6 +1825,9 @@ let browser;
       window.__huskis.cloudCycle();
       return window.__huskis.noteLivePull();
     });
+    await page.waitForTimeout(600);
+    const imens = await page.evaluate(() => [window.__huskis.noteLiveInfo.seedPending, localStorage.getItem('hk-note-draft:uMe') || '']);
+    check('43: … og mens byttet venter, ligger det som er skrevet, på enheten', imens[0] && imens[1].includes(alt.slice(0, 10)), imens);
     await skriving;
     await avgjort(page);
     await page.waitForTimeout(900);
