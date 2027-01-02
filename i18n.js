@@ -235,6 +235,8 @@
                            'The last things you wrote in {name} were not saved. Either they have been deleted, or you can no longer edit them.'],
     'notes.rescued': ['Noe du skrev, kunne ikke settes rett inn her. Det ligger i Historikk.',
                       'Something you wrote could not be put straight in here. You will find it in History.'],
+    'notes.trashedElsewhere': ['Notatet du skrev i, er lagt i papirkurven et annet sted. Teksten din er med der.',
+                               'The note you wrote in was moved to the trash elsewhere. Your text is in it.'],
     'notes.rescuedOpen': ['Vis historikk', 'Show history'],
     'notes.historyStranded': ['Notatet var endret et annet sted, og den versjonen står nå. Det du rakk å skrive er tatt vare på, og legges i Historikk.',
                               'The note had been changed elsewhere, and that version is showing now. What you managed to write has been kept, and goes into History.'],

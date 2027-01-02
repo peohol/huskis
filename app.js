@@ -530,7 +530,7 @@
   // sin post kunne den ene lande og den andre feile (kvote) — og en base som
   // beskriver rader staten ikke har, leses av fletteren som «slettet lokalt» og
   // ville pushet DELETE på gyldige rader.
-  // _sent er oppskriftsskrivingene som ennå ikke er bekreftet (settleSentRecipes).
+  // _sent er skrivingene av oppskrifter og notater som ennå ikke er bekreftet (settleSentNotes).
   const CACHED_META = new Set(['_tomb', '_hlc', '_createdByMe', '_base', '_baseV', '_sent']);
   function stateReplacer(k, v) {
     return (k && k[0] === '_' && !CACHED_META.has(k)) ? undefined : v;
@@ -22010,7 +22010,6 @@
       seedPending: false,
       seedBase: null,     // dokumentet frøet ble sådd FRA (se noteLiveSettleSeed)
       known: new Set(),   // `body` slik vi har sett eller skrevet den; er serverens en annen, har noen andre skrevet
-      ancestor: null,     // `body` da vi sist synket, når frøet er sådd av nettopp den og vår egen ikke er sendt siden
       serverBody: null,   // serverens `body`, hentet når loggen viste seg å være tom
       name: '',           // det notatet het ved åpning
       seedTitle: null,    // tittelen notatet hadde da økten åpnet (åpningsbildet)
@@ -22066,7 +22065,6 @@
       s.seedBase = noteDocSig(note.doc);
       const synced = ((cloudBase && cloudBase.notes) || []).find((n) => n.id === note.id);
       [note.doc].concat(synced ? [synced.doc] : []).forEach((d) => s.known.add(noteDocSig(d)));
-      if (synced && noteDocSig(synced.doc) === s.seedBase) s.ancestor = synced.doc;
     }
     noteLive = s;
     noteLiveBindDoc(s, ydoc);
@@ -22196,7 +22194,6 @@
       noteSeedShot(s, base, tittelFør);
       return;
     }
-    if (replaced && skrev && kanSå && s.ancestor && noteLiveMerge(s)) return;
     const gammel = s.ydoc;
     const ydoc = replaced ? noteYSeed(s.serverBody) : noteYEmpty();
     [...s.log.values(), ...noteRowBytes(kø)]
@@ -22207,13 +22204,24 @@
     // Sto projeksjonen vi sådde fra på det SAMME som serveren har? Bare da er
     // en forskjell mot serverens dokument det samme som tastetrykkene.
     const trygt = base === JSON.stringify(serverDoc);
+    // Skrev begge det samme, mangler ingenting i notatet.
+    const mangler = skrev && !trygt && noteDocSig(mittUtkast.doc) !== noteDocSig(serverDoc);
+    /* INGEN BYTTER ARKET UNDER HENDENE PÅ DEN SOM SKRIVER: da havnet det de rakk
+       før byttet, i historikken, og resten midt i den andres tekst. Byttet venter
+       på et opphold; til da ligger teksten som et utkast på enheten. */
+    if (mangler && påSkjermen && noteSaveTimer) {
+      keepProvisionalNote();
+      ydoc.destroy();
+      scheduleNoteLivePull(NOTE_SAVE_DEBOUNCE);
+      return;
+    }
     /* HOLDBARHETEN AVGJØRES FØR NOE KASTES. Er utkastet strandet, skal det
        ligge trygt et sted før det foreløpige dokumentet ryker. Går det ikke,
        gjør vi INGENTING: økten blir stående foreløpig, arket beholder teksten,
        ingenting publiseres, og neste runde prøver igjen. Å kaste den eneste
        kopien fordi den ikke lot seg lagre ville vært datatap i nettopp det
        nettet som skal hindre datatap. */
-    if (skrev && !trygt && påSkjermen && !noteKeepStrandedDraft(s.id, mittUtkast)) {
+    if (mangler && påSkjermen && !noteKeepStrandedDraft(s.id, mittUtkast)) {
       try { ydoc.destroy(); } catch (e) { /* ignore */ }
       if (!s.strandWarned) { s.strandWarned = true; showToast(tr('notes.historyStrandedWait')); }
       return;
@@ -22257,34 +22265,6 @@
     }
     scheduleNoteSave();   // projeksjonen tar igjen
     refreshNoteTools();
-  }
-
-  /* NOEN ANDRE SKREV I `body`, OG VI HAR SKREVET I ARKET, begge ut fra den samme
-     teksten. Da er forskjellen mellom den og serverens nøyaktig det de andre
-     skrev, og den går inn som en vanlig fjern endring: markøren står, og ingen
-     tekst må til historikken. Loggen sås likevel av serverens `body`, som alle
-     sår likt av, med vår tekst som en endring oppå. Ellers ville to som så den
-     tom samtidig, lagt notatet inn to ganger. */
-  function noteLiveMerge(s) {
-    const Y = noteYLib();
-    const flat = (d) => noteDocToFlat(sanitizeNoteDoc(d));
-    const theirs = noteYSeed(s.ancestor);
-    const from = Y.encodeStateVector(theirs);
-    noteYRandomizeClient(theirs);
-    noteYWriteFlat(theirs, flat(s.serverBody), 'local');
-    const base = s.seedBase, title = s.seedTitle, old = s.ydoc;
-    noteLiveApply(s, [Y.encodeStateAsUpdate(theirs, from)]);
-    const ydoc = noteYSeed(s.serverBody);
-    queueNoteOp(s.id, Y.encodeStateAsUpdate(ydoc), true);
-    noteLiveBindDoc(s, ydoc);
-    s.seedPending = false; s.dirty = false; s.seedBase = null; s.seedTitle = null;
-    noteYWriteFlat(ydoc, flat(noteYDoc(old)), 'local');
-    [theirs, old].forEach((d) => d.destroy());
-    if (!noteOpsUnsaved) dropNoteDrafts(sameDraft(s.id, base));
-    releaseKeptDraft();
-    scheduleNoteSave();
-    noteSeedShot(s, JSON.stringify(sanitizeNoteDoc(s.serverBody)), title);
-    return true;
   }
 
   /* ÅPNINGSBILDET tas HER, ikke når editoren åpnes: før frøet er avgjort vet vi
@@ -27186,6 +27166,8 @@
       const from = A === G || (f === 'doc' && own && B !== G) ? b : B === G ? a : null;
       if (from) won[f] = typeof won[f] === 'boolean' ? !!from[f] : from[f];
     });
+    // Teksten vår følger med i papirkurven. Det skal den som skrev den, få vite.
+    if (own && won.trashed && !a.trashed && sig.doc(a) !== sig.doc(base)) ctx.trashed.push(a.id);
     const like = (n) => fields.every((f) => sig[f](won) === sig[f](n));
     const same = [a, b].find((n) => like(n) && won.ts === (n.ts || 0) && won.org === (n.org || ''));
     if (same) return;
@@ -30066,7 +30048,7 @@
     const merged = emptyDoc();
     const ops = [];
     const unverified = [];
-    const ctx = { recipeKeep: [], provisional: opts.provisional };
+    const ctx = { recipeKeep: [], trashed: [], provisional: opts.provisional };
     const TYPES = [
       { key: 'universes', t: 'universe', merge: mergeUniverseScalar },
       { key: 'groups', t: 'group', merge: mergeGroupScalar },
@@ -30116,7 +30098,7 @@
         }
       });
     });
-    return { merged, ops, unverified, recipeKeep: ctx.recipeKeep };
+    return { merged, ops, unverified, recipeKeep: ctx.recipeKeep, trashed: ctx.trashed };
   }
 
   /* ---------------- merged (kanonisk) + metadata → nested state ----------------
@@ -30523,7 +30505,6 @@
      rukket å lagre imellom, beholdes deres, og neste runde fletter på nytt
      (docs/oppskrifter.md, «Samtidige endringer»). */
   const recipeStamp = (r) => (r.ts || 0) + ':' + (r.org || '');
-  const isRecipeOp = (o) => o.t === 'note' && !!o.row && noteKindOfTree(o.row.kind) === 'recipe';
   /* BASEN FOR EN OPPSKRIFT ELLER ET NOTAT er den siste versjonen denne enheten VET at
      serveren tok imot — ikke bare den siste den hentet. Lander en skriving, men
      ikke runden etter (nettbrudd, appen lagt bort), og en annen enhet skriver
@@ -30553,14 +30534,14 @@
      derfor på disken FØR den sendes, og neste pull avgjør: serverens rad bærer
      stemplene til versjonene den bygger på (`recipe_seen`). Står vårt der — eller
      er raden vår egen — blir den sendte raden basen. Har raden gått videre uten
-     oss, landet skrivingen ikke og kan ikke lande senere (`recipe_base`). */
-  function rememberSentRecipe(o) {
-    if (!o.ack || !isRecipeOp(o) || !cloudBase) return;
+     oss, landet skrivingen ikke (og en oppskrift kan ikke lande senere: `recipe_base`). */
+  function rememberSentNote(o) {
+    if (!o.ack || !cloudBase) return;
     state._sent = Object.assign({}, state._sent, { [o.row.id]: JSON.parse(JSON.stringify(o.row)) });
     saveLocal();
     flushCacheWrite();
   }
-  function settleSentRecipes(my) {
+  function settleSentNotes(my) {
     Object.values(state._sent || {}).forEach((row) => {
       const at = (my.notes || []).find((n) => n.id === row.id);
       const before = ((cloudBase && cloudBase.notes) || []).find((n) => n.id === row.id);
@@ -30779,11 +30760,6 @@
     const uid = authUser.id;
     // Ovenfra-ned: en rad kan ikke skrives før forelderen finnes (FK).
     // Koblingene SIST: de har fremmednøkler til begge sider, så begge må finnes.
-    /* Er vår egen tekst sendt, kan de andre ha skrevet videre på DEN. Da er det
-       vi sådde av, ikke lenger det siste vi har felles (`noteLiveMerge`). */
-    const live = noteLive;
-    if (live && live.ancestor && ops.some((o) => o.t === 'note' && o.row && o.row.id === live.id
-      && noteDocSig(o.row.doc) !== live.seedBase)) live.ancestor = null;
     const order = { universe: 0, group: 1, card: 2, item: 3, idea: 4,
       note_project: 5, note_folder: 6, note: 7, object_link: 8, favorite: 9 };
     // Ovenfra-ned (foreldre først) på type, og INNEN en type: kategorier før
@@ -30801,7 +30777,7 @@
     for (const o of ins) {
       try {
         const payload = insertPayload(o.t, o.row, uid);
-        rememberSentRecipe(o);
+        rememberSentNote(o);
         // Favoritten kan alt stå på serveren (slått på fra en annen enhet, eller
         // avslått uten at vi fikk se raden): da er dette en vanlig LWW-skriving.
         const res = o.t === 'favorite'
@@ -30841,7 +30817,7 @@
           ? client.from(TABLE[o.t]).upsert(insertPayload(o.t, o.row, uid), { onConflict: 'user_id,id' })
           : client.from(TABLE[o.t]).update(updatePayload(o.t, o.row, o.base)).eq('id', o.row.id);
         if (o.t === 'favorite' && q.eq) q = q.eq('user_id', uid);
-        rememberSentRecipe(o);
+        rememberSentNote(o);
         if (o.ack) q = q.select('ts,org');   // hvilken versjon står nå? (ackNoteWrite)
         const res = await q;
         if (o.t === 'favorite' && dropDeadFavorite(o.row.id, res && res.error)) continue;
@@ -31986,7 +31962,7 @@
          lagret ut. `lastViewSig` nullstilles så gjentegningen faktisk skjer —
          staten er endret her, ikke i fletteresultatet. */
       if (revertUnwritableNoteEdits(my)) { lastViewSig = null; saveLocal(); }
-      settleSentRecipes(my);
+      settleSentNotes(my);
       const remote = contentDocFromMy(my);
       const meta = metaFromMy(my);
       // `unknownHistory` er ikke-tom når cachen ble lest uten en gyldig base (kald
@@ -32074,6 +32050,7 @@
         // (en fjern-opprettet rad som kom mens brukeren skrev, f.eks.).
         cloudBase = remote;
         persistBase(remote);
+        if (r.trashed.length) showToast(tr('notes.trashedElsewhere'));
         if (handoffs.length) dropHandoffs(handoffs);
       } else if (sig !== lastViewSig) {
         cloudAgain = true; // utsatt visnings-endring → tegn på nytt når redigeringen er ferdig

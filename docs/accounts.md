@@ -307,7 +307,7 @@ samme nested `state` som før; synken går slik (`cloudCycle`):
    FAVORITT slettes aldri av fletteren (`keep`), bare slås av;
    eksistens avgjøres 3-veis (base skiller «lokalt slettet» fra
    «fjern-opprettet»). `opts` bærer de tre vaktene under (gravsteiner, kjent
-   base, fremmede rader). For en oppskrift er basen den siste versjonen
+   base, fremmede rader). For en oppskrift og et notat er basen den siste versjonen
    serveren har BEKREFTET å ha tatt imot fra oss (`ackNoteWrite`), lagret
    sammen med resten av basen.
 3. **Push**: rad-CRUD (`insert`/`update`/`delete`) mot tabellene for radene der
@@ -628,8 +628,9 @@ skriving, og fanen legger bare til og fjerner enkeltrader (`mergeNoteQueue`).
 - Et notat flettes felt for felt (`mergeNoteContent`): den som bare byttet tittelen
   eller arkiverte, skriver ikke sin gamle tekst over den andres, og omvendt.
 - Har en annen endret `body` i et notat uten logg mens teksten vår ventet, skrives
-  den ikke over. Står arket vårt åpent, flettes de to (`noteLiveMerge`). Ellers
-  står deres, vår legges i historikken, og den som skrev den, får beskjeden.
+  den ikke over. Deres står, vår legges i historikken, og den som skrev den, får
+  beskjeden. Står arket vårt åpent, byttes det først når det er et opphold i
+  skrivingen, så alt som ble skrevet, følger samlet (`noteLiveSettleSeed`).
   Det som gjenstår: to enheter som henter og skriver `body` i samme øyeblikk.
   Da vinner den nyeste raden, og den andre teksten ligger bare i historikken,
   uten beskjed.

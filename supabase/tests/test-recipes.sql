@@ -193,6 +193,11 @@ select public.t_check('en skriving flettet mot gjeldende versjon tas imot, og ar
 
 select public.t_check('raden husker hvilken versjon den bygger på (svaret en klient kan ha mistet)',
   (select recipe_seen = '{"a": 10}' from public.notes where id = :'RS'));
+insert into public.notes (id, owner_id, project_id, title, ts, org) values ('7e000000-7777-0000-0000-0000000000c2', :'A', :'NP', 'Notat', 10, 'a');
+update public.notes set title = 'Endret', ts = 20, org = 'b' where id = '7e000000-7777-0000-0000-0000000000c2';
+update public.notes set title = 'For gammel', ts = 5, org = 'c' where id = '7e000000-7777-0000-0000-0000000000c2';
+select public.t_check('et notat husker versjonene raden har hatt, også uten recipe_base, men ikke en avvist skriving',
+  (select recipe_seen = '{"a": 10}' and title = 'Endret' from public.notes where id = '7e000000-7777-0000-0000-0000000000c2'));
 select public.t_check('… bare de 20 nyeste',
   (select count(*) = 20 and min(value::text::bigint) = 6 and max(value::text::bigint) = 25 from jsonb_each(
     public.recipe_seen_add((select jsonb_object_agg('e' || i, i) from generate_series(1, 24) i), 'ny', 25))));

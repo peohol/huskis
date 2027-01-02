@@ -512,7 +512,8 @@ exception when duplicate_object then null; end $$;
 -- `recipe_seen` ({org: ts}) er stemplene til versjonene raden bygger på. Den
 -- skrives bare av databasen (`notes_before_update`, `notes_fix_parent`) og svarer
 -- en klient som aldri fikk vite om skrivingen dens landet: står stempelet dens
--- her, gjorde den det, og den som skrev etterpå hadde den med.
+-- her, gjorde den det, og den som skrev etterpå hadde den med. Et notat har den
+-- samme rekken, men der uten løfte om at den siste hadde de andre med.
 alter table public.note_projects add column if not exists kind text not null default 'note';
 alter table public.note_folders  add column if not exists kind text not null default 'note';
 alter table public.notes         add column if not exists kind text not null default 'note';
@@ -3164,10 +3165,11 @@ begin
     new.ts := old.ts; new.org := old.org;
   end if;
   -- Hvilke versjoner raden bygger på. En skriving uten påstand (en eldre app) kan
-  -- ha skrevet blindt, og da begynner rekken på nytt.
+  -- ha skrevet blindt, og da begynner rekken på nytt. For et notat gjelder LWW, og
+  -- rekken er bare versjonene raden har hatt.
   new.recipe_seen := case
-    when old.kind <> 'recipe' or (new.ts = old.ts and new.org = old.org) then old.recipe_seen
-    when v_merged then public.recipe_seen_add(old.recipe_seen, old.org, old.ts)
+    when new.ts = old.ts and new.org = old.org then old.recipe_seen
+    when v_merged or old.kind <> 'recipe' then public.recipe_seen_add(old.recipe_seen, old.org, old.ts)
     else '{}'::jsonb end;
   -- Samme unntak som for notatboken: en flytting `v_moved` allerede har
   -- godkjent (kilde + mål) rulles ikke tilbake av søsken-vakten. KASKADEN er

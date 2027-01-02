@@ -2432,7 +2432,7 @@
           ['name', 'title', 'body', 'recipe', 'collapsed', 'trashed', 'archived'].forEach(function (k) {
             if (k in patch) row[k] = patch[k];
           });
-          if (row.kind === 'recipe') row.recipe_seen = patch.recipe_base == null ? {} : recipeSeenAdd(row);
+          if (table === 'notes') row.recipe_seen = row.kind === 'recipe' && patch.recipe_base == null ? {} : recipeSeenAdd(row);
           row.ts = patch.ts; row.org = patch.org;
         }
         /* `flyttet` er allerede godkjent (kilde + mål) over. Søsken-vakten
