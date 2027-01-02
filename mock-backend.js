@@ -4110,6 +4110,8 @@
      RPC-er og edge-funksjonen `login-qr` speiler SQL-en. */
   var OTP_TTL_MS = 10 * 60 * 1000;
   var LOGIN_TTL_MS = 3 * 60 * 1000;
+  var LOGIN_MAX_OPEN = 1000, LOGIN_MAX_OPEN_SENDER = 20;
+  var LOGIN_SENDER = 'her';   // adressen serveren ser; HK_MOCK.setLoginSender bytter den (null = ukjent)
   var LOGIN_CLAIM_TTL_MS = 2 * 60 * 1000;
   var LOGIN_ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   function loginDb(db) {
@@ -4169,13 +4171,18 @@
     if (!/^[0-9a-f]{64}$/.test(String(p.p_secret_hash || ''))) throw new Error('ugyldig forespørsel');
     var now = Date.now();
     loginDb(db).login_requests = db.login_requests.filter(function (r) { return r.expires_at > now - 3600 * 1000; });
+    var open = db.login_requests.filter(function (r) { return r.expires_at > now; });
+    if (open.length >= LOGIN_MAX_OPEN || (LOGIN_SENDER
+      && open.filter(function (r) { return r.sender === LOGIN_SENDER; }).length >= LOGIN_MAX_OPEN_SENDER)) {
+      throw kode(new Error('for mange innloggingsforespørsler akkurat nå'), '53400');
+    }
     var code;
     do {
       code = '';
       for (var i = 0; i < 8; i++) code += LOGIN_ABC[Math.floor(Math.random() * 32)];
     } while (loginRequest(db, code));
     var device = loginDeviceNorm(p.p_device);
-    db.login_requests.push({ code: code, secret_hash: p.p_secret_hash, device: device, created_at: now,
+    db.login_requests.push({ code: code, secret_hash: p.p_secret_hash, device: device, sender: LOGIN_SENDER, created_at: now,
       expires_at: now + LOGIN_TTL_MS, approved_by: null, approved_at: null, claimed_at: null });
     return { code: code, expiresAt: new Date(now + LOGIN_TTL_MS).toISOString() };
   }
@@ -4664,7 +4671,7 @@
           if (!u && (name === 'login_request_start' || name === 'login_request_status')) {
             return transact(function (db) {
               try { return { data: rpcHandlers(db, null)[name](params || {}), error: null }; }
-              catch (e) { return { data: null, error: { message: e.message } }; }
+              catch (e) { return { data: null, error: { message: e.message, code: e.code } }; }
             });
           }
           // … og Android-appens bakgrunnshenting, som sjekker nøkkelen selv.
@@ -4721,6 +4728,7 @@
     // Nettbrudd på bestilling — se serverCall(). Brukes av
     // tests/notes-collab.test.js til å måle reconnect etter et kort brudd.
     setOffline: setOffline, isOffline: function () { return OFFLINE; },
+    setLoginSender: function (v) { LOGIN_SENDER = v; },
     failRpc: failRpc, holdRpc: holdRpc, releaseRpc: releaseRpc,
     /* Kjøreplanens tikk (`purge_expired_trash()` hvert minutt i produksjon).
        Mocken har ingen klokke som går av seg selv, så en test som vil se den

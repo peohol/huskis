@@ -362,6 +362,31 @@ async function run(label, vp, mobile) {
   await n.clock.runFor(70 * 1000);
   log(label + ' D: uten nett venter skjermen, men gir opp etter fem minutter', venter && await n.locator('#auth-qr-renew').isVisible());
 
+  // Har kontoen et annet språk, laster siden på nytt midt i innloggingen — kvitteringen kommer likevel.
+  const m = await ctx.newPage();
+  m.on('pageerror', (e) => errs.push(e.message));
+  await fresh(m);
+  await m.evaluate(() => { const db = window.HK_MOCK._loadDB(); db.profiles[0].user_metadata.lang = 'en'; window.HK_MOCK._saveDB(db); });
+
+  // Taket per avsender: den 21. åpne koden avvises og forklares, og en annen avsender er upåvirket.
+  await m.evaluate(async () => { for (let i = 0; i < 20; i++) await window.__huskis.client.rpc('login_request_start', { p_secret_hash: 'a'.repeat(64), p_device: 'x' }); });
+  await m.locator('#auth-qr').click();
+  await m.waitForFunction(() => document.getElementById('auth-qr-msg').textContent);
+  log(label + ' D: for mange åpne koder fra samme avsender avvises med en forklaring',
+    /for mange/i.test(await m.locator('#auth-qr-msg').textContent()), await m.locator('#auth-qr-msg').textContent());
+  await m.evaluate(() => window.HK_MOCK.setLoginSender('en annen'));
+  await m.locator('#auth-qr-renew').click();
+  await m.waitForFunction(() => document.getElementById('auth-qr-text').textContent.length === 9);
+  await m.evaluate(() => { const db = window.HK_MOCK._loadDB(), r = db.login_requests[db.login_requests.length - 1];
+    r.approved_by = 'u-kari'; r.approved_at = Date.now(); window.HK_MOCK._saveDB(db); });
+  const kvittering = await m.waitForFunction(() => { const t = document.getElementById('toast');
+    return t && t.classList.contains('show') && /signed in as/.test(t.textContent) && t.textContent; }, null, { timeout: 10000 })
+    .then((h) => h.jsonValue()).catch(() => '');
+  log(label + ' C: kvitteringen overlever at kontoens språk laster siden på nytt', kvittering.indexOf(KARI.email) > -1, kvittering);
+  await m.reload();
+  await loggedIn(m);
+  log(label + ' C: … og vises bare én gang', !(await m.evaluate(() => sessionStorage.getItem('hk-qr-welcome'))));
+
   log(label + ': ingen JS-feil', errs.length === 0, errs.join(' | '));
   await b.close();
 }

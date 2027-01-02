@@ -29304,8 +29304,16 @@
   const QR_GIVE_UP_MS = 5 * 60 * 1000;
   const LOGIN_CODE_RE = /^[A-HJ-NP-Z2-9]{8}$/;
   let qrLogin = null;   // { secret, code, timer, started } for runden som vises nå
-  // E-posten til kontoen QR-innloggingen ga, til den er vist (flushQrWelcome).
-  let qrWelcome = null;
+  /* Innloggingen i denne fanen kom fra en QR-kode, og kvitteringen er ikke vist
+     ennå (flushQrWelcome). Settes FØR innloggingen og ligger i sessionStorage:
+     har kontoen et annet språk, laster siden på nytt før kvitteringen rekker fram. */
+  const QR_WELCOME_KEY = 'hk-qr-welcome';
+  let qrWelcome = false;
+  try { qrWelcome = !!sessionStorage.getItem(QR_WELCOME_KEY); } catch (e) { /* ignorer */ }
+  function setQrWelcome(on) {
+    qrWelcome = on;
+    try { on ? sessionStorage.setItem(QR_WELCOME_KEY, '1') : sessionStorage.removeItem(QR_WELCOME_KEY); } catch (e) { /* ignorer */ }
+  }
   function normLoginCode(s) { return String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); }
   function formatLoginCode(code) { return code.slice(0, 4) + '-' + code.slice(4); }
   function loginApproveUrl(code) { return authRedirectUrl() + '?login=' + code; }
@@ -29392,11 +29400,12 @@
       const { data, error } = await client.functions.invoke('login-qr', { body: { code: run.code, secret: run.secret } });
       if (error || !data || !data.token_hash) throw error || new Error('no token');
       if (qrLogin !== run) return;   // brukeren gikk tilbake: ikke logg inn likevel
+      setQrWelcome(true);
       const res = await client.auth.verifyOtp({ token_hash: data.token_hash, type: data.type || 'magiclink' });
       if (res.error) throw res.error;
-      qrWelcome = (res.data && res.data.user && res.data.user.email) || null;
       // onAuthStateChange starter appen.
     } catch (e) {
+      setQrWelcome(false);
       if (qrLogin === run) { stopQrLogin(); qrDead(tr('auth.qrFailed')); }
     }
   }
@@ -29405,8 +29414,8 @@
      meldingen blir stående til den er lest. */
   function flushQrWelcome() {
     if (!qrWelcome || !authUser || !lastMy) return;
-    showToast(tr('auth.qrWelcome', { email: qrWelcome }), { label: tr('common.ok'), fn: hideToast }, { tip: true, sticky: true });
-    qrWelcome = null;
+    showToast(tr('auth.qrWelcome', { email: authUser.email }), { label: tr('common.ok'), fn: hideToast }, { tip: true, sticky: true });
+    setQrWelcome(false);
   }
   authQrBtn && authQrBtn.addEventListener('click', startQrLogin);
   authQrRenew && authQrRenew.addEventListener('click', startQrLogin);
