@@ -511,6 +511,8 @@ async function run() {
   await n.evaluate(() => { window.__holdStatus = new Promise((r) => { window.__slippStatus = r; }); });
   await n.evaluate(() => { window.__huskis.setNotifChannel(true); });
   const spurt = await n.waitForFunction(() => window.__statusVenter, null, { timeout: 8000 }).then(() => true).catch(() => false);
+  // Enda en runde stiller seg i kø bak den som venter; den gjelder heller ikke etterpå.
+  await n.evaluate(() => window.__huskis.syncNativeNotifDevice({ explicit: true }));
   const førAv = await n.evaluate(() => window.__kanal.log.length);
   await n.evaluate(() => { window.__huskis.setNotifChannel(false); });
   await n.waitForFunction((i) => window.__kanal.log.slice(i).includes('clear'), førAv, { timeout: 5000 }).catch(() => {});

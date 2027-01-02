@@ -15842,6 +15842,8 @@
        hverken vinduet eller en tidligere feil. */
     const eksplisitt = !!(opts && opts.explicit);
     if (!eksplisitt && Date.now() < notifNativeRetryAt) return;
+    // Bryteren er midt i et bytte, og `setNotifChannel` melder resultatet selv.
+    if (!opts && notifChBusy) return;
     /* BILLIG FØRST. Bryteren ligger i `localStorage`; er den av, er kanalen av
        uansett hva tillatelsen sier. Er den på, avgjør tillatelsen — men
        `androidChannel.state()` er en tur over pluginbroen
@@ -15852,15 +15854,16 @@
     const antatt = notifChannelWanted() ? 'on' : 'off';
     if (!eksplisitt && antatt === notifNativeMark &&
         Date.now() - notifNativeMarkAt < PUSH_RENEW_MS) return;
+    /* Hvem denne runden gjelder, lest FØR den venter på noe: identiteten og
+       viljen (`notifEpoch`), og rundens egen plass i køen (`runde`, under). */
+    const epoke = notifEpoch;
     let på = false;
     try { på = (await androidChannel.state()) === 'on'; } catch (e) { return; }
+    if (epoke !== notifEpoch) return;
     const merke = på ? 'on' : 'off';
     if (!eksplisitt && merke === notifNativeMark &&
         Date.now() - notifNativeMarkAt < PUSH_RENEW_MS) return;
     const d = clientDescriptor();
-    /* Hvem denne runden gjelder, lest FØR kallet: identiteten og viljen
-       (`notifEpoch`), og rundens egen plass i køen (`runde`). */
-    const epoke = notifEpoch;
     const runde = ++notifNativeSeq;
     notifNativeWant = runde;
     // Er runden fortsatt brukerens nyeste valg? Nei hvis kontoen eller valget
@@ -15961,12 +15964,13 @@
   function syncNativeFetch(on) {
     const bg = nativeBg();
     if (!bg) return Promise.resolve();
+    // Hvem runden gjelder, avgjøres FØR den venter på noe — også på plassen i køen.
+    const eier = authUser && authUser.id;
+    const epoke = notifEpoch;
+    const gjelder = () => epoke === notifEpoch && !!authUser && authUser.id === eier;
     const kjør = nativeFetchChain.then(async () => {
       if (!on || !authUser) { await nativeFetchStop(); return; }
-      // Hvem runden gjelder, avgjøres FØR den venter på noe — også på broen.
-      const eier = authUser.id;
-      const epoke = notifEpoch;
-      const gjelder = () => epoke === notifEpoch && !!authUser && authUser.id === eier;
+      if (!gjelder()) return;
       const st = (await bg.status()) || {};
       if (!gjelder()) return;
       const mal = nativeAlarmTemplate();
