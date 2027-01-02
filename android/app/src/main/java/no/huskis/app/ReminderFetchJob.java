@@ -89,49 +89,46 @@ public class ReminderFetchJob extends JobService {
         JSONObject svar = hent(url, apiKey, nøkkel, tz.getID());   // uten lås: nettet kan ta tid
 
         synchronized (HuskisBackground.LOCK) {
-            /* Svaret gjelder bare så lenge nøkkelen det ble hentet med, fortsatt
-               er den lagrede. Logget brukeren ut, byttet konto eller fikk en ny
-               nøkkel mens vi ventet, er svaret en annens — det rører verken
-               alarmene eller den nye tilstanden. */
-            if (!HuskisReminderSync.answerApplies(nøkkel, p.getString(HuskisBackground.K_KEY, null))) return;
-            if (svar == null) { record(p, "network"); return; }
-            if (!svar.optBoolean("ok", false)) {
-                String grunn = svar.optString("reason", "");
-                if ("revoked".equals(grunn)) {
-                    HuskisBackground.clear(ctx);
-                    return;
-                }
-                record(p, grunn.isEmpty() ? "refused" : grunn);
-                return;
-            }
-
+            /* Nøkkelen leses PÅ NYTT: logget brukeren ut, byttet konto eller
+               fikk en ny nøkkel mens vi ventet, er svaret en annens — det rører
+               verken alarmene eller den nye tilstanden. */
             NotificationStorage storage = new NotificationStorage(ctx);
-            Map<String, String> lagret = new HashMap<>();
-            for (String id : storage.getSavedNotificationIds()) {
-                JSObject o = storage.getSavedNotificationAsJSObject(id);
-                if (o != null) lagret.put(id, o.toString());
-            }
-            JSONObject mal = new JSONObject(p.getString(HuskisBackground.K_TEMPLATE, "{}"));
-            JSONObject ventende = new JSONObject(p.getString(HuskisBackground.K_PENDING, "{}"));
-            HuskisReminderSync.Plan plan = HuskisReminderSync.plan(
-                    svar, mal, lagret, ventende, System.currentTimeMillis(), tz);
+            HuskisReminderSync.Outcome utfall = HuskisReminderSync.apply(nøkkel,
+                    new HuskisReminderSync.State(
+                            p.getString(HuskisBackground.K_KEY, null),
+                            p.getString(HuskisBackground.K_TEMPLATE, "{}"),
+                            p.getString(HuskisBackground.K_PENDING, "{}")),
+                    svar, () -> lagrede(storage), System.currentTimeMillis(), tz);
+            if (utfall.forget) { HuskisBackground.clear(ctx); return; }
+            if (utfall.plan != null) utfør(ctx, storage, utfall.plan);
+            if (utfall.result != null) record(p, utfall.result);
+        }
+    }
 
-            /* Legg inn FØR avlysning: dør prosessen imellom, står det heller en
-               alarm for mye til neste runde enn at en flyttet påminnelse mangler.
-               (ID-ene er disjunkte: det som avlyses er det serveren ikke vil ha.) */
-            if (!plan.schedule.isEmpty()) {
-                List<LocalNotification> nye = new ArrayList<>();
-                for (JSONObject a : plan.schedule) {
-                    nye.add(LocalNotification.Companion.buildNotificationFromJSObject(new JSObject(a.toString())));
-                }
-                storage.appendNotifications(nye);
-                new LocalNotificationManager(storage, null, ctx, CapConfig.loadDefault(ctx)).schedule(null, nye);
+    private static Map<String, String> lagrede(NotificationStorage storage) {
+        Map<String, String> ut = new HashMap<>();
+        for (String id : storage.getSavedNotificationIds()) {
+            JSObject o = storage.getSavedNotificationAsJSObject(id);
+            if (o != null) ut.put(id, o.toString());
+        }
+        return ut;
+    }
+
+    private static void utfør(Context ctx, NotificationStorage storage, HuskisReminderSync.Plan plan) throws Exception {
+        /* Legg inn FØR avlysning: dør prosessen imellom, står det heller en
+           alarm for mye til neste runde enn at en flyttet påminnelse mangler.
+           (ID-ene er disjunkte: det som avlyses er det serveren ikke vil ha.) */
+        if (!plan.schedule.isEmpty()) {
+            List<LocalNotification> nye = new ArrayList<>();
+            for (JSONObject a : plan.schedule) {
+                nye.add(LocalNotification.Companion.buildNotificationFromJSObject(new JSObject(a.toString())));
             }
-            for (int id : plan.cancel) {
-                avlys(ctx, id);
-                storage.deleteNotification(String.valueOf(id));
-            }
-            record(p, "ok:" + plan.schedule.size() + "+" + plan.cancel.size() + "-");
+            storage.appendNotifications(nye);
+            new LocalNotificationManager(storage, null, ctx, CapConfig.loadDefault(ctx)).schedule(null, nye);
+        }
+        for (int id : plan.cancel) {
+            avlys(ctx, id);
+            storage.deleteNotification(String.valueOf(id));
         }
     }
 

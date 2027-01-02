@@ -1588,7 +1588,7 @@
         </div>
         <label class="auth-field" id="auth-email-field">
           <span data-i18n="account.email">E-post</span>
-          <input class="field" type="email" id="auth-email" autocomplete="email" required
+          <input class="field" type="email" id="auth-email" autocomplete="email" aria-describedby="auth-msg" required
                  data-i18n-placeholder="auth.emailPlaceholder" />
         </label>
         <!-- Koden fra e-posten. `one-time-code` lar telefonen foreslå den rett
@@ -1597,7 +1597,7 @@
         <label class="auth-field" id="auth-code-field" hidden>
           <span data-i18n="auth.code">Kode</span>
           <input class="field auth-code-input" type="text" id="auth-code" autocomplete="one-time-code"
-                 inputmode="numeric" maxlength="12" spellcheck="false"
+                 inputmode="numeric" maxlength="12" spellcheck="false" aria-describedby="auth-msg"
                  data-i18n-placeholder="auth.codePlaceholder" />
         </label>
         <p class="auth-msg" id="auth-msg" role="status"></p>
@@ -1621,7 +1621,7 @@
       <!-- Logg inn med mobilen: en QR-kode (og den samme koden som tekst) som
            en innlogget enhet skanner eller skriver inn og godkjenner. -->
       <div class="auth-qr" id="auth-qr-panel" hidden>
-        <h1 class="auth-title">
+        <h1 class="auth-title" id="auth-qr-heading" tabindex="-1">
           <span id="auth-qr-heading-icon" aria-hidden="true"></span>
           <span data-i18n="auth.withPhone">Logg inn med mobilen</span>
         </h1>

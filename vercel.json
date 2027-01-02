@@ -4,9 +4,7 @@
   "installCommand": "",
   "outputDirectory": "dist",
   "git": {
-    "deploymentEnabled": {
-      "main": false
-    }
+    "deploymentEnabled": false
   },
   "redirects": [
     {

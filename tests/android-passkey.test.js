@@ -79,6 +79,14 @@ if (finnes(STATEMENT)) {
 }
 const passkeyOppf = oppf.filter((o) => o && o.target && o.target.namespace === 'android_app'
   && o.target.package_name === appId && Array.isArray(o.relation) && o.relation.indexOf(LOGIN_CREDS) > -1);
+/* Hver oppføring gir en app rett til å åpne lenker eller bruke passkeyer for
+   huskis.no. Bare vår egen app skal stå der, og bare med de to kjente rettene. */
+const KJENTE = ['delegate_permission/common.handle_all_urls', LOGIN_CREDS];
+check('assetlinks.json gir bare VÅR app rettigheter, og bare de to kjente',
+  oppf.every((o) => o && o.target && o.target.namespace === 'android_app' && o.target.package_name === appId
+    && Object.keys(o).every((k) => k === 'relation' || k === 'target')
+    && Array.isArray(o.relation) && o.relation.length > 0 && o.relation.every((r) => KJENTE.indexOf(r) > -1)),
+  oppf.map((o) => o && o.target && o.target.package_name).join(', ') || 'ingen');
 const avtrykk = passkeyOppf.flatMap((o) => (Array.isArray(o.target.sha256_cert_fingerprints)
   ? o.target.sha256_cert_fingerprints : []));
 const fraStatement = [...new Set(avtrykk.map(originFraAvtrykk))];
@@ -104,6 +112,19 @@ check('… med fingeravtrykket i formen Android leser (AA:BB:…, store bokstave
 check('build.js publiserer .well-known/ (og bare den) av de skjulte navnene',
   /PUBLISERT_SKJULT\s*=\s*new Set\(\['\.well-known'\]\)/.test(les('build.js')));
 
+{
+  // KJØRT, ikke lest: bare den øverste .well-known/ kopieres, aldri en nestet.
+  const os = require('os');
+  const fra = fs.mkdtempSync(path.join(os.tmpdir(), 'wk-')), til = path.join(fra, 'dist');
+  const legg = (rel) => { fs.mkdirSync(path.dirname(path.join(fra, rel)), { recursive: true }); fs.writeFileSync(path.join(fra, rel), 'x'); };
+  ['.well-known/a.json', '.well-known/.skjult', 'vendor/.well-known/a.json', '.annet/a.json', 'vendor/b.js'].forEach(legg);
+  require('../build.js').copyDir(fra, til, true, til, new Set());
+  const ut = fs.readdirSync(til, { recursive: true }).map(String)
+    .filter((f) => fs.statSync(path.join(til, f)).isFile()).sort().join(' ');
+  fs.rmSync(fra, { recursive: true });
+  check('… og et bygg tar med den øverste, men aldri en nestet .well-known/', ut === '.well-known/a.json vendor/b.js', ut);
+}
+
 /* ---- 2. Auth-oppsettet ---- */
 (async () => {
   const auth = await import(pathToFileURL(path.join(ROOT, 'supabase', 'auth', 'config.mjs')).href);
@@ -113,6 +134,12 @@ check('build.js publiserer .well-known/ (og bare den) av de skjulte navnene',
     rp[0] === new URL(cfg.canonicalAppUrl).origin && rp.length === liste.length + 1
       && liste.every((o) => rp.indexOf(o) > -1),
     ønsket.webauthn_rp_origins);
+  // Uavhengig av hva lista i config.js tilfeldigvis er nå, også tom og med flere.
+  const B = 'android:apk-key-hash:' + 'B'.repeat(43), nett = new URL(cfg.canonicalAppUrl).origin;
+  for (const l of [[], [ABC_ORIGIN], [ABC_ORIGIN, B]]) {
+    check('… og med ' + l.length + ' nøkler i lista følger alle med',
+      auth.ønsket(l).webauthn_rp_origins === [nett, ...l].join(','), auth.ønsket(l).webauthn_rp_origins);
+  }
   check('RP-ID-en er fortsatt huskis.no (passkeyene er bundet til den)',
     ønsket.webauthn_rp_id === new URL(cfg.canonicalAppUrl).hostname, ønsket.webauthn_rp_id);
   /* Formen kreves FØR noe sendes til produksjon. */
@@ -141,6 +168,12 @@ check('build.js publiserer .well-known/ (og bare den) av de skjulte navnene',
   for (const m of ['info', 'create', 'get']) {
     check('broen har metoden ' + m, new RegExp('@PluginMethod\\s+public void ' + m + '\\(').test(plugin));
   }
+  /* Broen er for Huskis og ingen andre: RP-ID-en den krever, er den Auth bruker. */
+  const rpKrav = (kode(les('android/app/src/main/java/no/huskis/app/HuskisPasskeyRequest.java'))
+    .match(/RP_ID\s*=\s*"([^"]+)"/) || [])[1];
+  check('broen krever samme RP-ID som Auth-oppsettet', rpKrav === ønsket.webauthn_rp_id, String(rpKrav));
+  check('… og avviser andre før Credential Manager spørres',
+    /if \(!HuskisPasskeyRequest\.gjelderHuskis\(forespørsel\)\) \{\s*call\.reject\([^;]*"failed"\);\s*return null;/.test(plugin));
   /* Feilkodene er en kontrakt mellom Java og app.js: «cancelled» skal ikke gi
      noen feilmelding, «no_credential» skal si at enheten mangler en passkey. */
   check('broen melder avbrudd som «cancelled», og app.js tier om det',

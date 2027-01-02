@@ -66,7 +66,7 @@ function mal(fil) {
 export const KODE_LENGDE = 6;
 export const KODE_LEVETID_S = 600;
 
-export function ønsket() {
+export function ønsket(originer = appOriginer()) {
   const app = kanoniskAdresse();
   return {
     mailer_otp_length: KODE_LENGDE,
@@ -80,7 +80,7 @@ export function ønsket() {
     webauthn_rp_id: app.hostname,
     // Nettsiden først, så de godkjente app-nøklene. Supabase tar en
     // kommaseparert liste.
-    webauthn_rp_origins: [app.origin, ...appOriginer()].join(','),
+    webauthn_rp_origins: [app.origin, ...originer].join(','),
   };
 }
 
@@ -117,6 +117,20 @@ async function api(metode, body) {
   return tekst ? JSON.parse(tekst) : {};
 }
 
+/* Supabase kan svare med de GAMLE verdiene en stund etter at endringen er
+   lagret. Les derfor på nytt noen ganger før det regnes som en feil — en rød
+   jobb her stopper hele utrullingen. Returnerer det som fortsatt avviker. */
+export async function bekreft(mål, les, { forsøk = 8, pauseMs = 5000 } = {}) {
+  let igjen = [];
+  for (let i = 1; i <= forsøk; i++) {
+    igjen = avvik(mål, await les());
+    if (!igjen.length || i === forsøk) break;
+    console.log('Venter på at Supabase viser: ' + igjen.join(', '));
+    await new Promise((r) => setTimeout(r, pauseMs));
+  }
+  return igjen;
+}
+
 /* Bare feltene vi eier skrives ut — svaret fra API-et inneholder også
    SMTP-oppsettet, og det skal aldri havne i en logg. */
 function vis(o) {
@@ -139,8 +153,7 @@ async function hoved(modus) {
   console.log('Oppdaterer: ' + endres.join(', '));
   const patch = Object.fromEntries(endres.map((k) => [k, mål[k]]));
   await api('PATCH', patch);
-  const etter = await api('GET');
-  const igjen = avvik(mål, etter);
+  const igjen = await bekreft(mål, () => api('GET'));
   if (igjen.length) throw new Error('Supabase bekreftet ikke: ' + igjen.join(', '));
   console.log('Auth-oppsettet er oppdatert og bekreftet.');
 }

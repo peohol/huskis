@@ -354,6 +354,13 @@ check('android: manifestet ber om ACCESS_NETWORK_STATE (navigator.onLine er død
 
 /* Bakgrunnshentingen er en JobService. Bare systemets jobbplanlegger skal kunne
    starte den (BIND_JOB_SERVICE), og ingen annen app skal kunne nå den. */
+const hentekode = kode(les('android/app/src/main/java/no/huskis/app/ReminderFetchJob.java'));
+check('android: bakgrunnshentingen gjør det avgjørelsen (HuskisReminderSync.apply) sier',
+  /if \(utfall\.forget\) \{ HuskisBackground\.clear\(ctx\); return; \}\s*if \(utfall\.plan != null\) utfør\(ctx, storage, utfall\.plan\);/.test(hentekode));
+const utførKropp = (hentekode.match(/void utfør\([\s\S]*?\n {4}\}/) || [''])[0];
+check('android: … og planen blir til alarmer: nye lagres og armeres, gamle avlyses og glemmes',
+  [/if \(!plan\.schedule\.isEmpty\(\)\) \{/, /for \(JSONObject a : plan\.schedule\) \{\s*nye\.add\(/, /storage\.appendNotifications\(nye\)/, /\.schedule\(null, nye\)/, /for \(int id : plan\.cancel\) \{\s*avlys\(ctx, id\);\s*storage\.deleteNotification\(/]
+    .every((r) => r.test(utførKropp)), utførKropp.length + ' tegn');
 const hentejobb = (manifest.match(/<service\b[^>]*ReminderFetchJob[^>]*>/) || [''])[0];
 check('android: bakgrunnshentingen er erklært som en JobService bak BIND_JOB_SERVICE, ikke eksportert',
   /android:name="\.ReminderFetchJob"/.test(hentejobb)

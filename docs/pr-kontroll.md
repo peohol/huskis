@@ -217,8 +217,10 @@ en sperre, og hva som gjenstår, konsekvensen og hva du anbefaler.
   beslutning, nødvendig testing som krever et menneske (for eksempel en runde på
   eierens egen telefon), eller når eieren selv har bedt om å se PR-en først.
   Skriv i PR-en hva eieren skal ta stilling til eller teste. Skal UI vurderes,
-  gi lenken til Vercel-previewen for grenen; den bruker produksjonsdatabasen og
-  passer bare når ingen ny migrering trengs. Etiketten fjernes når eieren har
+  gi lenken til forhåndsvisningen, som bygges når etiketten settes og legges i
+  en kommentar i PR-en; etter nye endringer kjøres «Forhåndsvisning» på nytt for
+  hånd. Den bruker produksjonsdatabasen og passer bare når ingen ny migrering
+  trengs. Etiketten fjernes når eieren har
   svart, med lenke til svaret. Koordinatoren kan fjerne en etikett som er satt
   uten grunnlag, med begrunnelse i PR-en, men aldri en eieren har bedt om.
 - `do-not-merge` betyr at PR-en ikke skal slås sammen nå: oppdraget er utredning

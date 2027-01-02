@@ -160,6 +160,11 @@ for (const [tabell, felter] of Object.entries(kontrakt)) {
                      : [...felter].sort().join(', '));
 }
 
+// QR-forespørslene skrives bare av serveren, men en kolonne som mangler, stopper innloggingen.
+const qrNye = [...sql.matchAll(/alter table public\.login_requests add column if not exists (\w+)/g)].map((m) => m[1]);
+check('smoke-testen dekker kolonnene som er lagt til login_requests',
+  qrNye.length >= 2 && qrNye.every((k) => kolonneSeksjon.includes("'login_requests:" + k + "'")), qrNye.join(', '));
+
 /* ---- 4. RPC-er klienten kaller ---- */
 const rpcKlient = [...new Set([...app.matchAll(/\.rpc\('([a-z_]+)'/g)].map((m) => m[1]))].sort();
 check('fant RPC-kallene i app.js', rpcKlient.length >= 15, rpcKlient.length + ' RPC-er');

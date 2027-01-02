@@ -479,7 +479,16 @@ jobs:
             echo
             echo "Passkey-origin for \`androidPasskeyOrigins\` i config.js: \`$origin\`"
           } >> "$GITHUB_STEP_SUMMARY"
-          echo "✅ APK-en er signert med samme sertifikat som AAB-en. Passkey-origin: $origin"
+          # Originet er skrevet ut over, så det kan legges inn. Men en APK med
+          # en nøkkel config.js ikke kjenner, er en app uten passkeys — og det
+          # skal ses her, ikke på telefonen.
+          if ! ORIGIN="$origin" node --input-type=module -e '
+            const { appOriginer } = await import(process.cwd() + "/supabase/auth/config.mjs");
+            process.exit(appOriginer().includes(process.env.ORIGIN) ? 0 : 1);'; then
+            echo "::error::APK-ens passkey-origin ($origin) står ikke i androidPasskeyOrigins i config.js. Legg det inn der og i .well-known/assetlinks.json (docs/innlogging.md, «Passkeys i Android-appen»), og bygg på nytt."
+            exit 1
+          fi
+          echo "✅ APK-en er signert med samme sertifikat som AAB-en, og passkey-originet er godkjent i config.js: $origin"
 
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'workflow_dispatch'

@@ -440,15 +440,53 @@ check('deployjobben bruker ikke `vercel pull`',
 check('deployjobben lenker prosjektet via .vercel/project.json',
   !!relJobs.deploy && /\.vercel\/project\.json/.test(relJobs.deploy));
 
-/* ---- 5. Vercels egen git-deploy for main er av ---- */
-check('vercel.json slår av git-deploy for main',
-  vercel.git && vercel.git.deploymentEnabled
-    && vercel.git.deploymentEnabled.main === false,
-  JSON.stringify(vercel.git || null));
-check('vercel.json slår IKKE av deploy for andre grener (preview lever videre)',
-  !vercel.git || !vercel.git.deploymentEnabled
-    || Object.keys(vercel.git.deploymentEnabled).every((b) => b === 'main'),
-  Object.keys((vercel.git && vercel.git.deploymentEnabled) || {}).join(', '));
+/* ---- 5. Vercels egen git-deploy er av, for main OG for grener ---- */
+check('vercel.json slår av git-deploy for alle grener (produksjon bare via release, preview bare ved behov)',
+  !!vercel.git && vercel.git.deploymentEnabled === false, JSON.stringify(vercel.git || null));
+{
+  const tekst = fs.readFileSync(path.join(WF, 'preview.yml'), 'utf8');
+  const pv = utenKommentarer(tekst);
+  // Linjene som kjøres i et skall: resten av `run:`-linjen og alt som er rykket
+  // inn under den (en blokk, eller en fortsettelse YAML slår sammen med linjen).
+  const skallLinjer = (t) => {
+    const ut = [];
+    let blokk = -1;
+    for (const l of t.split(/\r?\n/)) {
+      const inn = l.search(/\S/);
+      if (blokk >= 0 && (inn < 0 || inn > blokk)) { ut.push(l); continue; }
+      blokk = -1;
+      const m = /^(\s*(?:-\s+)?)run:(.*)$/.exec(l);
+      if (m) { ut.push(m[2]); blokk = m[1].length; }
+    }
+    return ut;
+  };
+  const på = pv.slice(pv.indexOf('\non:'), pv.indexOf('\npermissions:'));
+  check('forhåndsvisning startes bare av en etikett eller for hånd, aldri av en push',
+    /pull_request:\s+types: \[labeled\]/.test(på) && /workflow_dispatch:/.test(på)
+      && !/synchronize|opened|\n {2}push:|pull_request_target/.test(på), på.trim());
+  check('… og bare av etiketten som ber om et menneske',
+    /github\.event\.label\.name == 'krever menneskelig godkjenning'/.test(pv)
+      && /krever menneskelig godkjenning/.test(fs.readFileSync(path.join(ROOT, 'docs/pr-kontroll.md'), 'utf8')));
+  const versjon = (t) => (t.match(/VERCEL_CLI_VERSION: '([^']+)'/) || [])[1];
+  check('… med samme låste Vercel CLI som produksjonsdeployen',
+    !!versjon(tekst) && versjon(tekst) === versjon(release), versjon(tekst) + ' / ' + versjon(release));
+  check('… aldri til produksjon, og bare for grener i dette repoet',
+    !/--prod|--target/.test(pv) && /"\$fra" != "\$REPO"/.test(pv));
+  check('(linjeleseren ser blokker, enkeltlinjer og fortsettelser, og stopper ved neste nøkkel)',
+    skallLinjer('      - run: |\n          a\n\n          b\n        env:\n          X: n\n      -   run: c\r\n            d\r\n          with: n')
+      .map((l) => l.trim()).filter((l) => l && l !== '|').join('') === 'abcd');
+  check('… uten at noe fra PR-en settes rett inn i et skall',
+    !skallLinjer(pv).some((l) => l.includes('${{')) && skallLinjer(pv).some((l) => l.includes('vercel deploy')));
+  check('… den bygger den eksakte versjonen av PR-en, ikke en gren som kan flytte seg',
+    /sha=\$\(jq -r \.head\.sha /.test(pv) && /ref: \$\{\{ steps\.pr\.outputs\.sha \}\}/.test(pv) && !/head\.ref|head_ref/.test(pv));
+  check('… med bare leserett til koden, og lov til å kommentere',
+    pv.slice(pv.indexOf('\npermissions:'), pv.indexOf('\nenv:')).trim().split(/\n\s*/).join(' ')
+      === 'permissions: contents: read pull-requests: write' && pv.split('permissions:').length === 2);
+  check('… og en annen etikett avbryter den ikke (gruppen gjelder jobben)',
+    !/^concurrency:/m.test(pv) && /^ {4}concurrency:\n {6}group: huskis-preview-/m.test(pv));
+  check('… og uten produksjonsmiljøet eller databasen',
+    !/environment:|SUPABASE/.test(pv));
+}
 
 /* ---- 6. Ingen snarveier i andre workflowfiler ---- */
 const andre = fs.readdirSync(WF)

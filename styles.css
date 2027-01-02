@@ -3289,6 +3289,10 @@ body.modal-open { overflow: hidden; }
   line-clamp: 4;
   overflow: hidden;
 }
+/* En beskjed der slutten er poenget (hvilken konto man ble logget inn på):
+   aldri kappet, og en lang adresse brekker der den må. */
+.toast.toast-full { border-radius: var(--radius); }
+.toast.toast-full .toast-msg { display: block; -webkit-line-clamp: none; line-clamp: none; overflow: visible; overflow-wrap: anywhere; }
 /* Kontekstuelt tips (docs/introduksjon.md): en hel setning, ikke en kvittering
    på tre ord — og den får litt mer bredde å brekke innenfor. Alt annet (flate,
    sveip-til-lukk, plassering) er som en vanlig toast: et tips skal aldri kreve
@@ -3450,15 +3454,14 @@ body.modal-open { overflow: hidden; }
    ville lagt seg oppå statusen (og over «Prøv igjen»). Da løftes statusen over
    dem — samme `:has()`-grep som banneret bruker mot toasten, og av samme grunn:
    hvem som havnet først i <body> avhenger av rekkefølgen de dukket opp i.
-   Løftene er avstemt mot MAKSHØYDENE på en 390 px skjerm: toasten er kappet
-   til fire linjer (≈108 px, se `.toast-msg`) og banneret er ≈149 px med
-   forklaringslinjen synlig. Uten linjetaket på toasten kunne et langt navn
-   skjøvet den opp over statusen. Står banneret OG en toast, ligger banneret
+   Over toasten løftes det etter den FAKTISKE høyden (`--toast-h`, målt i
+   showToast); banneret er avstemt mot makshøyden på en 390 px skjerm, ≈149 px
+   med forklaringslinjen synlig. Står banneret OG en toast, ligger banneret
    allerede løftet over toasten — statusen må derfor klare summen. */
 @media (max-width: 560px) {
-  body:has(.toast.show) .sync-status { transform: translateY(-128px); }
+  body:has(.toast.show) .sync-status { transform: translateY(calc(-1 * var(--toast-h, 108px) - 20px)); }
   body:has(.update-banner.show) .sync-status { transform: translateY(-165px); }
-  body:has(.toast.show):has(.update-banner.show) .sync-status { transform: translateY(-293px); }
+  body:has(.toast.show):has(.update-banner.show) .sync-status { transform: translateY(calc(-1 * var(--toast-h, 108px) - 185px)); }
 }
 /* TRAFIKKLYSET. Grønnfargen er --primary-dark, ikke --primary: pilleflaten er
    halvgjennomsiktig hvit over board-bakgrunnen, og den lyse --primary havner
@@ -3544,11 +3547,11 @@ body.modal-open { overflow: hidden; }
 .update-banner:has(.update-banner-note:not([hidden])) { border-radius: 22px; }
 .update-banner.show { opacity: 1; transform: translateY(0); }
 /* Står toasten samtidig, løftes banneret over den. Beskjedene er hele setninger
-   som brekker over flere linjer på smale skjermer — løftet er avstemt mot
-   toastens makshøyde (fire linjer, ≈108 px, se `.toast-msg`). `:has()` i stedet
+   som brekker over flere linjer på smale skjermer, så løftet følger toastens
+   faktiske høyde (`--toast-h`, målt i showToast). `:has()` i stedet
    for en søsken-selektor: hvem av de to som ble lagt i <body> først avhenger av
    rekkefølgen de dukket opp i. */
-body:has(.toast.show) .update-banner.show { transform: translateY(-128px); }
+body:has(.toast.show) .update-banner.show { transform: translateY(calc(-1 * var(--toast-h, 108px) - 20px)); }
 .update-banner-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 /* Vises kun når en reload IKKE er trygg ennå (usynkede endringer, drag, modal …). */
 .update-banner-note { font-size: var(--fs-sm); font-weight: 500; opacity: 0.82; }
@@ -3865,7 +3868,7 @@ body.tour-demo .trash-row button:not(.tour-live) { opacity: 0.35; }
 
 /* ============================================================
    FASE 2 — brukerkontoer og deling
-   Auth-skjerm (e-post/passord), del-modal, plasserings-modal,
+   Auth-skjerm, del-modal, plasserings-modal,
    invitasjons-innboks, delt/låst-merker. Gjenbruker tokens og
    flate-mønstre fra designsystemet over.
    ============================================================ */

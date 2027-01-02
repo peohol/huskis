@@ -75,6 +75,9 @@ tests/test-trash-race.sh
 # også når tilgangen forsvinner i samme øyeblikk som den merkes.
 tests/test-favorites-race.sh
 
+# Takene på innloggingskoder holder også når kallene kommer samtidig.
+tests/test-login-race.sh
+
 # Smoke-testen som produksjonsdeployen henger på (release.yml) må bevises her:
 # den skal være GRØNN mot et ferdig migrert skjema. Er den det ikke lokalt,
 # blokkerer den deployen i produksjon uten at noe faktisk er galt.

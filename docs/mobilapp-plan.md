@@ -2329,15 +2329,22 @@ manuelle steg — ikke som uavklart arbeid.
 
 **Krever at du gjør noe manuelt, i denne rekkefølgen:**
 
-- [ ] Opprett/verifiser Google Play Developer-konto.
-- [ ] Lag upload-nøkkelen og legg inn de fire GitHub-secretene («Slik lager du
+- [x] Lag upload-nøkkelen og legg inn de fire GitHub-secretene («Slik lager du
       upload-nøkkelen»).
-- [ ] Kjør «Android release-AAB» manuelt og last den ned.
+- [x] Kjør «Android release-AAB» manuelt. Den gir to artifacts:
+      `huskis-release-aab` for Play, og `huskis-release-apk` for installasjon
+      utenom Play. APK-en har den stabile signaturen passkeys i appen krever, og
+      jobben stopper hvis passkey-originet dens ikke står i config.js.
+- [ ] Opprett/verifiser Google Play Developer-konto.
 - [ ] Opprett appoppføring med butikkgrafikken: 512×512-ikonet, feature-
       grafikken og screenshots. Den grafikken lastes opp i Play Console og
       ligger IKKE i binæren — appikonet i AAB-en er allerede Huskis' eget.
 - [ ] Meld appen inn i Play App Signing ved første opplasting, og sett
-      repository-variabelen `ANDROID_UPLOAD_CERT_SHA256`.
+      repository-variabelen `ANDROID_UPLOAD_CERT_SHA256`. Play signerer appen på
+      nytt, så legg samtidig inn APP-SIGNING-nøkkelens origin i
+      `androidPasskeyOrigins` og fingeravtrykket i `.well-known/assetlinks.json`
+      (docs/innlogging.md, «Passkeys i Android-appen») — ellers har
+      Play-installasjonen ingen passkeys.
 - [ ] Fullfør privacy/Data Safety-opplysninger basert på faktisk databruk.
 - [ ] Gi reviewer/testspor fungerende testkonto der det kreves.
 - [ ] Test installasjon, oppgradering og rollback gjennom Play-sporet.

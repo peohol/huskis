@@ -15842,6 +15842,8 @@
        hverken vinduet eller en tidligere feil. */
     const eksplisitt = !!(opts && opts.explicit);
     if (!eksplisitt && Date.now() < notifNativeRetryAt) return;
+    // Bryteren er midt i et bytte, og `setNotifChannel` melder resultatet selv.
+    if (!opts && notifChBusy) return;
     /* BILLIG FØRST. Bryteren ligger i `localStorage`; er den av, er kanalen av
        uansett hva tillatelsen sier. Er den på, avgjør tillatelsen — men
        `androidChannel.state()` er en tur over pluginbroen
@@ -15852,15 +15854,16 @@
     const antatt = notifChannelWanted() ? 'on' : 'off';
     if (!eksplisitt && antatt === notifNativeMark &&
         Date.now() - notifNativeMarkAt < PUSH_RENEW_MS) return;
+    /* Hvem denne runden gjelder, lest FØR den venter på noe: identiteten og
+       viljen (`notifEpoch`), og rundens egen plass i køen (`runde`, under). */
+    const epoke = notifEpoch;
     let på = false;
     try { på = (await androidChannel.state()) === 'on'; } catch (e) { return; }
+    if (epoke !== notifEpoch) return;
     const merke = på ? 'on' : 'off';
     if (!eksplisitt && merke === notifNativeMark &&
         Date.now() - notifNativeMarkAt < PUSH_RENEW_MS) return;
     const d = clientDescriptor();
-    /* Hvem denne runden gjelder, lest FØR kallet: identiteten og viljen
-       (`notifEpoch`), og rundens egen plass i køen (`runde`). */
-    const epoke = notifEpoch;
     const runde = ++notifNativeSeq;
     notifNativeWant = runde;
     // Er runden fortsatt brukerens nyeste valg? Nei hvis kontoen eller valget
@@ -15961,11 +15964,17 @@
   function syncNativeFetch(on) {
     const bg = nativeBg();
     if (!bg) return Promise.resolve();
+    // Hvem runden gjelder, avgjøres FØR den venter på noe — også på plassen i køen.
+    const eier = authUser && authUser.id;
+    const epoke = notifEpoch;
+    const gjelder = () => epoke === notifEpoch && !!authUser && authUser.id === eier;
     const kjør = nativeFetchChain.then(async () => {
       if (!on || !authUser) { await nativeFetchStop(); return; }
+      if (!gjelder()) return;
       const st = (await bg.status()) || {};
+      if (!gjelder()) return;
       const mal = nativeAlarmTemplate();
-      const fersk = st.userId === authUser.id && st.configured &&
+      const fersk = st.userId === eier && st.configured &&
         Date.now() - (Number(st.issuedAt) || 0) < NATIVE_FETCH_RENEW_MS;
       if (fersk) {
         // Språket byttet: teksten jobben skriver må følge med.
@@ -15977,13 +15986,11 @@
       const cfg = window.SUPABASE_CONFIG || {};
       if (!client || !cfg.url || !cfg.anonKey) return;
       const d = clientDescriptor();
-      const eier = authUser.id;
-      const epoke = notifEpoch;
       const { data, error } = await client.rpc('native_fetch_key',
         { p_device_id: d.deviceId, p_origin: d.origin });
+      // Byttet kontoen eller valget mens vi ventet, gjelder svaret ingen.
+      if (!gjelder()) return;
       if (error || !data || !data.key) { nativeFetchRetryAt = Date.now() + NOTIF_RETRY_MS; return; }
-      // Byttet kontoen eller valget mens vi ventet, gjelder nøkkelen ingen.
-      if (epoke !== notifEpoch || !authUser || authUser.id !== eier) return;
       nativeFetchRetryAt = 0;
       remindLoad();
       const ventende = remindOwner === eier ? nativeFetchPendingMap() : {};
@@ -16382,6 +16389,7 @@
   }
   function flushNotifPendingTarget() {
     flushAiConsent();
+    flushQrWelcome();
     flushLoginApproval();
     if (!notifPendingTarget || !authUser || !lastMy) return;
     const t = notifPendingTarget;
@@ -26859,7 +26867,7 @@
   /* ============================================================
      SANNTIDS-SYNK (Supabase Auth + relasjonelle tabeller)
      ------------------------------------------------------------
-     Brukeren logger inn med e-post/passord. Data ligger relasjonelt
+     Brukeren logger inn med en konto. Data ligger relasjonelt
      (universes/groups/cards/items + memberships) med RLS og server-
      side felt-nivå LWW. Synk-motoren (get_my_doc → 3-veis fletting →
      rad-CRUD) og delings-maskineriet ligger lenger ned; her defineres
@@ -27303,8 +27311,12 @@
       t.setAttribute('aria-live', 'polite');
       document.body.appendChild(t);
       attachToastSwipe(t);
+      // Lagringsstatusen og banneret løftes over den, så høy den faktisk er.
+      const høyde = () => document.documentElement.style.setProperty('--toast-h', t.offsetHeight + 'px');
+      if (typeof ResizeObserver === 'function') new ResizeObserver(høyde).observe(t, { box: 'border-box' });
     }
     t.classList.toggle('toast-tip', !!opts.tip); // elementet gjenbrukes
+    t.classList.toggle('toast-full', !!opts.full);
     resetToastTransform(t);
     t.innerHTML = '';
     const span = document.createElement('span');
@@ -28837,7 +28849,7 @@
   /* ============================================================
      BRUKERKONTOER OG DELING (klient)
      ------------------------------------------------------------
-     Brukeren logger inn med Supabase Auth (e-post/passord). Data
+     Brukeren logger inn med Supabase Auth (uten passord). Data
      ligger relasjonelt (universes/groups/cards/items + memberships)
      med RLS og server-side felt-nivå LWW. Synk-motor: get_my_doc()
      (pull) → 3-veis fletting mot en base-snapshot → rad-CRUD (push);
@@ -29059,9 +29071,24 @@
     }
     if (code) authCode.focus();
   }
+  /* En knapp som slås av, mister fokus til siden. Ble ikke fokus flyttet til noe
+     bedre imens, får knappen det tilbake, så tastaturet og skjermleseren er der
+     brukeren var. */
+  function authButtonBack(btn) {
+    btn.disabled = false;
+    if (document.activeElement === document.body && btn.offsetParent) btn.focus({ preventScroll: true });
+  }
   function authMsg(text, ok) {
     authMsgEl.textContent = text || '';
     authMsgEl.classList.toggle('ok', !!ok);
+    authCode.removeAttribute('aria-invalid');
+  }
+  // Koden er feil eller mangler: feltet sier det selv, og er klart for et nytt forsøk.
+  function authCodeError(text) {
+    authMsg(text);
+    authCode.setAttribute('aria-invalid', 'true');
+    authCode.focus();
+    authCode.select();   // det neste som skrives, erstatter den gale koden
   }
 
   /* ---------------- Betrodd app-URL for auth-redirects ----------------
@@ -29142,6 +29169,12 @@
   function friendlyAuthError(err) {
     const msg = (err && err.message) || String(err || tr('error.generic'));
     const code = (err && err.code) || '';
+    const names = [err && err.name, err && err.cause && err.cause.name];
+    if (names.indexOf('AuthRetryableFetchError') > -1 || /failed to fetch|networkerror|load failed/i.test(msg)) return tr('error.noContact');
+    // Nettleserens egne WebAuthn-feil, slik Supabase-klienten pakker dem inn.
+    if (code === 'ERROR_AUTHENTICATOR_PREVIOUSLY_REGISTERED' || names.indexOf('InvalidStateError') > -1) return tr('error.passkeyExists');
+    if (names.indexOf('NotSupportedError') > -1 || names.indexOf('SecurityError') > -1) return tr('error.passkeyUnsupported');
+    if (/^ERROR_/.test(code)) return tr('error.passkeyFailed');
     if (/signups? not allowed|user not found/i.test(msg) || code === 'otp_disabled' || code === 'user_not_found') return tr('error.noAccount');
     if (/token has expired|otp.*(expired|invalid)|invalid.*(otp|token)/i.test(msg) || code === 'otp_expired') return tr('error.badCode');
     if (/already registered|already exists|user already/i.test(msg)) return tr('error.emailTaken');
@@ -29153,6 +29186,8 @@
     if (/passkey|webauthn|credential/i.test(code + ' ' + msg)) {
       return /not.?found|unknown/i.test(code + ' ' + msg) ? tr('error.passkeyUnknown') : tr('error.passkeyFailed');
     }
+    // Takene på åpne QR-koder kan være fylt av andre: ikke si at brukeren gjorde noe.
+    if (code === '53400') return tr('error.loginBusy');
     if (/rate limit|too many|only request this after/i.test(msg)) return tr('error.rateLimited');
     return msg;
   }
@@ -29186,16 +29221,17 @@
     authMsg('');
     if (authModeCur === 'code') {
       const token = authCode.value.replace(/\D/g, '');
-      if (!token) { authMsg(tr('auth.codeMissing')); return; }
+      if (!token) { authCodeError(tr('auth.codeMissing')); return; }
       authSubmit.disabled = true;
       try {
         const { error } = await client.auth.verifyOtp({ email: authCodeFor.email, token, type: 'email' });
         if (error) throw error;
         // onAuthStateChange starter appen.
       } catch (e) {
-        authMsg(friendlyAuthError(e));
+        const text = friendlyAuthError(e);
+        if (text === tr('error.badCode')) authCodeError(text); else authMsg(text);
       } finally {
-        authSubmit.disabled = false;
+        authButtonBack(authSubmit);
       }
       return;
     }
@@ -29223,7 +29259,7 @@
       }
       authMsg(friendly);
     } finally {
-      authSubmit.disabled = false;
+      authButtonBack(authSubmit);
     }
   });
 
@@ -29288,7 +29324,7 @@
     } catch (e) {
       if (!passkeyCancelled(e)) authMsg(friendlyAuthError(e));
     } finally {
-      authPasskeyBtn.disabled = false;
+      authButtonBack(authPasskeyBtn);
     }
   });
 
@@ -29301,8 +29337,21 @@
      Uten hemmeligheten er koden verdiløs: den som ser QR-koden kan godkjenne
      den, men ikke bruke den. Se docs/innlogging.md. */
   const QR_POLL_MS = 2000;
+  // Serveren avgjør når koden er utløpt (3 min, og 2 til når den er godkjent).
+  // Får vi ikke kontakt, gir skjermen opp selv når koden sikkert er død.
+  const QR_GIVE_UP_MS = 5 * 60 * 1000;
   const LOGIN_CODE_RE = /^[A-HJ-NP-Z2-9]{8}$/;
-  let qrLogin = null;   // { secret, code, timer } for runden som vises nå
+  let qrLogin = null;   // { secret, code, timer, started } for runden som vises nå
+  /* Innloggingen i denne fanen kom fra en QR-kode, og kvitteringen er ikke vist
+     ennå (flushQrWelcome). Settes FØR innloggingen og ligger i sessionStorage:
+     har kontoen et annet språk, laster siden på nytt før kvitteringen rekker fram. */
+  const QR_WELCOME_KEY = 'hk-qr-welcome';
+  let qrWelcome = false;
+  try { qrWelcome = !!sessionStorage.getItem(QR_WELCOME_KEY); } catch (e) { /* ignorer */ }
+  function setQrWelcome(on) {
+    qrWelcome = on;
+    try { on ? sessionStorage.setItem(QR_WELCOME_KEY, '1') : sessionStorage.removeItem(QR_WELCOME_KEY); } catch (e) { /* ignorer */ }
+  }
   function normLoginCode(s) { return String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); }
   function formatLoginCode(code) { return code.slice(0, 4) + '-' + code.slice(4); }
   function loginApproveUrl(code) { return authRedirectUrl() + '?login=' + code; }
@@ -29346,11 +29395,12 @@
     authQrCode.innerHTML = '';
     authQrText.textContent = '';
     qrMsg('');
+    document.getElementById('auth-qr-heading').focus();   // skjemaet med fokus ble nettopp skjult
     const client = acli();
     if (!client) { qrDead(tr('auth.unavailable')); return; }
     const secretBytes = new Uint8Array(32);
     crypto.getRandomValues(secretBytes);
-    const run = qrLogin = { secret: hex(secretBytes), code: null, timer: null };
+    const run = qrLogin = { secret: hex(secretBytes), code: null, timer: null, started: Date.now() };
     try {
       const hash = hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(run.secret)));
       const device = [clientBrowser(), clientPlatform()].filter(Boolean).join(' · ');
@@ -29375,7 +29425,9 @@
       } catch (e) { /* nettet — spør igjen */ }
       if (qrLogin !== run) return;
       if (status === 'approved') { finishQrLogin(run); return; }
-      if (status && status !== 'pending') { stopQrLogin(); qrDead(tr('auth.qrExpired')); return; }
+      if ((status && status !== 'pending') || Date.now() - run.started > QR_GIVE_UP_MS) {
+        stopQrLogin(); qrDead(tr('auth.qrExpired')); return;
+      }
       pollQrLogin(run);
     }, QR_POLL_MS);
   }
@@ -29385,17 +29437,28 @@
       const client = acli();
       const { data, error } = await client.functions.invoke('login-qr', { body: { code: run.code, secret: run.secret } });
       if (error || !data || !data.token_hash) throw error || new Error('no token');
+      if (qrLogin !== run) return;   // brukeren gikk tilbake: ikke logg inn likevel
+      setQrWelcome(true);
       const res = await client.auth.verifyOtp({ token_hash: data.token_hash, type: data.type || 'magiclink' });
       if (res.error) throw res.error;
       // onAuthStateChange starter appen.
     } catch (e) {
+      setQrWelcome(false);
       if (qrLogin === run) { stopQrLogin(); qrDead(tr('auth.qrFailed')); }
     }
+  }
+  /* HVEM som godkjente, er ikke synlig på denne skjermen: den som så koden, kan
+     ha godkjent den med SIN konto. Derfor sier appen hvilken konto det ble, og
+     meldingen blir stående til den er lest. */
+  function flushQrWelcome() {
+    if (!qrWelcome || !authUser || !lastMy) return;
+    showToast(tr('auth.qrWelcome', { email: authUser.email }), { label: tr('common.ok'), fn: hideToast }, { tip: true, sticky: true, full: true });
+    setQrWelcome(false);
   }
   authQrBtn && authQrBtn.addEventListener('click', startQrLogin);
   authQrRenew && authQrRenew.addEventListener('click', startQrLogin);
   const authQrBack = document.getElementById('auth-qr-back');
-  authQrBack && authQrBack.addEventListener('click', () => setAuthMode('login'));
+  authQrBack && authQrBack.addEventListener('click', () => { setAuthMode('login'); authQrBtn.focus(); });
 
   /* ---- Godkjenne en innlogging på en annen enhet ----
      To veier inn til det samme: QR-koden er en lenke til `?login=<kode>`, og

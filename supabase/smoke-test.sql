@@ -105,6 +105,9 @@ begin
     'cards:responsible', 'cards:start_at', 'cards:due_at', 'cards:lock_times',
     'cards:ts', 'cards:org', 'cards:pos', 'cards:pos_ts', 'cards:pos_org',
 
+    -- Skrives bare av login_request_start; mangler den, feiler QR-innloggingen.
+    'login_requests:sender', 'login_requests:sender_net',
+
     'items:id', 'items:owner_id', 'items:card_id', 'items:text',
     'items:trashed', 'items:done', 'items:collapsed',
     'items:cat_id', 'items:is_cat', 'items:lock_times',
@@ -1194,6 +1197,7 @@ begin
   else
     for j in select * from (values
       ('huskis-push-tick',   '* * * * *',  'select public.push_tick()'),
+      ('huskis-login-cleanup', '* * * * *', 'select public.login_request_cleanup()'),
       ('huskis-trash-purge', '* * * * *',  'select public.purge_expired_trash()'),
       ('huskis-mcp-cleanup', '17 * * * *', 'select public.mcp_cleanup()')
     ) as v(navn, plan, kommando) loop

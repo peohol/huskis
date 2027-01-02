@@ -146,6 +146,92 @@ select public.login_request_start(:'hash', 'x') ->> 'code' as kode3 \gset
 reset role;
 select public.t_check('gamle forespørsler ryddes bort ved neste start',
   not exists (select 1 from public.login_requests where code = :'kode2'));
+-- Ett tak per avsender, så én ikke kan fylle det felles taket for alle.
+create or replace function public.t_start_fra(ip text, n integer) returns integer language plpgsql as $$
+declare i integer;
+begin
+  perform set_config('request.headers', case when ip is null then '' else jsonb_build_object('cf-connecting-ip', ip, 'x-forwarded-for', gen_random_uuid())::text end, true);
+  for i in 1..n loop
+    begin perform public.login_request_start(repeat('a', 64), 'x'); exception when configuration_limit_exceeded then return i - 1; end;
+  end loop;
+  return n;
+end $$;
+begin;
+select public.t_check('én adresse får høyst 20 åpne koder', public.t_start_fra('203.0.113.9', 25) = 20);
+select public.t_check('… en annen adresse er upåvirket', public.t_start_fra('203.0.113.10', 3) = 3);
+select public.t_check('IPv6 telles per /64-nett', public.t_start_fra('2001:db8:0:1::1', 15) = 15
+  and public.t_start_fra('2001:db8:0:1:ffff::2', 15) = 5 and public.t_start_fra('2001:db8:0:2::1', 1) = 1);
+select public.t_check('IPv4 skrevet som IPv6 telles som den samme adressen, ikke som ett nett',
+  public.t_start_fra('::ffff:203.0.113.9', 1) = 0 and public.t_start_fra('::ffff:203.0.113.10', 18) = 17 and public.t_start_fra('::ffff:203.0.113.11', 1) = 1);
+select public.t_check('ett IPv6-nett (/48) får til sammen 200',
+  (select sum(public.t_start_fra('2001:db8:5:' || to_hex(i) || '::1', 5)) from generate_series(1, 60) i) = 200);
+select public.t_check('uten kjent avsender gjelder bare taket for ukjente',
+  public.t_start_fra(null, 25) = 25 and public.t_start_fra('tull', 25) = 25);
+select public.t_check('adressen lagres aldri i klartekst',
+  not exists (select 1 from public.login_requests r where r::text ~ '203\.0\.113|2001:db8'));
+rollback;
+-- Takene for de andre kan ikke brukes til å stenge ute noen.
+begin;
+insert into public.login_requests (code, secret_hash, expires_at, sender, sender_net)
+select translate(lpad(upper(to_hex(i)), 8, '0'), '01', 'XY'), repeat('b', 64), now() + interval '2 minutes', 's' || i % 250, 'n' || i % 25
+  from generate_series(1, 5000) i;
+select public.t_check('5000 åpne koder fra 250 andre adresser stenger ikke ute en ny', public.t_start_fra('203.0.113.9', 3) = 3);
+select public.t_check('… og heller ikke en ukjent avsender', public.t_start_fra(null, 3) = 3);
+insert into public.login_requests (code, secret_hash, expires_at)
+select translate(lpad(upper(to_hex(i + 100000)), 8, '0'), '01', 'XY'), repeat('b', 64), now() + interval '2 minutes' from generate_series(1, 1000) i;
+select public.t_check('når de ukjente har brukt opp taket sitt, er de stengt', public.t_start_fra(null, 1) = 0);
+select public.t_check('… men ikke de kjente', public.t_start_fra('203.0.113.10', 1) = 1);
+rollback;
+begin;
+insert into public.login_requests (code, secret_hash, expires_at, sender, sender_net)
+select translate(lpad(upper(to_hex(i)), 8, '0'), '01', 'XY'), repeat('b', 64), now() + interval '2 minutes', 's' || i, 'n' || i
+  from generate_series(1, 19999 - (select count(*)::int from public.login_requests where expires_at > now())) i;
+select public.t_check('tabellen har et vern: den siste plassen kan brukes, og så er det stopp',
+  public.t_start_fra('203.0.113.9', 2) = 1);
+rollback;
+-- Én konto som starter og godkjenner i løkke, kommer ikke rundt takene.
+begin;
+select set_config('request.jwt.claim.sub', (select id::text from auth.users order by id limit 1), true);
+do $$
+declare n integer := 0; k text;
+begin
+  for i in 1..30 loop
+    k := null;
+    perform set_config('request.headers', '{"cf-connecting-ip":"203.0.113.9"}', true);
+    k := public.login_request_start(repeat('c', 64), 'x') ->> 'code';
+    begin
+      if public.login_request_approve(k) then n := n + 1; end if;
+      -- En innløst kode teller også til den er utløpt.
+      if n = 5 then update public.login_requests set claimed_at = now() where code = k; end if;
+    exception when configuration_limit_exceeded then exit; end;
+  end loop;
+  perform public.t_check('en konto kan ha høyst 20 godkjente koder samtidig', n = 20);
+  perform public.t_check('… en ugyldig kode er fortsatt bare ugyldig', not public.login_request_approve('ABCDEFGH'));
+  -- Radene står en stund etter utløp; da teller de ikke lenger.
+  update public.login_requests set expires_at = now() - interval '1 second'
+   where code = (select code from public.login_requests where approved_by = auth.uid() limit 1);
+  perform public.t_check('… og en utløpt kode gir plass til en ny', public.login_request_approve(k));
+  perform public.login_request_start(repeat('c', 64), 'x');
+end $$;
+select set_config('request.jwt.claim.sub', (select id::text from auth.users order by id desc limit 1), true);
+select public.t_check('… en annen konto er upåvirket', public.login_request_approve(
+  (select code from public.login_requests where secret_hash = repeat('c', 64) and approved_by is null limit 1)));
+rollback;
+-- Avsenderen står aldri sammen med en konto, og ikke lenger enn koden lever.
+begin;
+select public.t_start_fra('203.0.113.9', 2);
+update public.login_requests set expires_at = now() - interval '1 second'
+ where code = (select code from public.login_requests where sender is not null limit 1);
+select public.login_request_cleanup();
+select public.t_check('avsenderen glemmes når koden er utløpt, men raden står', (select count(*) filter (where sender is not null) = 1
+  and count(*) filter (where sender_net is not null) = 1 and count(*) = 2 from public.login_requests where secret_hash = repeat('a', 64)));
+select set_config('request.jwt.claim.sub', (select id::text from auth.users limit 1), true);
+select public.t_check('en kode med kjent avsender godkjennes', public.login_request_approve(
+  (select code from public.login_requests where sender is not null)));
+select public.t_check('… og da glemmes avsenderen',
+  not exists (select 1 from public.login_requests where sender is not null or sender_net is not null));
+rollback;
+drop function public.t_start_fra(text, integer);
 insert into public.login_requests (code, secret_hash, expires_at)
 select c, :'hash', now() + interval '1 minute' from (
   select string_agg(substr('ABCDEFGHJKLMNPQRSTUVWXYZ23456789', 1 + ((g / (32 ^ k)::bigint) % 32)::int, 1), '' order by k) c

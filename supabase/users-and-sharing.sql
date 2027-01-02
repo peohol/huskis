@@ -7318,7 +7318,7 @@ declare
   now_ms bigint := (extract(epoch from now()) * 1000)::bigint;
   -- Bare IANA-navn (Område/By): «GMT+02:00» og lignende er gyldige for
   -- Postgres, men med motsatt fortegn (POSIX) — da gjelder heller planens sone.
-  sone   text := case when p_tz ~ '^[A-Za-z]+(/[A-Za-z0-9_+-]+)+$' and public.tz_valid(p_tz)
+  sone   text := case when p_tz ~ '^([A-Za-z]+(/[A-Za-z0-9_+-]+)+|UTC|GMT)$' and public.tz_valid(p_tz)
                       then p_tz end;
   rad    public.native_notif_devices;
   lever  boolean;
@@ -7400,6 +7400,11 @@ create table if not exists public.login_requests (
   approved_at timestamptz,
   claimed_at  timestamptz
 );
+-- Hvem som spurte (sha256 av adressen, og av IPv6-nettet rundt), bare til
+-- takene. En hash av en IPv4-adresse kan prøves fram, så den står aldri sammen
+-- med en konto og aldri lenger enn koden lever (login_request_approve/_cleanup).
+alter table public.login_requests add column if not exists sender text;
+alter table public.login_requests add column if not exists sender_net text;
 create index if not exists login_requests_expires on public.login_requests (expires_at);
 alter table public.login_requests enable row level security;
 revoke all on public.login_requests from public, anon, authenticated;
@@ -7411,10 +7416,55 @@ create or replace function public.login_request_ttl()
 returns interval language sql immutable as $$ select interval '3 minutes' $$;
 create or replace function public.login_request_claim_ttl()
 returns interval language sql immutable as $$ select interval '2 minutes' $$;
-/* Taket på åpne koder i hele prosjektet. Startkallet er åpent for anon, så
-   uten et tak kunne hvem som helst fylt tabellen. */
+/* Takene på åpne koder. Startkallet er åpent for anon, så uten tak kunne hvem
+   som helst fylt tabellen. Takene gjelder hver avsender for seg, og det ene som
+   er felles for kjente avsendere, er et vern for tabellen som er for høyt til at
+   ett nett når det: ellers kunne én stengt alle andre ute. Avsendere vi ikke
+   kjenner, deler ett tak. */
 create or replace function public.login_request_max_open()
 returns integer language sql immutable as $$ select 1000 $$;
+create or replace function public.login_request_max_rows()
+returns integer language sql immutable as $$ select 20000 $$;
+create or replace function public.login_request_max_open_net()
+returns integer language sql immutable as $$ select 200 $$;
+create or replace function public.login_request_max_open_sender()
+returns integer language sql immutable as $$ select 20 $$;
+-- Godkjente koder (også innløste) teller for kontoen som godkjente: de har ingen
+-- avsender lenger, og uten dette kunne én konto fylt tabellen på egen hånd.
+create or replace function public.login_request_max_approved()
+returns integer language sql immutable as $$ select 20 $$;
+/* Avsenderen slik kanten foran databasen ser den (`cf-connecting-ip`, som
+   kalleren ikke kan sette selv; `x-forwarded-for` kan det). IPv6 telles som
+   et nett: én abonnent har gjerne et helt /64 og kan ha et /48. null = ukjent. */
+create or replace function public.login_request_sender(p_v6_bits integer)
+returns text language plpgsql stable set search_path = public as $$
+declare ip inet;
+begin
+  ip := (nullif(current_setting('request.headers', true), '')::jsonb ->> 'cf-connecting-ip')::inet;
+  -- IPv4 skrevet som IPv6 er fortsatt én IPv4-adresse, ikke et felles nett.
+  if ip << '::ffff:0:0/96' then ip := '0.0.0.0'::inet + (ip - '::ffff:0:0'::inet); end if;
+  if family(ip) = 6 then ip := network(set_masklen(ip, p_v6_bits)); end if;
+  return encode(sha256(convert_to(ip::text, 'UTF8')), 'hex');
+exception when others then return null;
+end;
+$$;
+
+/* Rydder etter utløpte koder: avsenderen med en gang, raden etter en time (den
+   nye enheten skal rekke å få svaret «utløpt»). */
+create or replace function public.login_request_cleanup()
+returns void language sql security definer set search_path = public as $$
+  delete from public.login_requests where expires_at < now() - interval '1 hour';
+  update public.login_requests set sender = null, sender_net = null
+   where expires_at <= now() and (sender is not null or sender_net is not null);
+$$;
+do $$
+begin
+  if exists (select 1 from pg_extension where extname = 'pg_cron') then
+    perform cron.schedule('huskis-login-cleanup', '* * * * *', 'select public.login_request_cleanup()');
+  end if;
+exception when others then
+  raise warning 'kjøreplanen: fikk ikke lagt inn huskis-login-cleanup: %', sqlerrm;
+end $$;
 
 /* Brukeren kan skrive koden med bindestrek, mellomrom og små bokstaver. */
 create or replace function public.login_code_norm(p_code text)
@@ -7459,13 +7509,25 @@ declare
   kode text;
   utl  timestamptz := now() + public.login_request_ttl();
   enh  text := public.login_device_norm(p_device);
+  avs  text := public.login_request_sender(64);
+  nett text := public.login_request_sender(48);
+  alle integer; ukjente integer; mine integer; nettets integer;
 begin
   if p_secret_hash is null or p_secret_hash !~ '^[0-9a-f]{64}$' then
     raise exception 'ugyldig forespørsel' using errcode = '22023';
   end if;
-  delete from public.login_requests where expires_at < now() - interval '1 hour';
-  if (select count(*) from public.login_requests where expires_at > now())
-     >= public.login_request_max_open() then
+  -- Samtidige forespørsler fra samme nett står i kø, ellers teller ingen de andre.
+  perform pg_advisory_xact_lock(hashtextextended('login_start:' || coalesce(nett, ''), 0));
+  perform public.login_request_cleanup();
+  -- En godkjent kode har ingen avsender lenger, men er ikke en ukjent avsender.
+  select count(*), count(*) filter (where sender is null and approved_by is null),
+         count(*) filter (where sender = avs), count(*) filter (where sender_net = nett)
+    into alle, ukjente, mine, nettets
+    from public.login_requests where expires_at > now();
+  if alle >= public.login_request_max_rows()
+     or (avs is null and ukjente >= public.login_request_max_open())
+     or mine >= public.login_request_max_open_sender()
+     or nettets >= public.login_request_max_open_net() then
     raise exception 'for mange innloggingsforespørsler akkurat nå' using errcode = '53400';
   end if;
   loop
@@ -7475,8 +7537,8 @@ begin
       kode := kode || substr(abc, 1 + (get_byte(b, i) & 31), 1);
     end loop;
     begin
-      insert into public.login_requests (code, secret_hash, device, expires_at)
-      values (kode, p_secret_hash, enh, utl);
+      insert into public.login_requests (code, secret_hash, device, expires_at, sender, sender_net)
+      values (kode, p_secret_hash, enh, utl, avs, nett);
       exit;
     exception when unique_violation then
       null; -- en av 10^12: trekk en ny
@@ -7531,12 +7593,19 @@ declare
   uid uuid := auth.uid();
 begin
   if uid is null then raise exception 'ikke innlogget' using errcode = '42501'; end if;
+  -- Samtidige godkjenninger fra samme konto står i kø, ellers teller ingen de andre.
+  perform pg_advisory_xact_lock(hashtextextended('login_approve:' || uid::text, 0));
   update public.login_requests
-     set approved_by = uid, approved_at = now(),
+     set approved_by = uid, approved_at = now(), sender = null, sender_net = null,
          expires_at = now() + public.login_request_claim_ttl()
    where code = public.login_code_norm(p_code)
      and approved_by is null and claimed_at is null and expires_at > now();
-  return found;
+  if not found then return false; end if;
+  if (select count(*) from public.login_requests where approved_by = uid and expires_at > now())
+     > public.login_request_max_approved() then
+    raise exception 'for mange innloggingsforespørsler akkurat nå' using errcode = '53400';
+  end if;
+  return true;
 end;
 $$;
 
@@ -11239,6 +11308,12 @@ end $$;
 revoke all on function public.login_request_ttl() from public, anon, authenticated;
 revoke all on function public.login_request_claim_ttl() from public, anon, authenticated;
 revoke all on function public.login_request_max_open() from public, anon, authenticated;
+revoke all on function public.login_request_max_open_sender() from public, anon, authenticated;
+revoke all on function public.login_request_max_open_net() from public, anon, authenticated;
+revoke all on function public.login_request_max_approved() from public, anon, authenticated;
+revoke all on function public.login_request_max_rows() from public, anon, authenticated;
+revoke all on function public.login_request_cleanup() from public, anon, authenticated;
+revoke all on function public.login_request_sender(integer) from public, anon, authenticated;
 revoke all on function public.login_code_norm(text) from public, anon, authenticated;
 revoke all on function public.login_secret_hash(text) from public, anon, authenticated;
 revoke all on function public.native_fetch_off() from public, anon, authenticated;
