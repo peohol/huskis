@@ -318,9 +318,7 @@ normale — står Smetts egen 0,5.
 Ligger taket under FREMOVER-terskelen, er 20 % uoppnåelig også første vei: en
 sammenfoldet kategori kom ikke forbi en kategori med et par punkter i, og kunne
 ikke legges øverst. Da byttes det når PEKEREN når naboens midte — nøyaktig det
-slippet avgjøres av (`insertByPoint`), så hullet står der raden lander. Midten av
-det løftede objektet duger ikke: i idévinduet ligger det et godt stykke unna
-pekeren. Byttet skjer litt før (`DND_MIDT_IVER`, 0,3 av det løftedes
+slippet avgjøres av (`insertByPoint`), så hullet står der raden lander. Byttet skjer litt før (`DND_MIDT_IVER`, 0,3 av det løftedes
 høyde), så en kategori ført nøyaktig tilbake til plassen sin havner der. Det
 trengs ingen lås: byttet flytter naboen en hel hullhøyde bort, som er mer enn
 iveren begge veier til sammen. To kategorier byttes ALLTID slik, også når naboen
@@ -416,18 +414,32 @@ står stille, så svaret regnes om når de har lagt seg, inntil to ganger
 (`dndKategoriskifteVedRo`) — og aldri igjen for samme punkt, ellers kunne to like
 gyldige plasser byttet på. Vaktes av `dnd-preview-category`.
 
-**Det man så, er det man får.** Ved `pointerup` sorterer dnd-kit én gang til og
-kan flytte hullet. Plassen hullet viste noteres derfor i fangstfasen, før dnd-kit
-ser hendelsen (`dndVist`), og `dndSettleAtRelease` bruker den når fingeren ikke
-har flyttet seg siden. Står hullet i en annen container enn den fingeren er i,
-gjelder fingeren.
+**Det man så, er det man får.** Gjelder rader, kategorier og kort på flatene uten
+kantregler. Ved `pointerup` sorterer dnd-kit én gang til og kan flytte hullet. Plassen hullet viste noteres derfor i fangstfasen, før dnd-kit
+ser hendelsen (`dndVist`), og slippet bruker den når fingeren ikke har flyttet seg siden
+(`dndSettleAtRelease`, for kort `dndSettleCardAtRelease`). Står hullet i en annen
+container enn den fingeren er i, gjelder fingeren.
+
+**Løftet skal ikke flytte innholdet.** Idévinduet er sentrert og ble lavere da den
+løftede kategorien foldet seg sammen, så alt gled vekk under pekeren. Høyden
+holdes derfor gjennom draget (`holdIdeasHeight`).
+
+**Opplesningen følger hullet**, ikke treffet (`dndSpeakSelf`): er treffet en
+beholder, sier biblioteket «sist», mens raden lander der pekeren er.
 
 **Rulling er en bevegelse.** Ruller siden under en finger som står stille, kommer
 ingen `dragmove`, så `scroll` ber selv om en ny politikkrunde: hullet følger inn i
 kategoriene som glir forbi, og modusen «ny liste» skrus av når en liste kommer inn
 under fingeren. Ankerets egen scroll teller ikke (`dndInnholdTopp`). Til svaret har
-falt til ro (`dndRuller`), gjelder plassen hullet viser også når et mellomrom
-mellom to kategorier glir forbi. Går den siste bevegelsen inn i en liste, skrur
+falt til ro (`dndRuller`), gjelder plassen hullet viser i hele lista fingeren er i,
+også når neste kategori eller et mellomrom glir inn under den. Tre ting skrur
+rullingen ALDRI på, i noen av flatene: ny liste/nytt område, søppelkassen og
+arkivet. Glir de inn under en finger som venter nederst, blir raden der hullet står
+til fingeren selv flytter seg (`dndVenterPåRulling`). Lå kassen der fingeren er også
+før rullingen, gikk fingeren dit selv (`dndSikterPåKasse`). Da må ikke draget selv
+rulle siden: et hull som lukker seg, gir tilbake hele plassen sin, også
+skillemargene (`holeSepPx`), ellers klemmes scrollen nederst på siden. Et fingerskjelv er ikke en flytting, hverken her eller når
+hullet venter på ro (`dndNær`). Går den siste bevegelsen inn i en liste, skrur
 etterslepsrunden modusen av på samme vis. Den veien ut av lista venter på neste
 bevegelse: til da er plassen i lista den trygge.
 
@@ -460,7 +472,7 @@ noe tall mellom seg. `dndDropPos` lar da det slupne og de LIKE radene under dele
 rommet fram til neste ledige plass; en rad med egen plass skrives aldri. Radene
 som viker, stemples bare ett hakk nyere enn før (`dndSkyvPlass`): posisjonen
 reiser sammen med forelderen, og en ekte flytting fra en annen enhet skal alltid
-vinne. Kan en av dem ikke flyttes av meg, røres ingen. Alle slipp i rekkene, av
+vinne, også med likt stempel (`DND_VIKER_ORG`). Kan en av dem ikke flyttes av meg, røres ingen. Alle slipp i rekkene, av
 rader og kort, og uttrekk til en ny liste eller et nytt område regner `pos` der.
 **Svaret på «hvilken kategori?» regnes om der fingeren slapp**
 (`dndSettleAtRelease`): politikken kan være én bevegelse gammel. Begge vaktes av

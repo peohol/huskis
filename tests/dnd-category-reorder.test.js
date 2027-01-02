@@ -13,8 +13,8 @@
   under. Og en jevn bevegelse én vei skal aldri flytte hullet den andre veien.
 
   Kjøres for lister (nabo med 0–10 punkter, og en lukket), fra én liste til en
-  annen, og for mappe- og idékategorier, med mus og finger. I idévinduet ligger
-  det løftede objektet et stykke unna pekeren, så der skilles de to målene.
+  annen, og for mappe- og idékategorier, med mus og finger. I
+  idévinduet også løft og slipp i ro, og at opplesningen sier den rette plassen.
 
   Kjør:
     python3 -m http.server 8000                       # fra repo-roten, i egen terminal
@@ -103,14 +103,14 @@ async function seedIdeas(p) {
 
 /* Fra én liste til den under: hullet skal komme etter inn i den nye lista
    allerede over den høye kategorien der, ikke først ved slippet. */
-async function mellomLister(p, navn) {
+async function mellomLister(p, navn, sprett) {
   await seedList(p, 6);
   await p.evaluate(() => {
     const st = window.__huskis.state;
     const g = st.universes.find((u) => u.id === st.activeUniverse).groups.find((x) => x.id === st.activeGroup);
     const kilde = g.cards[0], a = kilde.items.find((i) => i.id === 'A');
     const over = Object.assign({}, kilde, { id: 'over', title: 'Over', pos: -1,
-      items: [Object.assign({}, a, { id: 'X', text: 'Kategori X', home: 'over' })] });
+      items: ['X', 'Y', 'Z'].map((id, pos) => Object.assign({}, a, { id, text: 'Kategori ' + id, home: 'over', pos })) });
     g.cards[0].items = g.cards[0].items.filter((i) => (i.cat || i.id) === 'B');
     g.cards = [over, g.cards[0]];
     window.__huskis.render();
@@ -123,6 +123,16 @@ async function mellomLister(p, navn) {
   const rot = '.card[data-id="liste-6"] .items-container';
   await G.lift(p, await midt('.category[data-id="X"] .cat-head'), true);
   const forbi = async (px) => { const m = await midt('.category[data-id="B"]'); return { x: m.x, y: m.y + px }; };
+  if (sprett) { // ÉN bevegelse helt dit: naboene i den gamle lista skal ikke holde igjen
+    const til = await forbi(60);
+    await G.touchMove(p, til.x, til.y);
+    await p.waitForTimeout(200);
+    const { rekke } = await lesAv(p, rot);
+    await G.drop(p, undefined, true);
+    await p.waitForTimeout(700);
+    log(navn + ', til en annen liste i ett rykk: hullet er med over', rekke === 'B*', rekke);
+    return;
+  }
   await G.travel(p, () => forbi(-60), true);
   await p.waitForTimeout(200);
   const over = (await lesAv(p, rot)).rekke;
@@ -244,11 +254,45 @@ const mapper = async (p, navn, touch) => {
         .filter((x) => x.isCat).map((x) => ({ id: x.id, pos: x.pos }));
     })));
 };
+const IDEER = '#ideas-body .items-container';
+const lagretIdeer = async (p) => sorter(await p.evaluate(() => window.__huskis.state.ideas
+  .filter((x) => x.isCat).map((x) => ({ id: x.id, pos: x.pos }))));
 const ideer = async (p, navn, touch) => {
   await seedIdeas(p);
-  await prøv(p, navn + ', idékategorier', touch, '#ideas-body .items-container',
-    async () => sorter(await p.evaluate(() => window.__huskis.state.ideas
-      .filter((x) => x.isCat).map((x) => ({ id: x.id, pos: x.pos })))));
+  await prøv(p, navn + ', idékategorier', touch, IDEER, () => lagretIdeer(p));
+};
+/* Løft og slipp uten å flytte: ingenting skal skje. Vinduet er sentrert og ble
+   lavere da den løftede kategorien foldet seg sammen (#277). Og det som leses
+   opp ved slippet, er plassen kategorien faktisk fikk. */
+const iRo = async (p, navn, touch) => {
+  await seedIdeas(p);
+  await p.evaluate(() => {
+    window.__sagt = [];
+    new MutationObserver((l) => l.forEach((m) => { const t = m.target.textContent; if (/plass \d/.test(t)) window.__sagt.push(t); }))
+      .observe(document.body, { childList: true, characterData: true, subtree: true });
+  });
+  const hode = (id) => p.evaluate(([rot, id]) => {
+    const r = document.querySelector(rot + ' > .category[data-id="' + id + '"] .cat-head').getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  }, [IDEER, id]);
+  const slipp = async (id, til) => {
+    await p.evaluate(() => { window.__sagt.length = 0; });
+    await G.lift(p, await hode(id), touch);
+    if (til) await G.travel(p, til, touch);
+    await G.drop(p, undefined, touch);
+    await p.waitForTimeout(500);
+    return { rekke: await lagretIdeer(p), sagt: (await p.evaluate(() => window.__sagt)).filter((t) => /^Slapp/.test(t)).pop() || '' };
+  };
+  for (const [i, id] of ['A', 'B', 'C'].entries()) {
+    const r = await slipp(id);
+    log(navn + ', idékategorier: ' + id + ' løftet og sluppet i ro, blir stående', r.rekke === 'ABC'
+      && r.sagt.includes('plass ' + (i + 1) + ' av 3'), JSON.stringify(r));
+  }
+  const a = await hode('A');
+  const r = await slipp('C', { x: a.x, y: a.y - 4 });
+  log(navn + ', idékategorier: opplesningen sier plassen den fikk', r.rekke === 'CAB' && /plass 1 av 3/.test(r.sagt), JSON.stringify(r));
+  log(navn + ', idékategorier: vinduet får sin egen høyde igjen etter slippet',
+    await p.evaluate(() => !document.querySelector('.ideas-modal').style.minHeight));
 };
 
 // Høy skjerm med vilje: siden skal ikke rulle av seg selv, så fasiten er ren
@@ -270,8 +314,8 @@ async function kjør(touch, saker) {
 (async () => {
   await Promise.all([
     kjør(true, [liste(0), liste(4), liste(4, true), mapper]),
-    kjør(true, [liste(1), liste(10), (p, navn) => mellomLister(p, navn), ideer]),
-    kjør(false, [liste(0), liste(4), ideer, mapper]),
+    kjør(true, [liste(1), liste(10), (p, navn) => mellomLister(p, navn), (p, navn) => mellomLister(p, navn, true), ideer, iRo]),
+    kjør(false, [liste(0), liste(4), ideer, iRo, mapper]),
   ]);
   const ok = results.filter(Boolean).length;
   console.log('\n==== ' + ok + '/' + results.length + ' PASS ====');

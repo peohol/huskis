@@ -528,7 +528,134 @@ async function run(label, viewport, mobile) {
   await browser.close();
 }
 
+/* ---------- 11) FINGEREN VENTER NEDERST TIL VINDUET HAR RULLET FERDIG ----------
+   Da har søppelkassen, arkivet eller feltet under siste område glidd inn under
+   den. Det er ikke et ønske om noen av dem (#286): raden lander der hullet står.
+   Går fingeren dit selv, gjelder det som før. */
+async function venterNederst(label, viewport, touch, notater) {
+  const browser = await chromium.launch();
+  const p = await (await browser.newContext({ viewport, isMobile: touch, hasTouch: touch })).newPage();
+  const errs = [];
+  p.on('pageerror', (e) => errs.push(e.message));
+  await register(p);
+  const M = (t) => label + (notater ? ', notatbøker' : ', mapper') + ' 11: ' + t;
+  const [kropp, rot, knapper] = notater
+    ? ['#notes-nav-modal .modal-body', '#notes-nav-board', ['.note-folder-trash-btn', '.note-folder-archive-btn']]
+    : ['#nav-modal-body', '#nav-board', ['.group-trash-btn']];
+  let n = 0;
+  const dratt = () => 'c1000000-0000-4000-8000-' + String(n).padStart(8, '0') + '2010';
+  // Vent til vinduet har stått stille i 40 bilder.
+  const ro = () => p.evaluate((kropp) => new Promise((ok) => {
+    let sist = -1, like = 0;
+    (function se() {
+      const nå = document.querySelector(kropp).scrollTop;
+      like = nå === sist ? like + 1 : 0; sist = nå;
+      if (like > 40) ok(); else requestAnimationFrame(se);
+    })();
+  }), kropp);
+  const flytt = (x, y) => (touch ? G.touchMove(p, x, y) : p.mouse.move(x, y));
+  const løftOgVent = async (dx, dy) => {
+    n++;
+    await p.evaluate(({ notater, n, kropp }) => {
+      const H = window.__huskis, st = H.state;
+      const stamp = { ts: 1, org: 't', posTs: 1, posOrg: 't', trashed: false, archived: false, _role: 'owner' };
+      const beholdere = [0, 1, 2, 3, 4, 5].map((i) => {
+        const uuid = (slag, j) => 'c1000000-0000-4000-8000-' + String(n).padStart(8, '0') + slag + i + j + '0';
+        const id = uuid(1, 0);
+        const rader = [0, 1, 2].map((j) => Object.assign({ id: uuid(2, j), name: 'Rad ' + i + j,
+          cat: null, isCat: false, collapsed: false, pos: j }, notater ? { project: id, notes: [] } : { uni: id, cards: [] }, stamp));
+        return Object.assign({ id, name: 'Beholder ' + i, collapsed: false, pos: i },
+          notater ? { folders: rader } : { groups: rader }, stamp);
+      });
+      if (notater) { st.noteProjects = beholdere; H.openNotesNav(); H.renderNotesNav(); } else {
+        st.universes.splice(0, st.universes.length, ...beholdere);
+        st.activeUniverse = beholdere[0].id; st.activeGroup = beholdere[0].groups[0].id;
+        H.render(); H.openNavModal();
+      }
+      if (document.activeElement) document.activeElement.blur();
+      document.querySelector(kropp).scrollTop = 0;
+    }, { notater, n, kropp });
+    await p.waitForTimeout(450);
+    await p.evaluate((kropp) => { document.querySelector(kropp).scrollTop = 0; }, kropp);
+    const fra = await G.centre(p, rot + ' .item[data-id="' + dratt() + '"]');
+    const bunn = await p.evaluate((kropp) => document.querySelector(kropp).getBoundingClientRect().bottom, kropp);
+    await G.lift(p, fra, touch);
+    if (dy === null) return;                 // bare løftet
+    const pkt = { x: fra.x + dx, y: bunn + dy };
+    await G.travel(p, pkt, touch, { settle: 0 });
+    await ro();
+    for (let i = 0; i < 6; i++) { await flytt(pkt.x + (i % 3) * 2, pkt.y - (i % 2) * 2); await p.waitForTimeout(40); }
+    await ro();
+  };
+  const les = () => p.evaluate(({ rot, id, kropp }) => {
+    const h = document.querySelector(rot + ' [data-dnd-placeholder]');
+    return { rullet: document.querySelector(kropp).scrollTop, hull: h && h.closest('.card').dataset.id,
+      sikte: !!document.querySelector('.trashcan.drop-target'), ny: document.body.classList.contains('is-extracting') };
+  }, { rot, kropp });
+  const endte = () => p.evaluate(({ notater, id }) => {
+    const st = window.__huskis.state;
+    for (const b of (notater ? st.noteProjects : st.universes)) {
+      for (const r of (notater ? b.folders : b.groups)) {
+        if (r.id === id) return r.trashed || r._pendingDelete ? 'kassen' : r.archived ? 'arkivet' : b.id;
+      }
+    }
+    return 'borte';
+  }, { notater, id: dratt() });
+  // En linje ned gjennom det som glir inn nederst, for hver knapp.
+  const galt = [];
+  let rullet = true;
+  for (const dx of notater ? [-40, 0, 40] : [0]) {
+    for (const dy of [-10, -25, -45]) {
+      await løftOgVent(dx, dy);
+      const før = await les();
+      await G.drop(p, undefined, touch);
+      await p.waitForTimeout(700);
+      const etter = await endte();
+      rullet = rullet && før.rullet > 200;
+      if (før.sikte || før.ny || etter !== før.hull) galt.push({ dx, dy, ...før, etter });
+    }
+  }
+  log(M('finger i ro sletter, arkiverer og oppretter ingenting; raden lander der hullet står'),
+    rullet && !galt.length, JSON.stringify(galt));
+  for (const knapp of knapper) {
+    await løftOgVent(0, -25);
+    const k = await p.evaluate(({ rot, knapp }) => {
+      const r = [...document.querySelectorAll(rot + ' ' + knapp + '.drag-trash')].map((e) => e.getBoundingClientRect()).find((x) => x.width);
+      return r && { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    }, { rot, knapp });
+    // Et sted klart utenfor ventepunktet først, og så på knappen.
+    await G.travel(p, { x: k.x, y: k.y - 60 }, touch);
+    await G.travel(p, k, touch);
+    await G.drop(p, undefined, touch);
+    await p.waitForTimeout(900);
+    const etter = await endte();
+    log(M('… og ' + knapp + ' virker når fingeren går dit selv'),
+      etter === (knapp.includes('archive') ? 'arkivet' : 'kassen'), etter);
+  }
+  // Fingeren er på vei inn på kassen idet vinduet begynner å rulle: det siste
+  // steget er kortere enn et skjelv rommer, men det er fingeren som kommer.
+  await løftOgVent(0, null);
+  const k = await p.evaluate(({ rot, knapp }) => {
+    const r = document.querySelector(rot + ' ' + knapp + '.drag-trash').getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top };
+  }, { rot, knapp: knapper[0] });
+  await G.travel(p, { x: k.x, y: k.y - 6 }, touch);
+  await p.evaluate((kropp) => { document.querySelector(kropp).scrollTop += 4; }, kropp);
+  await p.waitForTimeout(60);
+  const utenfor = (await les()).sikte;
+  await flytt(k.x, k.y + 6);
+  await p.waitForTimeout(60);
+  await flytt(k.x, k.y + 7);
+  await p.waitForTimeout(150);
+  log(M('… også når vinduet begynner å rulle idet fingeren kommer'), !utenfor && (await les()).sikte);
+  await G.drop(p, undefined, touch);
+  log(M('ingen JS-feil'), errs.length === 0, errs.join(' | '));
+  await browser.close();
+}
+
 (async () => {
+  await Promise.all([[false, false], [false, true], [true, false], [true, true]].map(([touch, notater]) =>
+    venterNederst(touch ? 'mobil' : 'desktop', touch ? { width: 390, height: 664 } : { width: 1200, height: 800 }, touch, notater)));
   await run('desktop', { width: 1200, height: 900 }, false);
   await run('mobil', { width: 390, height: 780 }, true);
   const ok = results.filter(Boolean).length;
