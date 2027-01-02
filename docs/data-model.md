@@ -157,11 +157,14 @@ bytte område).
 **Aktiv posisjon huskes på kontoen (kontomodus).** `activeUniverse`/`activeGroup`
 lagres på selve brukerkontoen (Supabase Auth `user_metadata.nav = {u,g,np,nf}`
 — `np`/`nf` er notatfanens bokhylle og notatbok), ikke i synk-doc'et. Skrives debouncet fra `setActiveGroup()` (`saveNavPref`), og
-gjenopprettes én gang ved første sky-pull etter innlogging (`restoreNavPref`, kalt
-fra `applyMyDoc` bak `navRestored`-flagget). Da lander man på samme område/mappe
-neste gang appen lastes — også på en ny enhet. Løpende synk flytter IKKE
-visningen (restore skjer kun på første pull), så to åpne enheter kan stå i hver
-sin mappe. `activeGroups`-minnet er alltid per enhet (synkes aldri).
+gjenopprettes i `cloudStart()` FØR første maling (`restoreNavPref`), så appen aldri
+viser et annet sted mens den starter. Kjenner ikke bufferen stedet (ny enhet, eller
+en mappe laget på en annen), vises enhetens eget siste sted, og resten tas ved første
+pull (`applyMyDoc`, bak `navRestored`-flagget) — med mindre brukeren har navigert i
+mellomtiden. Ble appen lukket før posisjonen nådde kontoen, vinner enhetens
+(`state.navUnsaved` i bufferen), og den sendes på nytt. Løpende synk flytter IKKE
+visningen, så to åpne enheter kan stå i hver sin mappe. `activeGroups`-minnet
+ligger i bufferen og er alltid per enhet (synkes aldri).
 
 **Hovedbryteren (`Lister ↔ Notater ↔ Oppskrifter`) er per ENHET og synkes ikke** — den ligger i
 `localStorage['huskis-tab']`. Hvilken fane man sist så på er ikke innhold.
