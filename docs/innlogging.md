@@ -160,7 +160,7 @@ verifyOtp({ token_hash })  → økt for kontoen som godkjente
   én gang. Utløpte rader ryddes hvert minutt (`login_request_cleanup`).
 - **Høyst 20 åpne forespørsler fra samme avsender** (adressen slik kanten ser
   den, IPv6 per /64) og 200 fra samme IPv6 /48. Avsendere uten kjent adresse
-  deler et tak på 1000. Hele tabellen har et vern på 20 000, så ett nett ikke kan
+  deler et tak på 1000, og en konto kan ha høyst 20 godkjente om gangen. Hele tabellen har et vern på 20 000, så ett nett ikke kan
   stenge ute andre. Adressen lagres bare som hash, men en hash av en IPv4-adresse
   kan prøves fram: derfor fjernes den når koden godkjennes eller er utløpt, og
   står aldri sammen med en konto.

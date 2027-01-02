@@ -7429,6 +7429,10 @@ create or replace function public.login_request_max_open_net()
 returns integer language sql immutable as $$ select 200 $$;
 create or replace function public.login_request_max_open_sender()
 returns integer language sql immutable as $$ select 20 $$;
+-- Godkjente koder (også innløste) teller for kontoen som godkjente: de har ingen
+-- avsender lenger, og uten dette kunne én konto fylt tabellen på egen hånd.
+create or replace function public.login_request_max_approved()
+returns integer language sql immutable as $$ select 20 $$;
 /* Avsenderen slik kanten foran databasen ser den (`cf-connecting-ip`, som
    kalleren ikke kan sette selv; `x-forwarded-for` kan det). IPv6 telles som
    et nett: én abonnent har gjerne et helt /64 og kan ha et /48. null = ukjent. */
@@ -7587,6 +7591,10 @@ declare
   uid uuid := auth.uid();
 begin
   if uid is null then raise exception 'ikke innlogget' using errcode = '42501'; end if;
+  if (select count(*) from public.login_requests where approved_by = uid and expires_at > now())
+     >= public.login_request_max_approved() then
+    raise exception 'for mange innloggingsforespørsler akkurat nå' using errcode = '53400';
+  end if;
   update public.login_requests
      set approved_by = uid, approved_at = now(), sender = null, sender_net = null,
          expires_at = now() + public.login_request_claim_ttl()
@@ -11297,6 +11305,7 @@ revoke all on function public.login_request_claim_ttl() from public, anon, authe
 revoke all on function public.login_request_max_open() from public, anon, authenticated;
 revoke all on function public.login_request_max_open_sender() from public, anon, authenticated;
 revoke all on function public.login_request_max_open_net() from public, anon, authenticated;
+revoke all on function public.login_request_max_approved() from public, anon, authenticated;
 revoke all on function public.login_request_max_rows() from public, anon, authenticated;
 revoke all on function public.login_request_cleanup() from public, anon, authenticated;
 revoke all on function public.login_request_sender(integer) from public, anon, authenticated;

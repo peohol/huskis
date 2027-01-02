@@ -3388,6 +3388,9 @@
           ageSeconds: Math.max(0, Math.floor((Date.now() - r.created_at) / 1000)) };
       },
       login_request_approve: function (p) {
+        if (loginDb(db).login_requests.filter(function (x) { return x.approved_by === uid && x.expires_at > Date.now(); }).length >= LOGIN_MAX_APPROVED) {
+          throw kode(new Error('for mange innloggingsforespørsler akkurat nå'), '53400');
+        }
         var r = loginRequest(db, p.p_code);
         if (!r || r.approved_by || r.claimed_at || r.expires_at <= Date.now()) return false;
         r.approved_by = uid; r.approved_at = Date.now(); r.sender = null; r.expires_at = Date.now() + LOGIN_CLAIM_TTL_MS;
@@ -4111,7 +4114,7 @@
   var OTP_TTL_MS = 10 * 60 * 1000;
   var LOGIN_TTL_MS = 3 * 60 * 1000;
   // (SQL-ens tak per IPv6-nett og vernet for hele tabellen har ingen mening her.)
-  var LOGIN_MAX_OPEN = 1000, LOGIN_MAX_OPEN_SENDER = 20;
+  var LOGIN_MAX_OPEN = 1000, LOGIN_MAX_OPEN_SENDER = 20, LOGIN_MAX_APPROVED = 20;
   var LOGIN_SENDER = 'her';   // adressen serveren ser; HK_MOCK.setLoginSender bytter den (null = ukjent)
   var LOGIN_CLAIM_TTL_MS = 2 * 60 * 1000;
   var LOGIN_ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';

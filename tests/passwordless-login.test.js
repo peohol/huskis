@@ -400,7 +400,15 @@ async function run(label, vp, mobile) {
     const o = document.createRange(); o.selectNodeContents(t); const i = o.getBoundingClientRect();
     return { inni: i.right <= r.right + 1 && i.bottom <= r.bottom + 1, skjerm: r.left >= 0 && r.right <= innerWidth, sprekk: t.scrollWidth > t.clientWidth || t.scrollHeight > t.clientHeight }; });
   log(label + ' C: … og viser hele adressen på en smal telefon', kappet.inni && kappet.skjerm && !kappet.sprekk, JSON.stringify(kappet));
-  if (process.env.SKJERM) await m.screenshot({ path: process.env.SKJERM });
+  // En enda lengre adresse: lagringsstatusen med «Prøv igjen» løftes over hele beskjeden.
+  const over = async () => { await m.waitForTimeout(450); return m.evaluate(() => {
+    const t = document.getElementById('toast').getBoundingClientRect(), s = document.getElementById('sync-status').getBoundingClientRect();
+    return { toast: Math.round(t.height), luft: Math.round(t.top - s.bottom) }; }); };
+  const kort = await over();
+  await m.evaluate(() => { document.querySelector('#toast .toast-msg').textContent = 'You are signed in as ' + 'a'.repeat(50) + '@' + 'b'.repeat(40) + '.no.'; });
+  const lang = await over();
+  log(label + ' C: … og dekker ikke lagringsstatusen, heller ikke når den er høyere enn fire linjer',
+    lang.toast > 130 && kort.luft >= 8 && lang.luft >= 8, JSON.stringify([kort, lang]));
   await m.reload();
   await loggedIn(m);
   log(label + ' C: … og vises bare én gang', !(await m.evaluate(() => sessionStorage.getItem('hk-qr-welcome'))));

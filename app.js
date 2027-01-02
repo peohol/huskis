@@ -27307,6 +27307,9 @@
       t.setAttribute('aria-live', 'polite');
       document.body.appendChild(t);
       attachToastSwipe(t);
+      // Lagringsstatusen og banneret løftes over den, så høy den faktisk er.
+      const høyde = () => document.documentElement.style.setProperty('--toast-h', t.offsetHeight + 'px');
+      if (typeof ResizeObserver === 'function') new ResizeObserver(høyde).observe(t, { box: 'border-box' });
     }
     t.classList.toggle('toast-tip', !!opts.tip); // elementet gjenbrukes
     t.classList.toggle('toast-full', !!opts.full);

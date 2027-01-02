@@ -446,7 +446,8 @@ check('vercel.json slår av git-deploy for alle grener (produksjon bare via rele
 {
   const tekst = fs.readFileSync(path.join(WF, 'preview.yml'), 'utf8');
   const pv = utenKommentarer(tekst);
-  // Linjene som kjøres i et skall: resten av `run:`-linjen, eller blokken under den.
+  // Linjene som kjøres i et skall: resten av `run:`-linjen og alt som er rykket
+  // inn under den (en blokk, eller en fortsettelse YAML slår sammen med linjen).
   const skallLinjer = (t) => {
     const ut = [];
     let blokk = -1;
@@ -455,7 +456,7 @@ check('vercel.json slår av git-deploy for alle grener (produksjon bare via rele
       if (blokk >= 0 && (inn < 0 || inn > blokk)) { ut.push(l); continue; }
       blokk = -1;
       const m = /^(\s*(?:- )?)run:(.*)$/.exec(l);
-      if (m) { ut.push(m[2]); if (/^\s*[|>]/.test(m[2])) blokk = m[1].length; }
+      if (m) { ut.push(m[2]); blokk = m[1].length; }
     }
     return ut;
   };
@@ -471,6 +472,9 @@ check('vercel.json slår av git-deploy for alle grener (produksjon bare via rele
     !!versjon(tekst) && versjon(tekst) === versjon(release), versjon(tekst) + ' / ' + versjon(release));
   check('… aldri til produksjon, og bare for grener i dette repoet',
     !/--prod|--target/.test(pv) && /"\$fra" != "\$REPO"/.test(pv));
+  check('(linjeleseren ser blokker, enkeltlinjer og fortsettelser, og stopper ved neste nøkkel)',
+    skallLinjer('      - run: |\n          a\n\n          b\n        env:\n          X: n\n      - name: y\n        run: c\n          d\n        with: n')
+      .map((l) => l.trim()).filter((l) => l && l !== '|').join('') === 'abcd');
   check('… uten at noe fra PR-en settes rett inn i et skall',
     !skallLinjer(pv).some((l) => l.includes('${{')) && skallLinjer(pv).some((l) => l.includes('vercel deploy')));
   check('… den bygger den eksakte versjonen av PR-en, ikke en gren som kan flytte seg',

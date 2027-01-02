@@ -182,6 +182,35 @@ select translate(lpad(upper(to_hex(i + 100000)), 8, '0'), '01', 'XY'), repeat('b
 select public.t_check('når de ukjente har brukt opp taket sitt, er de stengt', public.t_start_fra(null, 1) = 0);
 select public.t_check('… men ikke de kjente', public.t_start_fra('203.0.113.10', 1) = 1);
 rollback;
+begin;
+insert into public.login_requests (code, secret_hash, expires_at, sender, sender_net)
+select translate(lpad(upper(to_hex(i)), 8, '0'), '01', 'XY'), repeat('b', 64), now() + interval '2 minutes', 's' || i, 'n' || i
+  from generate_series(1, 19999 - (select count(*)::int from public.login_requests where expires_at > now())) i;
+select public.t_check('tabellen har et vern: den siste plassen kan brukes, og så er det stopp',
+  public.t_start_fra('203.0.113.9', 2) = 1);
+rollback;
+-- Én konto som starter og godkjenner i løkke, kommer ikke rundt takene.
+begin;
+select set_config('request.jwt.claim.sub', (select id::text from auth.users order by id limit 1), true);
+do $$
+declare n integer := 0; k text;
+begin
+  for i in 1..30 loop
+    k := null;
+    perform set_config('request.headers', '{"cf-connecting-ip":"203.0.113.9"}', true);
+    k := public.login_request_start(repeat('c', 64), 'x') ->> 'code';
+    begin
+      if public.login_request_approve(k) then n := n + 1; end if;
+      -- En innløst kode teller også til den er utløpt.
+      if n = 5 then update public.login_requests set claimed_at = now() where code = k; end if;
+    exception when configuration_limit_exceeded then exit; end;
+  end loop;
+  perform public.t_check('en konto kan ha høyst 20 godkjente koder samtidig', n = 20);
+end $$;
+select set_config('request.jwt.claim.sub', (select id::text from auth.users order by id desc limit 1), true);
+select public.t_check('… en annen konto er upåvirket', public.login_request_approve(
+  (select code from public.login_requests where secret_hash = repeat('c', 64) and approved_by is null limit 1)));
+rollback;
 -- Avsenderen står aldri sammen med en konto, og ikke lenger enn koden lever.
 begin;
 select public.t_start_fra('203.0.113.9', 2);
