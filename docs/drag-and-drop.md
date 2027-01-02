@@ -414,11 +414,11 @@ står stille, så svaret regnes om når de har lagt seg, inntil to ganger
 (`dndKategoriskifteVedRo`) — og aldri igjen for samme punkt, ellers kunne to like
 gyldige plasser byttet på. Vaktes av `dnd-preview-category`.
 
-**Det man så, er det man får.** Ved `pointerup` sorterer dnd-kit én gang til og
-kan flytte hullet. Plassen hullet viste noteres derfor i fangstfasen, før dnd-kit
-ser hendelsen (`dndVist`), og `dndSettleAtRelease` bruker den når fingeren ikke
-har flyttet seg siden. Står hullet i en annen container enn den fingeren er i,
-gjelder fingeren.
+**Det man så, er det man får.** Gjelder rader, kategorier og kort på flatene uten
+kantregler. Ved `pointerup` sorterer dnd-kit én gang til og kan flytte hullet. Plassen hullet viste noteres derfor i fangstfasen, før dnd-kit
+ser hendelsen (`dndVist`), og slippet bruker den når fingeren ikke har flyttet seg siden
+(`dndSettleAtRelease`, for kort `dndSettleCardAtRelease`). Står hullet i en annen
+container enn den fingeren er i, gjelder fingeren.
 
 **Løftet skal ikke flytte innholdet.** Idévinduet er sentrert og ble lavere da den
 løftede kategorien foldet seg sammen, så alt gled vekk under pekeren. Høyden
@@ -432,10 +432,12 @@ ingen `dragmove`, så `scroll` ber selv om en ny politikkrunde: hullet følger i
 kategoriene som glir forbi, og modusen «ny liste» skrus av når en liste kommer inn
 under fingeren. Ankerets egen scroll teller ikke (`dndInnholdTopp`). Til svaret har
 falt til ro (`dndRuller`), gjelder plassen hullet viser i hele lista fingeren er i,
-også når neste kategori eller et mellomrom glir inn under den. To ting skrur
-rullingen ALDRI på: «ny liste» og søppelkassen. Glir de inn under en finger som
-venter nederst, blir raden der hullet står til fingeren selv flytter seg
-(`dndVenterPåRulling`). Et fingerskjelv er ikke en flytting, hverken her eller når
+også når neste kategori eller et mellomrom glir inn under den. Tre ting skrur
+rullingen ALDRI på, i noen av flatene: ny liste/nytt område, søppelkassen og
+arkivet. Glir de inn under en finger som venter nederst, blir raden der hullet står
+til fingeren selv flytter seg (`dndVenterPåRulling`). Da må ikke draget selv
+rulle siden: et hull som lukker seg, gir tilbake hele plassen sin, også
+skillemargene (`holeSepPx`), ellers klemmes scrollen nederst på siden. Et fingerskjelv er ikke en flytting, hverken her eller når
 hullet venter på ro (`dndNær`). Går den siste bevegelsen inn i en liste, skrur
 etterslepsrunden modusen av på samme vis. Den veien ut av lista venter på neste
 bevegelse: til da er plassen i lista den trygge.

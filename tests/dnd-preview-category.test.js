@@ -125,6 +125,8 @@ async function prøv(p, navn, touch, { idé, lukketB, via, mål, sprang, hvile =
     await iRo(p, rot);                         // hullet legger seg i mellomrommet, og det flytter målet
     y = (await boks(p, kat(mål) + ' .cat-head')).y;
     if (touch) await G.touchMove(p, s.x, y); else await p.mouse.move(s.x, y);
+  } else if (skjelv) {          // rett dit, og så står fingeren aldri helt stille
+    if (touch) await G.touchMove(p, s.x, y); else await p.mouse.move(s.x, y);
   } else await G.travel(p, { x: s.x, y }, touch, hvile < 100 ? { settle: 0 } : {});
   for (let n = 0; skjelv && n < 20; n++) {
     const x = s.x + (n % 3) * 2;
@@ -213,6 +215,16 @@ async function rulling(idé) {
   await browser.close();
 }
 
+// Til lista har stått stille i 40 bilder.
+const rullFerdig = (p) => p.evaluate(() => new Promise((ok) => {
+  let sist = -1, ro = 0;
+  (function se() {
+    const nå = document.querySelector('#board .card').getBoundingClientRect().bottom;
+    ro = nå === sist ? ro + 1 : 0; sist = nå;
+    if (ro > 40) ok(); else requestAnimationFrame(se);
+  })();
+}));
+
 /* Fingeren venter nederst til siden har rullet helt ned, og «ny liste» eller
    søppelkassen har glidd inn under den. Det er ikke et ønske om noen av dem (#286):
    raden lander der hullet står. Å flytte fingeren videre er det. */
@@ -228,14 +240,7 @@ async function nederst(y, mål) {
     const s = await boks(p, '#board .item[data-id="A0"]');
     await G.lift(p, s, true);
     await G.travel(p, { x: s.x, y }, true, { settle: 0 });
-    await p.evaluate(() => new Promise((ok) => {       // til siden har stått stille i 40 bilder
-      let sist = -1, ro = 0;
-      (function se() {
-        const nå = document.querySelector('#board .card').getBoundingClientRect().bottom;
-        ro = nå === sist ? ro + 1 : 0; sist = nå;
-        if (ro > 40) ok(); else requestAnimationFrame(se);
-      })();
-    }));
+    await rullFerdig(p);
     for (let n = 0; n < 8; n++) await G.touchMove(p, s.x + (n % 3) * 3, y - (n % 2) * 4);   // en hånd skjelver
     const rullet = await p.evaluate(() => document.scrollingElement.scrollTop), ventet = await på();
     if (videre) await G.travel(p, { x: s.x + 25, y }, true);
@@ -259,6 +264,106 @@ async function nederst(y, mål) {
     else log('mobil, liste: finger i ro nederst mens siden ruller, ikke ' + mål,
       rullet > 0 && !ventet && endte === 'lista' && await lagret(p, false) === vist, x);
   }
+  /* Fingeren går videre NED, til feltet rett under lista, mens hullet lukker seg
+     og gjør siden kortere. Da justerer nettleseren rullingen, men det er ikke en
+     rulling fingeren venter på (#286). Ny side hver gang: der er siden lengst. */
+  if (mål === 'ny liste') {
+    for (const steg of [2, 3, 5, 12]) {
+      const q = await (await browser.newContext({ viewport: { width: 390, height: 664 }, isMobile: true, hasTouch: true })).newPage();
+      await register(q);
+      await seed(q, false, false);
+      const s = await boks(q, '#board .item[data-id="A0"]');
+      await G.lift(q, s, true);
+      await G.travel(q, { x: s.x, y: 585 }, true, { settle: 0 });
+      await rullFerdig(q);
+      // Lista skal ligge i ro, og siden skal ikke bli kortere enn den er rullet.
+      const kant = () => q.evaluate(() => [document.querySelector('#board .card').getBoundingClientRect().bottom,
+        document.scrollingElement.scrollTop].map(Math.round));
+      const kanter = [await kant()];
+      for (let n = 1; n <= steg; n++) {
+        await G.touchMove(q, s.x, 585 + (y - 585) * n / steg);
+        await q.waitForTimeout(16);
+        kanter.push(await kant());
+      }
+      await q.waitForTimeout(400);
+      kanter.push(await kant());
+      const flyttet = await q.evaluate(() => document.body.classList.contains('is-extracting'));
+      await G.drop(q, undefined, true);
+      await q.waitForTimeout(400);
+      const kort = await q.evaluate(() => document.querySelectorAll('#board .card').length);
+      log('mobil, liste: bevisst ned under lista i ' + steg + ' steg gir ny liste, og lista står i ro',
+        flyttet && kort === 2 && kanter.every(([bunn, rullet]) => Math.abs(bunn - kanter[0][0]) <= 1 && rullet >= kanter[0][1] - 1), JSON.stringify({ flyttet, kort, kanter }));
+      await q.context().close();
+    }
+  }
+  // Neste drag husker ikke hvor fingeren ventet i det forrige: i en annen mappe
+  // er lista så kort at ingenting ruller, og det samme punktet er feltet under den.
+  if (mål === 'ny liste') {
+    const q = await (await browser.newContext({ viewport: { width: 390, height: 664 }, isMobile: true, hasTouch: true })).newPage();
+    await register(q);
+    await seed(q, false, false);
+    await G.lift(q, await boks(q, '#board .item[data-id="A0"]'), true);
+    await G.travel(q, { x: 195, y }, true, { settle: 0 });
+    await rullFerdig(q);
+    await G.drop(q, undefined, true);
+    await q.waitForTimeout(600);
+    await q.evaluate(() => {
+      const H = window.__huskis, st = H.state;
+      H.addGroup();
+      if (document.activeElement) document.activeElement.blur();
+      const stamp = { ts: 0, org: 't', posTs: 0, posOrg: 't', trashed: false };
+      const g = st.universes.find((x) => x.id === st.activeUniverse).groups.find((x) => x.id === st.activeGroup);
+      g.cards = [Object.assign({ id: 'kort', group: g.id, title: 'Kort', k: true, p: true, labTs: 0, labOrg: 't', collapsed: false, pos: 0,
+        items: ['K1', 'K2'].map((id, pos) => Object.assign({ id, text: id, home: 'kort', cat: null, isCat: false, done: false, pos }, stamp)) }, stamp)];
+      H.render();
+    });
+    await q.waitForTimeout(400);
+    await G.lift(q, await boks(q, '#board .item[data-id="K1"]'), true);
+    // Rett dit: på veien ville feltet vært nådd før punktet.
+    for (const d of [0, 1, 2]) { await G.touchMove(q, 195 + d, y); await q.waitForTimeout(60); }
+    await q.waitForTimeout(300);
+    log('mobil, liste: neste drag husker ikke hvor det forrige ventet',
+      await q.evaluate(() => document.body.classList.contains('is-extracting')));
+    await G.drop(q, undefined, true);
+  }
+  await browser.close();
+}
+
+/* Siste sorteringsrunde ved `pointerup` kan legge raden et sted som gjør lista
+   høyere, så fingeren plutselig står i en kategori den sto under. Slippet skal
+   måles med hullet der det sto. Runden er dnd-kits og avhenger av tid, så her
+   spilles den av testen, idet biblioteket gir appen slippet: raden står i E, og
+   E rekker ned til fingeren. */
+async function sisteRunde() {
+  const browser = await chromium.launch();
+  const p = await (await browser.newContext({ viewport: { width: 390, height: 664 }, isMobile: true, hasTouch: true })).newPage();
+  await register(p);
+  await seed(p, false, false);
+  await G.lift(p, await boks(p, '#board .item[data-id="A0"]'), true);
+  await G.travel(p, { x: 195, y: 661 }, true, { settle: 0 });   // venter under lista, uten «ny liste»
+  await rullFerdig(p);
+  await G.touchMove(p, 204, 661);                               // rullingen er besvart
+  await p.waitForTimeout(600);
+  const vist = await hull(p, '#board');
+  const ikke = vist.startsWith('E') ? 'D' : 'E';                // en annen kategori enn hullets
+  await p.evaluate((ikke) => {
+    const o = window.__huskis.boardRowBoard.opts, slipp = o.onCommit;
+    o.onCommit = (...a) => {
+      o.onCommit = slipp;
+      const kat = document.querySelector('#board .category[data-id="' + ikke + '"]');
+      kat.querySelector('.cat-items').append(document.querySelector('#board [data-dnd-dragging]'));
+      const stil = new CSSStyleSheet();
+      stil.replaceSync('#board .category[data-id="' + ikke + '"]:has([data-dnd-dragging]) { padding-bottom: 600px; }');
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, stil];
+      window.__bunn = kat.getBoundingClientRect().bottom;
+      return slipp(...a);
+    };
+  }, ikke);
+  await G.drop(p, undefined, true);
+  await p.waitForTimeout(500);
+  const bunn = await p.evaluate(() => window.__bunn), endte = await lagret(p, false);
+  log('mobil, liste: siste runde gjør lista høyere, og slippet lander likevel der hullet sto',
+    bunn > 661 && vist === endte, JSON.stringify({ bunn, vist, endte }));
   await browser.close();
 }
 
@@ -335,7 +440,7 @@ async function kjør(touch, idé) {
   await Promise.all([kjør(false, false), kjør(true, false), kjør(false, true), kjør(true, true)]);
   await Promise.all([rulling(false), rulling(true),
     utOgInn(false).then(() => utOgInn(true)).then(slippEtAnnetSted)
-      .then(() => nederst(661, 'ny liste')).then(() => nederst(610, 'kassen'))]);
+      .then(() => nederst(661, 'ny liste')).then(() => nederst(610, 'kassen')).then(sisteRunde)]);
   const ok = results.filter(Boolean).length;
   console.log('\n==== ' + ok + '/' + results.length + ' PASS ====');
   process.exit(ok === results.length ? 0 : 1);

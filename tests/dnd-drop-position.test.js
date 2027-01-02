@@ -7,6 +7,9 @@
     2. DEN SISTE BEVEGELSEN går inn i en kategori rett før fingeren løftes.
        Appen svarte for forrige punkt, og raden landet utenfor kategorien.
 
+       Det samme gjelder en LISTE og en KATEGORI: fingeren har ligget stille, og
+       hullet står på plass. Da lander slippet der, hvor på naboen fingeren er.
+
     3. EN RAD SOM BARE VIKER PLASS er ikke flyttet av brukeren. Rader med egen
        plass skrives ikke, en låst nabo røres ikke, og flyttet en annen bruker
        raden imens, vinner den flyttingen.
@@ -187,7 +190,8 @@ const FL = { g: 'c1000000-0000-4000-8000-000000000001', l1: 'c1000000-0000-4000-
   C1: 'c1000000-0000-4000-8000-000000000011', C2: 'c1000000-0000-4000-8000-000000000012',
   Y: 'c1000000-0000-4000-8000-000000000013', Z: 'c1000000-0000-4000-8000-000000000014' };
 /* `hva`: hva B gjør mens A er frakoblet. «likt» = Bs flytting har nøyaktig det
-   stempelet raden som viker, får hos A; en ekte flytting vinner også da. */
+   stempelet raden som viker, får hos A; en ekte flytting vinner også da.
+   «viker» = C2 vek også hos B, til en annen plass: samme stempel og avsender. */
 async function flerbruker(hva) {
   const browser = await chromium.launch();
   const ctx = await browser.newContext({ viewport: { width: 600, height: 900 } });
@@ -230,10 +234,12 @@ async function flerbruker(hva) {
     const likt = (c2.posTs || 0) + 1;
     c2.pos = -5; stemple(c2);
     if (hva === 'likt') c2.posTs = likt;
+    if (hva === 'viker') { Object.assign(c2, { pos: 1.1, posTs: likt, posOrg: '-' }); H.render(); return; }
     l1.items = l1.items.filter((i) => i !== z); l2.items.push(z); z.home = FL.l2; stemple(z);
     H.render();
   }, [FL, hva]);
-  if (hva !== 'ingenting') await til(b, (FL) => window.HK_MOCK._loadDB().items.some((i) => i.id === FL.Z && i.card_id === FL.l2));
+  if (hva === 'viker') await til(b, (FL) => window.HK_MOCK._loadDB().items.find((i) => i.id === FL.C2).pos === 1.1);
+  else if (hva !== 'ingenting') await til(b, (FL) => window.HK_MOCK._loadDB().items.some((i) => i.id === FL.Z && i.card_id === FL.l2));
 
   const sel = (n) => '#board .item[data-id="' + FL[n] + '"]';
   await G.lift(a, await punkt(a, sel('X')), false);
@@ -251,11 +257,20 @@ async function flerbruker(hva) {
     const d = window.__huskis.docFromMyState().items; const navn = (i) => Object.keys(FL).find((k) => FL[k] === i.id);
     return [FL.l1, FL.l2].map((l) => d.filter((i) => i.home === l).sort((x, y) => x.pos - y.pos).map(navn).join(' ')).join(' | ');
   }, FL);
-  if (hva === 'ingenting') {   // raden som viker, må NÅ serveren: en omlasting hos begge ser det samme
+  if (hva === 'ingenting' || hva === 'viker') {   // raden som viker, må NÅ serveren: en omlasting hos begge ser det samme
     for (const p of [a, b]) {
       await p.reload();
       await p.waitForFunction(() => window.__huskis && window.__huskis.authUser && window.__huskis.lastMy, null, { timeout: 20000 });
     }
+  }
+  if (hva === 'viker') {
+    const plass = (p) => p.evaluate((FL) => [window.__huskis.docFromMyState().items, window.HK_MOCK._loadDB().items]
+      .map((d) => d.find((i) => i.id === FL.C2).pos).join(' '), FL);
+    const A = await plass(a), B = await plass(b);
+    log('to brukere (viker): vek C2 hos begge med likt stempel, ender alle på serverens plass',
+      klar && lokalt && A === B && A.split(' ')[0] === A.split(' ')[1], JSON.stringify({ A, B }));
+    await browser.close();
+    return;
   }
   const hosA = await se(a), hosB = await se(b), fasit = hva === 'ingenting' ? 'C1 X C2 Y Z | ' : 'C2 C1 X Y | Z';
   log('to brukere (' + hva + '): As slipp står riktig hos A mens A er frakoblet', klar && lokalt);
@@ -280,6 +295,86 @@ async function sisteBevegelse(p, navn, touch, mål) {
   const cat = await p.evaluate(() => window.__huskis.state.universes[0].groups
     .flatMap((g) => g.cards)[0].items.find((i) => i.id === 'A0').cat);
   log(navn, cat === 'B', 'havnet i ' + cat);
+}
+
+/* Hullet har lagt seg, og slippet flytter det ikke: samme container og samme
+   rekkefølge. Fingeren føres til flere høyder på naboen, for det var på den ene
+   halvdelen det gikk galt. */
+async function derHulletStår(touch, hva) {
+  const navn = (touch ? 'iPhone 13' : 'desktop') + ', ' + hva;
+  const browser = await chromium.launch();
+  const p = await (await browser.newContext(touch ? devices['iPhone 13']
+    : { viewport: { width: 1200, height: 900 } })).newPage();
+  const errs = []; p.on('pageerror', (e) => errs.push(e.message));
+  await register(p);
+  const rot = hva === 'kategori i idévinduet' ? '#ideas-body' : '#board';
+  const [id, hode, mål] = { liste: ['K1', '.card-head', ['K2', 'K3']],
+    'kategori i idévinduet': ['C0', '.cat-head', ['I0', 'I1', 'C1']],
+    'kategori til en annen liste': ['C0', '.cat-head', ['M0', 'D1', 'M1']] }[hva];
+  // «beholder: rekkefølge», med * for det som flyttes.
+  // Nye id-er hver runde (`·n`), så en synk ikke henter tilbake forrige plass.
+  let n = 0;
+  const les = () => p.evaluate(([rot, id]) => {
+    const el = document.querySelector(rot + ' [data-dnd-placeholder]') || document.querySelector(rot + ' [data-id="' + id + '"]');
+    if (!el || document.body.classList.contains('is-extracting')) return 'ny liste';
+    const kort = el.parentNode.closest('.card');
+    return (kort ? kort.dataset.id : '') + ': ' + [...el.parentNode.children]
+      .filter((e) => e.matches('.card, .item, .category') && !e.hasAttribute('data-dnd-dragging'))
+      .map((e) => (e === el ? '*' : e.dataset.id)).join(' ');
+  }, [rot, id + '·' + n]).then((t) => t.replace(/·\d+/g, ''));
+  const feil = [], flyttet = new Set();
+  for (const over of mål) {
+    for (const del of [0.15, 0.35, 0.65, 0.85]) {
+      n++;
+      await p.evaluate(([hva, n]) => {
+        const H = window.__huskis, st = H.state;
+        if (!st.universes.length) { H.addUniverse(); H.addGroup(); }
+        if (document.activeElement) document.activeElement.blur();
+        const g = st.universes.find((x) => x.id === st.activeUniverse).groups.find((x) => x.id === st.activeGroup);
+        const stamp = { ts: 0, org: 't', posTs: 0, posOrg: 't', trashed: false };
+        const rad = (id, pos, home, extra) => Object.assign({ id: id + '·' + n, text: 'Rad ' + id, cat: null, isCat: false,
+          done: false, collapsed: false, pos }, stamp, home ? { home: home + '·' + n } : {}, extra);
+        const kategori = (id, pos, home) => [rad(id, pos, home, { isCat: true }), rad(id + 'a', 0, home, { cat: id + '·' + n })];
+        const liste = (id, pos, items) => Object.assign({ id: id + '·' + n, group: g.id, title: 'Liste ' + id, k: true, p: true,
+          labTs: 0, labOrg: 't', collapsed: false, pos, items }, stamp);
+        if (hva === 'liste') g.cards = ['K1', 'K2', 'K3', 'K4'].map((id, n) => liste(id, n, [rad(id + 'x', 0, id), rad(id + 'y', 1, id)]));
+        else if (hva === 'kategori til en annen liste') g.cards = [liste('L1', 0, kategori('C0', 0, 'L1')),
+          liste('L2', 1, [rad('M0', 0, 'L2'), ...kategori('D1', 1, 'L2'), rad('M1', 2, 'L2')])];
+        else { g.cards = []; st.ideas = [...kategori('C0', 0), rad('I0', 1), rad('I1', 2), ...kategori('C1', 3)]; }
+        H.render();
+        if (st.ideas && hva === 'kategori i idévinduet') H.openIdeasModal();
+      }, [hva, n]);
+      await p.evaluate(() => { document.scrollingElement.scrollTop = 0; });
+      await p.waitForTimeout(300);
+      await p.evaluate((rot) => { document.querySelector(rot).scrollTop = 0; }, rot);
+      const sel = rot + ' [data-id="' + id + '·' + n + '"] ' + hode;
+      await G.lift(p, await punkt(p, sel), touch);
+      // Målt ÉN gang: naboen flytter seg når hullet passerer den.
+      const m = await p.evaluate(([sel, del]) => {
+        const r = document.querySelector(sel).getBoundingClientRect();
+        return { x: r.left + Math.min(r.width / 2, 120), y: r.top + r.height * del };
+      }, [rot + ' [data-id="' + over + '·' + n + '"]', del]);
+      await G.travel(p, m, touch);
+      await p.waitForTimeout(500);
+      const lovet = await les();
+      await G.drop(p, undefined, touch);
+      await p.waitForTimeout(700);
+      await p.evaluate(() => window.__huskis.render());
+      await p.waitForTimeout(150);
+      // Listene fordeles på nytt i kolonnene etterpå, så der er det rekkefølgen
+      // mot naboene hullet hadde i kolonnen, som skal stemme.
+      const etter = hva !== 'liste' ? await les() : await p.evaluate((lovet) => {
+        const pos = Object.fromEntries(window.__huskis.state.universes.flatMap((u) => u.groups)
+          .flatMap((g) => g.cards).map((c) => [c.id.split('·')[0], c.pos]));
+        return ': ' + lovet.slice(2).split(' ').sort((a, b) => pos[a === '*' ? 'K1' : a] - pos[b === '*' ? 'K1' : b]).join(' ');
+      }, lovet);
+      flyttet.add(lovet);
+      if (lovet !== etter) feil.push({ over, del, lovet, etter });
+    }
+  }
+  log(navn + ': slippet lander der hullet står', !feil.length && flyttet.size > 1 && !errs.length,
+    JSON.stringify({ plasser: [...flyttet], feil, errs: errs.slice(0, 2) }));
+  await browser.close();
 }
 
 async function kjør(touch) {
@@ -316,7 +411,10 @@ async function kjør(touch) {
 }
 
 (async () => {
-  await Promise.all([kjør(false), kjør(true), ...['ingenting', 'flytter', 'likt'].map(flerbruker)]);
+  await Promise.all([kjør(false), kjør(true), ...['ingenting', 'flytter', 'likt', 'viker'].map(flerbruker)]);
+  for (const hva of ['liste', 'kategori i idévinduet', 'kategori til en annen liste']) {
+    await Promise.all([derHulletStår(false, hva), derHulletStår(true, hva)]);
+  }
   const ok = results.filter(Boolean).length;
   console.log('\n==== ' + ok + '/' + results.length + ' PASS ====');
   process.exit(ok === results.length ? 0 : 1);
