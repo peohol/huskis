@@ -373,7 +373,7 @@ async function run(label, vp, mobile) {
   await m.locator('#auth-qr').click();
   await m.waitForFunction(() => document.getElementById('auth-qr-msg').textContent);
   log(label + ' D: for mange åpne koder fra samme avsender avvises med en forklaring',
-    /for mange/i.test(await m.locator('#auth-qr-msg').textContent()), await m.locator('#auth-qr-msg').textContent());
+    /^For mange forsøk/.test(await m.locator('#auth-qr-msg').textContent()), await m.locator('#auth-qr-msg').textContent());
   await m.evaluate(() => window.HK_MOCK.setLoginSender('en annen'));
   await m.locator('#auth-qr-renew').click();
   await m.waitForFunction(() => document.getElementById('auth-qr-text').textContent.length === 9);
