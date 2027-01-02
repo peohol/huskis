@@ -314,9 +314,9 @@ nye frontenden trenger?** Kontrakten er hentet fra klienten, ikke fra skjemafila
 9. **funksjonelt**: `get_my_doc()` kalt som en innlogget, ukjent bruker
    returnerer et komplett, tomt doc — og `anon` avvises på både tabeller og RPC
 10. **kjøreplanen**: at hver jobb migreringen legger i `pg_cron` — varseltikket
-   (`huskis-push-tick`) og den automatiske tømmingen av søppelkassene
-   (`huskis-trash-purge`) — finnes, er aktiv og kjører riktig kommando hvert
-   minutt. Det er alt som skjer mens appen er lukket, og migreringen lar en feil
+   (`huskis-push-tick`), tømmingen av søppelkassene (`huskis-trash-purge`) og
+   ryddingen etter QR-innlogginger (`huskis-login-cleanup`) hvert minutt, og
+   MCP-ryddingen hver time — finnes, er aktiv og kjører riktig kommando. Det er alt som skjer mens appen er lukket, og migreringen lar en feil
    der passere med en advarsel, så det er her den stopper. `release.yml` sender
    `-v require_cron=1`; uten flagget (den lokale testsuiten, som ikke har
    `pg_cron`) hoppes sjekken over

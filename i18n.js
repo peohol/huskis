@@ -1414,6 +1414,8 @@
     'approve.badCode':    ['Skriv inn koden på åtte tegn som den andre enheten viser.',
                            'Enter the eight-character code the other device shows.'],
     'approve.unknownDevice': ['ukjent enhet', 'unknown device'],
+    'error.loginBusy':             ['Det er mange innlogginger på gang akkurat nå. Vent litt og prøv igjen.',
+                                    'Many sign-ins are in progress right now. Wait a moment and try again.'],
     'error.rateLimited':           ['For mange forsøk – vent litt og prøv igjen.',
                                     'Too many attempts – wait a moment and try again.'],
 

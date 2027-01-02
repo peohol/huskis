@@ -157,9 +157,13 @@ verifyOtp({ token_hash })  → økt for kontoen som godkjente
   `tests/db-contract.test.js` holder listene like). Alt annet blir «ukjent
   enhet».
 - Koden gjelder i tre minutter, en godkjent kode i to til, og den kan løses inn
-  én gang. Utløpte rader ryddes når en ny forespørsel startes; høyst 1000 åpne
-  forespørsler om gangen, og høyst 20 fra samme avsender (adressen slik kanten
-  ser den, lagret bare som hash; IPv6 per /64-nett).
+  én gang. Utløpte rader ryddes hvert minutt (`login_request_cleanup`).
+- **Høyst 20 åpne forespørsler fra samme avsender** (adressen slik kanten ser
+  den, IPv6 per /64) og 200 fra samme IPv6 /48. Avsendere uten kjent adresse
+  deler et tak på 1000. Hele tabellen har et vern på 20 000, så ett nett ikke kan
+  stenge ute andre. Adressen lagres bare som hash, men en hash av en IPv4-adresse
+  kan prøves fram: derfor fjernes den når koden godkjennes eller er utløpt, og
+  står aldri sammen med en konto.
 - **Den nye enheten sier hvilken konto det ble** (`flushQrWelcome`): den som så
   koden, kan ha godkjent den med sin egen konto.
 - Går brukeren tilbake før innløsningen er ferdig, logges enheten ikke inn. Uten

@@ -27309,6 +27309,7 @@
       attachToastSwipe(t);
     }
     t.classList.toggle('toast-tip', !!opts.tip); // elementet gjenbrukes
+    t.classList.toggle('toast-full', !!opts.full);
     resetToastTransform(t);
     t.innerHTML = '';
     const span = document.createElement('span');
@@ -29043,6 +29044,13 @@
     }
     if (code) authCode.focus();
   }
+  /* En knapp som slås av, mister fokus til siden. Ble ikke fokus flyttet til noe
+     bedre imens, får knappen det tilbake, så tastaturet og skjermleseren er der
+     brukeren var. */
+  function authButtonBack(btn) {
+    btn.disabled = false;
+    if (document.activeElement === document.body && btn.offsetParent) btn.focus({ preventScroll: true });
+  }
   function authMsg(text, ok) {
     authMsgEl.textContent = text || '';
     authMsgEl.classList.toggle('ok', !!ok);
@@ -29053,6 +29061,7 @@
     authMsg(text);
     authCode.setAttribute('aria-invalid', 'true');
     authCode.focus();
+    authCode.select();   // det neste som skrives, erstatter den gale koden
   }
 
   /* ---------------- Betrodd app-URL for auth-redirects ----------------
@@ -29150,7 +29159,9 @@
     if (/passkey|webauthn|credential/i.test(code + ' ' + msg)) {
       return /not.?found|unknown/i.test(code + ' ' + msg) ? tr('error.passkeyUnknown') : tr('error.passkeyFailed');
     }
-    if (code === '53400' || /rate limit|too many|only request this after/i.test(msg)) return tr('error.rateLimited');
+    // Takene på åpne QR-koder kan være fylt av andre: ikke si at brukeren gjorde noe.
+    if (code === '53400') return tr('error.loginBusy');
+    if (/rate limit|too many|only request this after/i.test(msg)) return tr('error.rateLimited');
     return msg;
   }
 
@@ -29193,7 +29204,7 @@
         const text = friendlyAuthError(e);
         if (text === tr('error.badCode')) authCodeError(text); else authMsg(text);
       } finally {
-        authSubmit.disabled = false;
+        authButtonBack(authSubmit);
       }
       return;
     }
@@ -29221,7 +29232,7 @@
       }
       authMsg(friendly);
     } finally {
-      authSubmit.disabled = false;
+      authButtonBack(authSubmit);
     }
   });
 
@@ -29286,7 +29297,7 @@
     } catch (e) {
       if (!passkeyCancelled(e)) authMsg(friendlyAuthError(e));
     } finally {
-      authPasskeyBtn.disabled = false;
+      authButtonBack(authPasskeyBtn);
     }
   });
 
@@ -29414,7 +29425,7 @@
      meldingen blir stående til den er lest. */
   function flushQrWelcome() {
     if (!qrWelcome || !authUser || !lastMy) return;
-    showToast(tr('auth.qrWelcome', { email: authUser.email }), { label: tr('common.ok'), fn: hideToast }, { tip: true, sticky: true });
+    showToast(tr('auth.qrWelcome', { email: authUser.email }), { label: tr('common.ok'), fn: hideToast }, { tip: true, sticky: true, full: true });
     setQrWelcome(false);
   }
   authQrBtn && authQrBtn.addEventListener('click', startQrLogin);

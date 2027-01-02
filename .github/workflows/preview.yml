@@ -23,10 +23,6 @@ permissions:
   contents: read
   pull-requests: write
 
-concurrency:
-  group: huskis-preview-${{ github.event.pull_request.number || inputs.pr }}
-  cancel-in-progress: true
-
 env:
   # Samme låste CLI som produksjonsdeployen (release.yml);
   # tests/release-pipeline.test.js holder de to like.
@@ -38,6 +34,11 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch'
       || github.event.label.name == 'krever menneskelig godkjenning'
+    # På jobben, ikke workflowen: en annen etikett hopper over jobben og skal
+    # ikke avbryte en forhåndsvisning som bygges.
+    concurrency:
+      group: huskis-preview-${{ github.event.pull_request.number || inputs.pr }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:

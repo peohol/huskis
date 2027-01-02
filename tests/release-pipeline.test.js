@@ -446,6 +446,19 @@ check('vercel.json slår av git-deploy for alle grener (produksjon bare via rele
 {
   const tekst = fs.readFileSync(path.join(WF, 'preview.yml'), 'utf8');
   const pv = utenKommentarer(tekst);
+  // Linjene som kjøres i et skall: resten av `run:`-linjen, eller blokken under den.
+  const skallLinjer = (t) => {
+    const ut = [];
+    let blokk = -1;
+    for (const l of t.split('\n')) {
+      const inn = l.search(/\S/);
+      if (blokk >= 0 && (inn < 0 || inn > blokk)) { ut.push(l); continue; }
+      blokk = -1;
+      const m = /^(\s*(?:- )?)run:(.*)$/.exec(l);
+      if (m) { ut.push(m[2]); if (/^\s*[|>]/.test(m[2])) blokk = m[1].length; }
+    }
+    return ut;
+  };
   const på = pv.slice(pv.indexOf('\non:'), pv.indexOf('\npermissions:'));
   check('forhåndsvisning startes bare av en etikett eller for hånd, aldri av en push',
     /pull_request:\s+types: \[labeled\]/.test(på) && /workflow_dispatch:/.test(på)
@@ -459,7 +472,14 @@ check('vercel.json slår av git-deploy for alle grener (produksjon bare via rele
   check('… aldri til produksjon, og bare for grener i dette repoet',
     !/--prod|--target/.test(pv) && /"\$fra" != "\$REPO"/.test(pv));
   check('… uten at noe fra PR-en settes rett inn i et skall',
-    !/run: [^\n]*\$\{\{|run: \|\n(?:(?: {10,}[^\n]*)?\n)*? {10,}[^\n]*\$\{\{/.test(pv));
+    !skallLinjer(pv).some((l) => l.includes('${{')) && skallLinjer(pv).some((l) => l.includes('vercel deploy')));
+  check('… den bygger den eksakte versjonen av PR-en, ikke en gren som kan flytte seg',
+    /sha=\$\(jq -r \.head\.sha /.test(pv) && /ref: \$\{\{ steps\.pr\.outputs\.sha \}\}/.test(pv) && !/head\.ref|head_ref/.test(pv));
+  check('… med bare leserett til koden, og lov til å kommentere',
+    pv.slice(pv.indexOf('\npermissions:'), pv.indexOf('\nenv:')).trim().split(/\n\s*/).join(' ')
+      === 'permissions: contents: read pull-requests: write' && pv.split('permissions:').length === 2);
+  check('… og en annen etikett avbryter den ikke (gruppen gjelder jobben)',
+    !/^concurrency:/m.test(pv) && /^ {4}concurrency:\n {6}group: huskis-preview-/m.test(pv));
   check('… og uten produksjonsmiljøet eller databasen',
     !/environment:|SUPABASE/.test(pv));
 }

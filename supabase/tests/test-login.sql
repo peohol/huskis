@@ -163,10 +163,38 @@ select public.t_check('IPv6 telles per /64-nett', public.t_start_fra('2001:db8:0
   and public.t_start_fra('2001:db8:0:1:ffff::2', 15) = 5 and public.t_start_fra('2001:db8:0:2::1', 1) = 1);
 select public.t_check('IPv4 skrevet som IPv6 telles som den samme adressen, ikke som ett nett',
   public.t_start_fra('::ffff:203.0.113.9', 1) = 0 and public.t_start_fra('::ffff:203.0.113.10', 18) = 17 and public.t_start_fra('::ffff:203.0.113.11', 1) = 1);
-select public.t_check('uten kjent avsender gjelder bare det felles taket',
+select public.t_check('ett IPv6-nett (/48) får til sammen 200',
+  (select sum(public.t_start_fra('2001:db8:5:' || to_hex(i) || '::1', 5)) from generate_series(1, 60) i) = 200);
+select public.t_check('uten kjent avsender gjelder bare taket for ukjente',
   public.t_start_fra(null, 25) = 25 and public.t_start_fra('tull', 25) = 25);
 select public.t_check('adressen lagres aldri i klartekst',
   not exists (select 1 from public.login_requests r where r::text ~ '203\.0\.113|2001:db8'));
+rollback;
+-- Takene for de andre kan ikke brukes til å stenge ute noen.
+begin;
+insert into public.login_requests (code, secret_hash, expires_at, sender, sender_net)
+select translate(lpad(upper(to_hex(i)), 8, '0'), '01', 'XY'), repeat('b', 64), now() + interval '2 minutes', 's' || i % 250, 'n' || i % 25
+  from generate_series(1, 5000) i;
+select public.t_check('5000 åpne koder fra 250 andre adresser stenger ikke ute en ny', public.t_start_fra('203.0.113.9', 3) = 3);
+select public.t_check('… og heller ikke en ukjent avsender', public.t_start_fra(null, 3) = 3);
+insert into public.login_requests (code, secret_hash, expires_at)
+select translate(lpad(upper(to_hex(i + 100000)), 8, '0'), '01', 'XY'), repeat('b', 64), now() + interval '2 minutes' from generate_series(1, 1000) i;
+select public.t_check('når de ukjente har brukt opp taket sitt, er de stengt', public.t_start_fra(null, 1) = 0);
+select public.t_check('… men ikke de kjente', public.t_start_fra('203.0.113.10', 1) = 1);
+rollback;
+-- Avsenderen står aldri sammen med en konto, og ikke lenger enn koden lever.
+begin;
+select public.t_start_fra('203.0.113.9', 2);
+update public.login_requests set expires_at = now() - interval '1 second'
+ where code = (select code from public.login_requests where sender is not null limit 1);
+select public.login_request_cleanup();
+select public.t_check('avsenderen glemmes når koden er utløpt, men raden står', (select count(*) filter (where sender is not null) = 1
+  and count(*) filter (where sender_net is not null) = 1 and count(*) = 2 from public.login_requests where secret_hash = repeat('a', 64)));
+select set_config('request.jwt.claim.sub', (select id::text from auth.users limit 1), true);
+select public.t_check('en kode med kjent avsender godkjennes', public.login_request_approve(
+  (select code from public.login_requests where sender is not null)));
+select public.t_check('… og da glemmes avsenderen',
+  not exists (select 1 from public.login_requests where sender is not null or sender_net is not null));
 rollback;
 drop function public.t_start_fra(text, integer);
 insert into public.login_requests (code, secret_hash, expires_at)

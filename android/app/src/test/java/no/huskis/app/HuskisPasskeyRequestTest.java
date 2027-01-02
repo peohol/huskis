@@ -17,7 +17,10 @@ public class HuskisPasskeyRequestTest {
     @Test
     public void andreDomenerAvvises() {
         assertFalse(HuskisPasskeyRequest.gjelderHuskis("{\"rpId\":\"example.com\"}"));
-        assertFalse(HuskisPasskeyRequest.gjelderHuskis("{\"rpId\":\"huskis.no.example.com\"}"));
+        for (String id : new String[] { "huskis.no.example.com", "app.huskis.no", "xhuskis.no", "HUSKIS.NO", "huskis.no.", " huskis.no", "https://huskis.no", "" }) {
+            assertFalse(id, HuskisPasskeyRequest.gjelderHuskis("{\"rpId\":\"" + id + "\"}"));
+            assertFalse(id, HuskisPasskeyRequest.gjelderHuskis("{\"rp\":{\"id\":\"" + id + "\"}}"));
+        }
         assertFalse(HuskisPasskeyRequest.gjelderHuskis("{\"rp\":{\"id\":\"example.com\"}}"));
         // En registrering avgjøres av rp.id; et rpId ved siden av hjelper ikke.
         assertFalse(HuskisPasskeyRequest.gjelderHuskis("{\"rp\":{\"id\":\"example.com\"},\"rpId\":\"huskis.no\"}"));

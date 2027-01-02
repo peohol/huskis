@@ -3289,6 +3289,10 @@ body.modal-open { overflow: hidden; }
   line-clamp: 4;
   overflow: hidden;
 }
+/* En beskjed der slutten er poenget (hvilken konto man ble logget inn på):
+   aldri kappet, og en lang adresse brekker der den må. */
+.toast.toast-full { border-radius: var(--radius); }
+.toast.toast-full .toast-msg { display: block; -webkit-line-clamp: none; line-clamp: none; overflow: visible; overflow-wrap: anywhere; }
 /* Kontekstuelt tips (docs/introduksjon.md): en hel setning, ikke en kvittering
    på tre ord — og den får litt mer bredde å brekke innenfor. Alt annet (flate,
    sveip-til-lukk, plassering) er som en vanlig toast: et tips skal aldri kreve

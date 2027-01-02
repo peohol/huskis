@@ -366,14 +366,27 @@ async function run(label, vp, mobile) {
   const m = await ctx.newPage();
   m.on('pageerror', (e) => errs.push(e.message));
   await fresh(m);
-  await m.evaluate(() => { const db = window.HK_MOCK._loadDB(); db.profiles[0].user_metadata.lang = 'en'; window.HK_MOCK._saveDB(db); });
+  await m.evaluate(() => { const db = window.HK_MOCK._loadDB(); db.profiles[0].user_metadata.lang = 'en';
+    db.profiles[0].email = 'kari.nordmann-hansen@universitetssykehuset.no'; window.HK_MOCK._saveDB(db); });
+  await m.setViewportSize({ width: 360, height: 740 });
+
+  // Slår sendingen feil, står fokus fortsatt i skjemaet.
+  await m.locator('#auth-email').fill('kari.nordmann-hansen@universitetssykehuset.no');
+  for (const [hva, e] of [['uten nett', { name: 'AuthRetryableFetchError', message: 'Failed to fetch' }], ['for mange forsøk', { status: 429, message: 'email rate limit exceeded' }]]) {
+    await m.evaluate((err) => { const a = window.__huskis.client.auth; a._ekteOtp = a._ekteOtp || a.signInWithOtp;
+      a.signInWithOtp = async () => { await new Promise((f) => setTimeout(f, 50)); return { data: null, error: err }; }; }, e);
+    await m.locator('#auth-submit').click();
+    await m.waitForFunction(() => document.getElementById('auth-msg').textContent && !document.getElementById('auth-submit').disabled);
+    log(label + ' A: fokus blir i skjemaet når sendingen feiler: ' + hva, await m.evaluate(() => document.activeElement.id === 'auth-submit'),
+      await m.evaluate(() => document.activeElement.outerHTML.slice(0, 60)));
+  }
 
   // Taket per avsender: den 21. åpne koden avvises og forklares, og en annen avsender er upåvirket.
   await m.evaluate(async () => { for (let i = 0; i < 20; i++) await window.__huskis.client.rpc('login_request_start', { p_secret_hash: 'a'.repeat(64), p_device: 'x' }); });
   await m.locator('#auth-qr').click();
   await m.waitForFunction(() => document.getElementById('auth-qr-msg').textContent);
   log(label + ' D: for mange åpne koder fra samme avsender avvises med en forklaring',
-    /^For mange forsøk/.test(await m.locator('#auth-qr-msg').textContent()), await m.locator('#auth-qr-msg').textContent());
+    /^Det er mange innlogginger på gang/.test(await m.locator('#auth-qr-msg').textContent()), await m.locator('#auth-qr-msg').textContent());
   await m.evaluate(() => window.HK_MOCK.setLoginSender('en annen'));
   await m.locator('#auth-qr-renew').click();
   await m.waitForFunction(() => document.getElementById('auth-qr-text').textContent.length === 9);
@@ -382,7 +395,12 @@ async function run(label, vp, mobile) {
   const kvittering = await m.waitForFunction(() => { const t = document.getElementById('toast');
     return t && t.classList.contains('show') && /signed in as/.test(t.textContent) && t.textContent; }, null, { timeout: 10000 })
     .then((h) => h.jsonValue()).catch(() => '');
-  log(label + ' C: kvitteringen overlever at kontoens språk laster siden på nytt', kvittering.indexOf(KARI.email) > -1, kvittering);
+  log(label + ' C: kvitteringen overlever at kontoens språk laster siden på nytt', kvittering.indexOf('kari.nordmann-hansen@universitetssykehuset.no') > -1, kvittering);
+  const kappet = await m.evaluate(() => { const t = document.querySelector('#toast .toast-msg'), r = t.getBoundingClientRect();
+    const o = document.createRange(); o.selectNodeContents(t); const i = o.getBoundingClientRect();
+    return { inni: i.right <= r.right + 1 && i.bottom <= r.bottom + 1, skjerm: r.left >= 0 && r.right <= innerWidth, sprekk: t.scrollWidth > t.clientWidth || t.scrollHeight > t.clientHeight }; });
+  log(label + ' C: … og viser hele adressen på en smal telefon', kappet.inni && kappet.skjerm && !kappet.sprekk, JSON.stringify(kappet));
+  if (process.env.SKJERM) await m.screenshot({ path: process.env.SKJERM });
   await m.reload();
   await loggedIn(m);
   log(label + ' C: … og vises bare én gang', !(await m.evaluate(() => sessionStorage.getItem('hk-qr-welcome'))));
