@@ -67,7 +67,9 @@ nøkkelen). Bare et uttrykkelig `false` gjør dette: en eldre server eller et sv
 uten innlogget bruker gir ingenting. De andre fanene ser det med en gang:
 `forgetAccount` setter kontoens id i `hk-deleted-accounts`, og da skriver ingen
 av dem noe mer for den. At postene bare mangler, betyr ikke det samme:
-nettleserdataene kan være tømt, og da lagres alt som vanlig.
+nettleserdataene kan være tømt, og da lagres alt som vanlig. En fane som
+fortsatt kjører en versjon fra før merket, setter det ikke. Sletter den kontoen,
+rydder de andre først når serveren svarer `account_ok: false`.
 
 Sesjonen styres av `supabase.auth.onAuthStateChange` (erstatter
 `mine-lister-auth`): `SIGNED_IN` → `cloudStart()`, `SIGNED_OUT` →

@@ -73,10 +73,13 @@
    33. Er nettleserdataene tømt, men kontoen finnes, lagres det på enheten igjen,
        også uten nett når fanen lukkes før serveren har svart.
    34. Et nytt notat som åpnes før raden er synket, beholder alt som skrives.
+       Det gjelder også når det lages uten nett, og editoren lukkes, siden
+       lastes på nytt eller fanen lukkes før nettet er tilbake.
    35. En forbigående feil fra serveren kaster ingen tekst.
    36. En avvisning gjelder bare sitt eget notat og sin egen konto, og den
        avviste teksten ligger ikke igjen når notatet lukkes før serveren svarer.
    37. Blir det skrevet før notatets egen henting nektes, meldes det som kastes.
+   38. Feiler kontoslettingen, lagres alt på enheten som før.
 
   Ett viewport: ren lagringslogikk, uten avhengighet av layout eller pekertype.
 
@@ -1193,6 +1196,100 @@ let browser;
     check('34 oppsett: serveren kjente ikke notatet ved første henting', await page.evaluate(() => window.__nektet > 0));
     check('34: alt som skrives i et nytt notat, når serveren', await logText(page, id) === ord, await logText(page, id));
     check('34: … uten en beskjed om at noe ikke ble lagret', !/ble ikke lagret/.test(await toastText(page)), await toastText(page));
+    await ctx.close();
+  });
+
+  for (const vei of ['editoren lukkes', 'siden lastes på nytt', 'fanen lukkes']) parts.push(async () => { // 34) … uten nett
+    const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 } });
+    let page = await open(ctx, fullDB());
+    await page.evaluate(() => { window.HK_MOCK.setOffline(true); window.__huskis.addNote(); });
+    await type(page, 'skrevet uten nett');
+    await page.waitForTimeout(400);
+    const id = await page.evaluate(() => window.__huskis.noteLiveInfo.id);
+    if (vei === 'editoren lukkes') {
+      await page.evaluate(() => window.__huskis.closeNoteEditor());
+      check('34 oppsett: et utkast venter', await page.evaluate((id) => (localStorage.getItem('hk-note-draft:uMe') || '').includes(id), id));
+      await page.evaluate(() => window.HK_MOCK.setOffline(false));
+    } else if (vei === 'fanen lukkes') {
+      const ny = await ctx.newPage();
+      await ny.goto(BASE + '/favicon.svg');
+      await close(page);
+      await ny.close();
+      page = await open(ctx);
+    } else await page.goto(BASE + '/?mock=1');
+    // Alle beskjedene underveis, ikke bare den siste.
+    await page.waitForFunction(() => window.__huskis && window.__huskis.lastMy, null, { timeout: 15000, polling: 50 });
+    await page.evaluate(() => {
+      window.__sagt = [];
+      setInterval(() => { const t = document.getElementById('toast'); if (t && t.classList.contains('show')) window.__sagt.push(t.textContent); }, 50);
+    });
+    await page.waitForFunction((id) => JSON.parse(localStorage.getItem('hk-mock-db')).notes.some((n) => n.id === id)
+      && window.__huskis.lastMy.notes.some((n) => n.id === id), id, { timeout: 15000, polling: 100 }).catch(() => {});
+    await page.evaluate(() => window.__huskis.pushNoteDrafts());
+    check('34: utkastet er ryddet når raden er synket (' + vei + ')', !await page.evaluate((id) => Object.keys(localStorage)
+      .some((k) => k.startsWith('hk-note-draft') && localStorage.getItem(k).includes(id)), id));
+    await openNote(page, id);
+    await page.waitForTimeout(300);
+    const ark = await page.evaluate(() => document.getElementById('note-doc').innerText.trim());
+    check('34: et nytt notat laget uten nett kommer fram (' + vei + ')', ark === 'skrevet uten nett' && await logText(page, id) === ark, [ark, await logText(page, id)]);
+    const sagt = [...new Set(await page.evaluate(() => window.__sagt))];
+    check('34: … uten beskjed om tapt eller reddet tekst (' + vei + ')', !sagt.some((t) => /ikke lagret|Historikk/.test(t)), sagt);
+    await ctx.close();
+  });
+
+  parts.push(async () => { // 34) … og utkastkøen imens
+    const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 } });
+    const page = await open(ctx, fullDB());
+    await openNote(page, N1);
+    await page.evaluate(() => window.__huskis.closeNoteEditor());
+    const titler = () => page.evaluate(() => JSON.parse(localStorage.getItem('hk-mock-db')).note_versions.map((v) => v.title));
+    const doc = (s) => ({ v: 1, blocks: [{ t: 'p', c: [{ s }] }] });
+    await page.evaluate(async ([n, doc]) => {
+      const h = window.__huskis;
+      window.HK_MOCK.setOffline(true);
+      const ny = h.addNote().id;
+      h.closeNoteEditor();
+      h.queueNoteDraft(ny, { title: 'usynket', doc });
+      h.queueNoteDraft(n, { title: 'kjent', doc });
+      window.HK_MOCK.setOffline(false);
+      await h.pushNoteDrafts();
+    }, [N1, doc('x')]);
+    check('34: et utkast for et usynket notat venter, uten å stoppe de andre', (await titler()).includes('kjent')
+      && await page.evaluate(() => (localStorage.getItem('hk-note-draft:uMe') || '').includes('usynket')), await titler());
+    // Er notatet samskrevet, viser neste åpning loggen, ikke `body`.
+    await page.evaluate(([id, body]) => window.HK_MOCK._edit((db) => {
+      Object.assign(db.notes.find((n) => n.id === id), { body, ts: Date.now() });
+      db.note_mark = (db.note_mark || 1) + 1;
+    }), [N1, doc('bare i body')]);
+    await page.evaluate(() => window.__huskis.cloudCycle());
+    await page.waitForFunction((id) => JSON.stringify(window.__huskis.lastMy.notes.find((n) => n.id === id).body).includes('bare i body'), N1, { timeout: 15000, polling: 100 });
+    await page.evaluate(async ([n, doc]) => { window.__huskis.queueNoteDraft(n, { title: 'samskrevet', doc }); await window.__huskis.pushNoteDrafts(); }, [N1, doc('bare i body')]);
+    check('34: … og tekst som bare står i projeksjonen til et samskrevet notat, legges i historikken', (await titler()).includes('samskrevet'), await titler());
+    await ctx.close();
+  });
+
+  parts.push(async () => { // 38)
+    const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 } });
+    const page = await open(ctx, buildDB());
+    await page.evaluate(() => {
+      const c = window.__huskis.client, rpc = c.rpc.bind(c);
+      c.rpc = (n, p) => (n === 'delete_account' ? (window.__prøvd = true, Promise.resolve({ data: null, error: { code: '500', message: 'feil' } })) : rpc(n, p));
+      window.__huskis.openAccount();
+    });
+    await openSub(page, 'profile');
+    await page.click('#delete-account-btn');
+    await page.waitForTimeout(350);
+    await page.evaluate(() => {
+      const felt = document.getElementById('delete-account-swipe');
+      felt.focus();
+      felt.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }));
+    });
+    await page.waitForFunction(() => window.__prøvd, null, { timeout: 8000, polling: 50 });
+    await page.waitForTimeout(300);
+    await edit(page, 'rename', { id: ID.b, text: 'etter forsøket' });
+    await page.waitForTimeout(500);
+    check('38: kontoslettingen feilet: endringer lagres på enheten som før', (await buffer(page)).includes('etter forsøket')
+      && !await page.evaluate(() => localStorage.getItem('hk-deleted-accounts')));
     await ctx.close();
   });
 

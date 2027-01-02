@@ -21184,7 +21184,9 @@
           }, { sticky: true });
           return false;
         }
-        showToast(tr(holdbar ? 'notes.historyStranded' : 'notes.historyStrandedRam'));
+        // Ligger utkastet trygt, er det ikke avgjort om teksten må til Historikk.
+        // Skjer det, får brukeren vite det når notatet åpnes (`noteRescued`).
+        if (!holdbar) showToast(tr('notes.historyStrandedRam'));
       }
       stopNoteVersionClock();
     } else {
@@ -21648,6 +21650,16 @@
     noteDraftsChain = noteDraftsChain.then(pushNoteDraftsOnce, pushNoteDraftsOnce);
     return noteDraftsChain;
   }
+  const serverNote = (id) => ((lastMy && lastMy.notes) || []).find((n) => n.id === id);
+  /* Er notatet aldri samskrevet, står det som ble skrevet, i `body`, og neste
+     åpning viser det. Da mangler ingenting, og det er ikke noe å hente i
+     Historikk. */
+  async function draftIsThere(client, d) {
+    const row = serverNote(d.note);
+    if (row.kind === 'recipe' || JSON.stringify(sanitizeNoteDoc(row.body)) !== JSON.stringify(sanitizeNoteDoc(d.doc))) return false;
+    const res = await client.rpc('note_crdt_load', { p_note: d.note });
+    return !!res && !res.error && !!res.data && !(res.data.updates || []).length;
+  }
   async function pushNoteDraftsOnce() {
     if (!authUser) return;
     loadNoteDrafts();
@@ -21665,9 +21677,15 @@
       const n = findVersioned(d.note);
       // Ukjent her betyr ikke borte: en annen fane kan ha laget notatet. Er det
       // borte, ryddes raden når serveren har svart (`pruneNoteCollabStore`).
-      if (!n) continue;
+      // Kjenner ikke serveren notatet ennå, venter utkastet til raden er synket.
+      if (!n || !serverNote(d.note)) continue;
       let res = null;
       try {
+        if (await draftIsThere(client, d)) {
+          if (!authUser || authUser.id !== user) return;
+          dropNoteDraft(d.id);
+          continue;
+        }
         /* ID-EN ER KØENS EGEN, ikke en ny for hvert forsøk. Committer serveren
            bildet mens svaret blir borte, blir raden stående i køen — og et
            nytt forsøk med en NY id ville lagt inn det samme utkastet en gang
@@ -22293,8 +22311,7 @@
       if (!res || res.error || !res.data) {
         // Et nytt notat kan åpnes før raden er synket, og nektes da av samme grunn
         // som et vi har mistet. Ingenting er avvist: neste henting får svar.
-        const kjent = ((lastMy && lastMy.notes) || []).some((n) => n.id === s.id);
-        if (kjent && res && res.error && noteWriteDenied(res.error) && noteLive === s) noteDenied(s.id);
+        if (serverNote(s.id) && res && res.error && noteWriteDenied(res.error) && noteLive === s) noteDenied(s.id);
         return;
       }
       if (noteLive !== s) return;
@@ -22515,7 +22532,7 @@
     tellNoteTextLost(dropUnsentNote(s.id, true));
     // Er loggen tom, er serverens `body` det eneste som finnes. Den hos oss kan
     // ha den avviste teksten i seg ennå.
-    const row = ((lastMy && lastMy.notes) || []).find((n) => n.id === s.id) || {};
+    const row = serverNote(s.id) || {};
     const body = sanitizeNoteDoc(row.body);
     const ydoc = s.log.size ? noteYEmpty() : noteYSeed(body);
     s.log.forEach((u) => { try { Y.applyUpdate(ydoc, u, 'remote'); } catch (e) { /* ignore */ } });
