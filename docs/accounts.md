@@ -622,8 +622,12 @@ skriving, og fanen legger bare til og fjerner enkeltrader (`mergeNoteQueue`).
   eller gått ut av kontoen, sender en annen det.
 - Utkastet sendes når det kan avgjøres om teksten alt står i notatet: ingen rader
   for notatet venter i køen, og er loggen tom, er `body` lik serverens. Gjør den
-  det (loggen, eller `body` når loggen er tom), lagres bildet uten beskjed. Bygger et
-  nyere utkast eller selve loggen på et eldre utkast, slippes det eldre.
+  det (loggen, eller `body` når loggen er tom), lagres bildet uten beskjed.
+  Et eldre utkast **kastes uten å bli sendt** når et nyere utkast, eller selve
+  loggen, er skrevet videre fra nøyaktig det innholdet.
+- Har en annen endret `body` i et notat uten logg mens teksten vår ventet, står
+  deres versjon (`mergeNote`, `noteLiveSettleSeed`). Vår legges i historikken, og
+  den som skrev den, får beskjeden.
 - Mangler teksten i notatet, får brukeren beskjed neste gang det åpnes, med
   en vei til historikken. Nekter serveren å ta imot en rad, sies det fra med en gang at
   teksten ikke ble lagret (`tellNoteTextLost`); klientens egen antakelse om

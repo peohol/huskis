@@ -21372,7 +21372,11 @@
        (Yjs mangler) faller vi tilbake på DOM-et, som før. */
     const live = noteLive && noteLive.id === noteOpenId ? noteLive : null;
     if (live) noteLiveFlush();
-    const doc = live ? noteYDoc(live.ydoc) : noteDocFromEl(noteDocEl);
+    // Har noen andre skrevet mens frøet er foreløpig, skal ikke vår `body` legge
+    // seg over deres. Teksten blir stående i arket til `noteLiveSettleSeed`.
+    const replaced = live && live.seedPending && !live.known.has(noteDocSig(n.doc));
+    const doc = replaced ? n.doc : live ? noteYDoc(live.ydoc) : noteDocFromEl(noteDocEl);
+    if (live && live.seedPending && !replaced) live.known.add(noteDocSig(doc));
     // Ingen endring → ingen skriving. Ellers ville hvert tastetrykk som ikke
     // endret noe (piltaster, markering) stemplet raden på nytt og gitt synken
     // en runde uten innhold.
@@ -21654,6 +21658,13 @@
     return noteDraftsChain;
   }
   const serverNote = (id) => ((lastMy && lastMy.notes) || []).find((n) => n.id === id);
+  // Notater med tekst som ennå ikke har nådd samskrivingsloggen.
+  function provisionalNotes() {
+    loadNoteDrafts();
+    const ids = new Set(noteDrafts.map((d) => d.note));
+    if (noteProvisional()) ids.add(noteLive.id);
+    return ids;
+  }
   const noteDocSig = (doc) => JSON.stringify(sanitizeNoteDoc(doc));
   /* Er notatet slik serveren har det, det samme som utkastet? Da mangler
      ingenting, og brukeren skal ikke få høre at teksten ligger i Historikk.
@@ -21994,6 +22005,8 @@
          inn i det. Se `noteLiveSettleSeed`. */
       seedPending: false,
       seedBase: null,     // dokumentet frøet ble sådd FRA (se noteLiveSettleSeed)
+      known: new Set(),   // `body` slik vi har sett eller skrevet den; er serverens en annen, har noen andre skrevet
+      serverBody: null,   // serverens `body`, hentet når loggen viste seg å være tom
       name: '',           // det notatet het ved åpning
       seedTitle: null,    // tittelen notatet hadde da økten åpnet (åpningsbildet)
       dirty: false,       // noen skrev mens frøet fortsatt var foreløpig
@@ -22044,7 +22057,11 @@
        skal pare dokumentet med tittelen slik den var i det SAMME øyeblikket,
        uansett hvilken vei dokumentet kommer fra. */
     s.name = s.seedTitle = String(note.title || '');
-    if (seedPending) s.seedBase = JSON.stringify(sanitizeNoteDoc(note.doc));
+    if (seedPending) {
+      s.seedBase = noteDocSig(note.doc);
+      const synced = ((cloudBase && cloudBase.notes) || []).find((n) => n.id === note.id);
+      [note.doc].concat(synced ? [synced.doc] : []).forEach((d) => s.known.add(noteDocSig(d)));
+    }
     noteLive = s;
     noteLiveBindDoc(s, ydoc);
     /* FRØET KØES IKKE HER. Et frø som møter en logg noen andre alt har sådd,
@@ -22142,11 +22159,18 @@
        en tidligere økt alt sådd det, og frøet deres er bare ikke levert ennå. */
     loadNoteOps();
     const kø = noteOpsFor(s.id);
-    if (!s.log.size && !kø.length) {
+    /* ER LOGGEN TOM, ER `body` NOTATET. Skrev noen andre i den mens vi var uten
+       nett, ville frøet vårt tatt teksten deres ut av notatet uten at noen fikk
+       vite det. Da gjelder det samme som for en logg med rader: deres versjon
+       står, og vår legges i historikken. */
+    const tom = !s.log.size && !kø.length;
+    const replaced = tom && !s.known.has(noteDocSig(s.serverBody));
+    const kanSå = noteEditable(findNoteById(s.id));
+    if (tom && !replaced) {
       /* Den som bare kan lese, sår ikke. Da er frøet fortsatt foreløpig: låses
          notatet opp, ville det som ble skrevet, pekt på et frø ingen har. Har
          brukeren skrevet, avgjør serveren om det er lov — ikke det vi tror her. */
-      if (!skrev && !noteEditable(findNoteById(s.id))) return;
+      if (!skrev && !kanSå) return;
       ferdig();
       // Et utkast frøet bygger på, er med i det. Avvises frøet, er det et tap.
       loadNoteDrafts();
@@ -22163,7 +22187,7 @@
       return;
     }
     const gammel = s.ydoc;
-    const ydoc = noteYEmpty();
+    const ydoc = replaced ? noteYSeed(s.serverBody) : noteYEmpty();
     [...s.log.values(), ...noteRowBytes(kø)]
       .forEach((u) => { try { Y.applyUpdate(ydoc, u, 'remote'); } catch (e) { /* ignore */ } });
     kø.forEach((o) => s.adopted.add(o.id));
@@ -22188,6 +22212,11 @@
     // Et utkast serverens dokument er lik, er kommet fram.
     if (trygt && !kø.length) dropNoteDrafts(sameDraft(s.id, base));
     ferdig();          // FØRST nå er dokumentet serverens, og skrivinger kan ut
+    if (replaced && kanSå) queueNoteOp(s.id, Y.encodeStateAsUpdate(ydoc), true);
+    else if (replaced) {   // den som bare kan lese, sår ikke
+      s.seedPending = true;
+      s.seedBase = noteDocSig(s.serverBody);
+    }
     /* Dokumentet er serverens — det er det autoritative — men TITTELEN skal
        være den fra åpningen: rakk brukeren å endre den mens hentingen sto på,
        ville bildet ellers blitt en blanding. Kildene velges hver for seg. */
@@ -22345,6 +22374,11 @@
         s.log.set(row.id, bytes);
         fresh.push(bytes);
       });
+      if (s.seedPending && !s.log.size) {
+        const rad = await client.from('notes').select('body').eq('id', s.id);
+        if (noteLive !== s || !rad || rad.error || !rad.data || !rad.data[0]) return;
+        s.serverBody = rad.data[0].body;
+      }
       if (s.denied) noteLiveRebase(s);
       else if (s.seedPending) noteLiveSettleSeed(s);
       else if (fresh.length) noteLiveApply(s, fresh);
@@ -27066,6 +27100,13 @@
   function mergeNote(a, b, base, ctx) {
     const content = newer(a.ts, a.org, b.ts, b.org) ? a : b;
     const posw = newer(a.posTs, a.posOrg, b.posTs, b.posOrg) ? a : b;
+    /* Teksten er skrevet uten å ha nådd samskrivingsloggen, og en annen har
+       endret notatet siden sist. Da står serverens; vår ligger i utkastkøen
+       eller i det åpne arket, og derfra får brukeren vite hvor den ble av. */
+    const theirs = !!(base && ctx && ctx.provisional && ctx.provisional.has(a.id))
+      && ![noteDocSig(a.doc), noteDocSig(base.doc)].includes(noteDocSig(b.doc));
+    if (theirs) return mergeNote(Object.assign({}, a, { doc: b.doc },
+      a.title === b.title && !a.trashed === !b.trashed && !a.archived === !b.archived ? { ts: b.ts, org: b.org } : {}), b, base, ctx);
     const out = {
       id: a.id, kind: noteKindOfTree(b.kind || a.kind),
       title: content.title, doc: content.doc, recipe: content.recipe || null, trashed: !!content.trashed,
@@ -29926,6 +29967,8 @@
                         skrives ikke før de er sjekket mot serverens gravsteiner
                         (cloudCycle). Alt som er laget ETTER cachen ble lest, er
                         utvilsomt nytt og skrives som før.
+       • `provisional` — notater med tekst som ikke har nådd samskrivingsloggen
+                        (se mergeNote).
        • `foreign`    — id-er som ALDRI skal gjenskapes: rader cachen sier
                         er opprettet av noen andre. Er en slik rad
                         borte fra serveren, er delingen opphørt eller objektet
@@ -29948,7 +29991,7 @@
     const merged = emptyDoc();
     const ops = [];
     const unverified = [];
-    const ctx = { recipeKeep: [] };
+    const ctx = { recipeKeep: [], provisional: opts.provisional };
     const TYPES = [
       { key: 'universes', t: 'universe', merge: mergeUniverseScalar },
       { key: 'groups', t: 'group', merge: mergeGroupScalar },
@@ -31886,7 +31929,7 @@
         foreignIds().forEach((id) => { if (doubted.has(id)) f.add(id); });
         return f;
       };
-      const opts = () => ({ tombs: tombIds(), foreign: doubtedForeign(), unknown: unknownHistory });
+      const opts = () => ({ tombs: tombIds(), foreign: doubtedForeign(), unknown: unknownHistory, provisional: provisionalNotes() });
       // Fanges FØR staten leses: en endring som kommer mens runden pågår teller
       // som usynket (fail closed — heller «vent» enn en reload som mister den).
       const seq = saveSeq;
