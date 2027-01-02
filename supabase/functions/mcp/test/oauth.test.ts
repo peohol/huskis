@@ -240,7 +240,8 @@ Deno.test('takt: IPv6 telles per /64, uansett skrivemåte', opts, () => {
   const nett = '2001:db8:0:12::/64';
   for (const v of ['2001:db8:0:12::1', '2001:DB8:0000:0012:ffff:1:2:3', '2001:db8::12:0:0:0:9']) eq(peer(v), nett, v);
   eq(peer('2001:db8:0:13::1') === nett, false, 'nabonettet telles for seg');
-  eq([peer('::1'), peer('203.0.113.9'), peer('*')], ['0:0:0:0::/64', '203.0.113.9', 'ukjent'], 'kortform, IPv4 og tekst');
+  eq([peer('::1'), peer('fe80::1%eth0'), peer('*'), peer('a:b')], ['0:0:0:0::/64', 'fe80:0:0:0::/64', 'ukjent', 'ukjent'], 'kortform, sone og tekst');
+  for (const v of ['203.0.113.9', '::ffff:203.0.113.9', '::FFFF:cb00:7109']) eq(peer(v), '203.0.113.9', v);
 });
 
 Deno.test('refresh: klientpåstand gir 401 invalid_client; et annet client_id avvises', opts, async () => {
@@ -252,6 +253,8 @@ Deno.test('refresh: klientpåstand gir 401 invalid_client; et annet client_id av
   eq(annen.body.error, 'invalid_grant', 'annen klient');
   const ok = await form('/mcp/oauth/token', { grant_type: 'refresh_token', refresh_token: c.refresh, client_id: c.clientId });
   eq(ok.status, 200, 'tokenet er ikke brent av forsøkene');
+  const uten = await form('/mcp/oauth/token', { grant_type: 'refresh_token', refresh_token: ok.body.refresh_token });
+  eq(uten.status, 200, 'uten client_id godtas: tokenet er bundet til tilkoblingen');
 });
 
 Deno.test('refresh: et nytt forsøk etter tapt svar virker — men gir ingenting når det nye paret alt er tatt i bruk', opts, async () => {

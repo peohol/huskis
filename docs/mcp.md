@@ -277,6 +277,8 @@ veiledningen.
   uendret, også dem utenfor avgrensningen. Må rekken telles opp på nytt fordi
   det ikke er plass mellom to naboer, føres de usynlige radene som `aux` i
   angredataene: de settes tilbake ved angring, men nevnes aldri i et svar.
+  La en annen enhet til en favoritt midt i kallet, teller den med i rekken, men
+  må også den telles opp, skrives ingenting, og svaret er `busy`.
   Angring følger stempelregelen og krever «favoritter», ikke «redigere».
 - **Ingen skjulte kopier:** når noe slettes for godt (`mcp_forget_object`),
   forsvinner navnet og angredataene som nevner det. Det eneste innholdet

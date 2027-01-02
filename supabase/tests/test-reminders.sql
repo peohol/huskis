@@ -340,6 +340,9 @@ select public.t_check('planlegging for A legger ikke tilbake B sin rad',
 select public.reminder_plan(:'B');
 select public.t_check('… men planlegging for B gjør det',
   (select count(*) from public.t_rem_rows(:'B') where key like '%|r' || :'RB' || '.%') = 1);
+select public.reminder_plan(:'A');
+select public.t_check('… og den neste planleggingen for A lar B sin rad stå',
+  (select count(*) from public.t_rem_rows(:'B') where key like '%|r' || :'RB' || '.%') = 1);
 insert into public.notifications (user_id, key, type, obj_type, obj_id, name, path, value, at, snoozed)
 select user_id, 'fremmed|r' || :'R1' || '.1', type, obj_type, obj_id, name, path, value, at, false
   from public.notifications where user_id = :'B' and key like '%|r' || :'RB' || '.%';

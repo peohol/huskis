@@ -25,6 +25,32 @@ const navn = async (access: string) => (await tool(access, 'get_favorites', {}))
 const alle = async (u: string) => (await sql`select id from public.favorites where user_id = ${u} and active order by pos, id`)
   .map((r: any) => r.id.split(':')[1]);
 
+/**
+ * Noe skjer midt i et kall: `liste` holdes låst til kallet står og venter på
+ * den, så kjøres `imens` i en egen tilkobling, og låsen slippes. Returnerer
+ * `imens` en funksjon, kjøres den etterpå, mens kallet fortsetter.
+ */
+async function underveis(liste: string, kjør: () => Promise<any>, imens: (t: any) => Promise<void | ((kall: Promise<any>) => Promise<void>)>) {
+  const holder = await sql.reserve(), annen = await sql.reserve();
+  try {
+    await holder`begin`;
+    await holder`select 1 from public.cards where id = ${liste} for update`;
+    const kall = kjør();
+    for (let i = 0; ; i++) {
+      if ((await holder`select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()`)[0].n) break;
+      if (i > 60) throw new Error('FEIL: kallet ventet ikke på listen');
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    const etter = await imens(annen);
+    await holder`commit`;
+    if (etter) await etter(kall);
+    return await kall;
+  } finally {
+    await holder`rollback`; await annen`rollback`;
+    holder.release(); annen.release();
+  }
+}
+
 Deno.test('favoritter: krever den egne fullmakten, også for å lese og angre', opts, async () => {
   const { u, c, area } = await oppsett('fav-fullmakt');
   const uten = await connect(u, ['read', 'create', 'edit', 'delete', 'shared', 'reminders']);
@@ -302,36 +328,56 @@ Deno.test('favoritter: en notatbok merkes på en annen enhet og slettes av eiere
   await sql`insert into public.memberships (note_project_id, user_id, role) values (${hylle}, ${annen}, 'member')`;
   await sql`insert into public.memberships (note_folder_id, user_id, role) values (${bok}, ${annen}, 'member')`;   // slettingen må rydde favorittene
   const c = await connect(annen, ['read', 'shared', 'favorites']);
-  // Egne tilkoblinger: kallet har lest favorittene og venter på listen …
-  const holder = await sql.reserve(), eier = await sql.reserve();
-  const venter = async (antall: number) => {
-    for (let i = 0; i < 60; i++) {
-      if ((await holder`select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()`)[0].n >= antall) return;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    throw new Error('FEIL: ventet ' + antall + ' låste kall');
-  };
-  let r: any;
-  try {
-    await holder`begin`;
-    await holder`select 1 from public.cards where id = ${l} for update`;
-    const kall = endre(c.access, { op: 'add', target_id: l });
-    await venter(1);
+  // Kallet har lest favorittene og venter på listen …
+  const r = await underveis(l, () => endre(c.access, { op: 'add', target_id: l }), async (eier) => {
     // … da merkes boken, og eieren sletter den med notatet fortsatt i seg.
     await eier`insert into public.favorites (user_id, id, note_folder_id, active, ts, org) values (${annen}, ${'noteFolder:' + bok}, ${bok}, true, 1, 'd-b')`;
     await eier`begin`;
     await eier`delete from public.note_folders where id = ${bok}`;
-    await holder`commit`;
     // Kallet skal fullføre uten å vente på den slettede raden; venter det, låser committen.
-    await Promise.race([kall, new Promise((f) => setTimeout(f, 500))]);
-    await eier`commit`;
-    r = await kall;
-  } finally {
-    await holder`rollback`; await eier`rollback`;
-    holder.release(); eier.release();
-  }
+    return async (kall) => {
+      await Promise.race([kall, new Promise((f) => setTimeout(f, 500))]);
+      await eier`commit`;
+    };
+  });
   assert(!r.isError, json(r));
   eq(json(await alle(annen)), json([l]), 'listen er lagt til, boken er borte');
+});
+
+Deno.test('favoritter: kallet venter på målene før det låser en favoritt, og ser det andre enheter gjorde imens', opts, async () => {
+  const { u, c, liste } = await oppsett('fav-imens');
+  const [l1, l2, l3, l4, l5] = [await liste('L1'), await liste('L2'), await liste('L3'), await liste('L4'), await liste('L5')];
+  await endre(c.access, { op: 'add', target_id: l1 }, { op: 'add', target_id: l2 });
+  const ny = (t: any, id: string) => t`insert into public.favorites (user_id, id, card_id, active, ts, org, pos, pos_ts, pos_org)
+    select ${u}, ${'card:' + id}, ${id}, true, 1, 'd-b', max(pos) + 1, 1, 'd-b' from public.favorites where user_id = ${u}`;
+  let r = await underveis(l3, () => endre(c.access, { op: 'add', target_id: l3 }), async (annen) => {
+    eq((await annen`select 1 from public.favorites where user_id = ${u} for update nowait`).length, 2, 'ingen favoritt låst mens det ventes på et mål');
+    await ny(annen, l4);   // den andre enheten legger til sist …
+  });
+  assert(!r.isError, json(r));
+  eq(json(await alle(u)), json([l1, l2, l4, l3]), '… så kallet kommer etter den');
+  eq((await sql`select count(distinct pos)::int as n from public.favorites where user_id = ${u}`)[0].n, 4, 'ingen deler plass');
+
+  // En flytting som ikke er ferdig skrevet: kallet venter på raden.
+  const annen = await sql.reserve();
+  try {
+    await annen`begin`;
+    await annen`update public.favorites set pos = 50, pos_ts = pos_ts + 1 where user_id = ${u} and card_id = ${l1}`;
+    const kall = endre(c.access, { op: 'move', target_id: l2, position: 'end' });
+    await new Promise((f) => setTimeout(f, 300));
+    await annen`commit`;
+    assert(!(r = await kall).isError, json(r));
+  } finally { await annen`rollback`; annen.release(); }
+  eq(json(await alle(u)), json([l4, l3, l1, l2]), 'flyttet bak den som ble flyttet imens');
+
+  // Må rekken telles opp, og en av radene er for ny til å være låst: prøv igjen.
+  await sql`update public.favorites set pos = 1, pos_ts = pos_ts + 1 where user_id = ${u}`;
+  const før = await alle(u), flytt = () => endre(c.access, { op: 'move', target_id: før[3], position: 1 });
+  r = await underveis(før[0], flytt, async (t) => { await ny(t, l5); });
+  eq(r.error?.code, 'busy', json(r));
+  eq(json(await alle(u)), json([...før, l5]), 'ingenting er skrevet');
+  assert(!(r = await flytt()).isError, json(r));
+  eq(json(await alle(u)), json([før[0], før[3], før[1], før[2], l5]), 'det nye forsøket lykkes');
 });
 
 Deno.test('favoritter: plasseringen teller opp på nytt når det ikke er plass mellom naboene', opts, () => {
