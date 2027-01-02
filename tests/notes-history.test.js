@@ -487,6 +487,8 @@ async function runUtdatert() {
   await a.waitForTimeout(400);
   await a.evaluate(async () => { window.__huskis.noteLiveFlush(); await window.__huskis.pushNoteOps(); });
   await a.waitForTimeout(300);
+  // Loggen hentes før utkastet sendes, så forsøket kommer et kall senere.
+  await a.waitForFunction(() => window.__hkFeilet > 0, null, { timeout: 10000, polling: 50 }).catch(() => {});
 
   const etter = { crdt: await crdtTekst(a), ark: await arkTekst(a) };
   check(navn + ' 15: den andres avsnitt står — det ble ALDRI lest som en sletting',

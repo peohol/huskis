@@ -21275,6 +21275,7 @@
     if (holdbar && row && s.keptDraft !== row.id) {
       dropNoteDraft(s.keptDraft);
       s.keptDraft = row.id;
+      dropNoteDrafts(sameDraft(s.id, s.seedBase, row.id));
     }
     return holdbar;
   }
@@ -21641,6 +21642,8 @@
     return false;
   }
   const dropNoteDraftsFor = (id) => dropNoteDrafts((d) => d.note === id);
+  // Utkast med nøyaktig dette innholdet, når noe nyere bygger på det.
+  const sameDraft = (id, sig, but) => (d) => !!sig && d.note === id && d.id !== but && noteDocSig(d.doc) === sig;
   const dropNoteDraft = (rowId) => dropNoteDrafts((d) => d.id === rowId);
   /* Tømmingen rir på den SAMME synk-runden som samskrivingskøen, så den får
      pollets kadens og reconnect-en gratis. Kallene serialiseres, som pushene:
@@ -21651,14 +21654,27 @@
     return noteDraftsChain;
   }
   const serverNote = (id) => ((lastMy && lastMy.notes) || []).find((n) => n.id === id);
-  /* Er notatet aldri samskrevet, står det som ble skrevet, i `body`, og neste
-     åpning viser det. Da mangler ingenting, og det er ikke noe å hente i
-     Historikk. */
-  async function draftIsThere(client, d) {
-    const row = serverNote(d.note);
-    if (row.kind === 'recipe' || JSON.stringify(sanitizeNoteDoc(row.body)) !== JSON.stringify(sanitizeNoteDoc(d.doc))) return false;
+  const noteDocSig = (doc) => JSON.stringify(sanitizeNoteDoc(doc));
+  /* Er notatet slik serveren har det, det samme som utkastet? Da mangler
+     ingenting, og brukeren skal ikke få høre at teksten ligger i Historikk.
+     Loggen er notatet; er den tom, er det `body`. `null`: det vet ingen før
+     radene i den delte køen, eller `body`, er synket. Kaster når svaret uteblir. */
+  async function draftIsThere(client, d, n) {
+    const row = serverNote(d.note), Y = noteYLib();
+    if (!row) return null;
+    if (row.kind === 'recipe' || !Y) return false;
+    loadNoteOps();
+    if (noteOpsFor(d.note).length) return null;
     const res = await client.rpc('note_crdt_load', { p_note: d.note });
-    return !!res && !res.error && !!res.data && !(res.data.updates || []).length;
+    if (res && res.error && noteWriteDenied(res.error)) return false;
+    if (!res || res.error || !res.data) throw new Error('intet svar om loggen');
+    const log = noteRowBytes(res.data.updates || []), sig = noteDocSig(d.doc);
+    if (!log.length) return noteDocSig(n.doc) === noteDocSig(row.body) ? noteDocSig(row.body) === sig : null;
+    const ydoc = noteYEmpty();
+    log.forEach((u) => { try { Y.applyUpdate(ydoc, u, 'remote'); } catch (e) { /* ignore */ } });
+    const same = noteDocSig(noteYDoc(ydoc)) === sig;
+    ydoc.destroy();
+    return same;
   }
   async function pushNoteDraftsOnce() {
     if (!authUser) return;
@@ -21677,15 +21693,12 @@
       const n = findVersioned(d.note);
       // Ukjent her betyr ikke borte: en annen fane kan ha laget notatet. Er det
       // borte, ryddes raden når serveren har svart (`pruneNoteCollabStore`).
-      // Kjenner ikke serveren notatet ennå, venter utkastet til raden er synket.
-      if (!n || !serverNote(d.note)) continue;
-      let res = null;
+      if (!n) continue;
+      let res = null, there = false;
       try {
-        if (await draftIsThere(client, d)) {
-          if (!authUser || authUser.id !== user) return;
-          dropNoteDraft(d.id);
-          continue;
-        }
+        there = await draftIsThere(client, d, n);
+        if (!authUser || authUser.id !== user) return;
+        if (there === null) continue;
         /* ID-EN ER KØENS EGEN, ikke en ny for hvert forsøk. Committer serveren
            bildet mens svaret blir borte, blir raden stående i køen — og et
            nytt forsøk med en NY id ville lagt inn det samme utkastet en gang
@@ -21712,7 +21725,7 @@
         return;                        // forbigående — behold raden og prøv igjen
       }
       dropNoteDraft(d.id);
-      noteRescued(d.note);
+      if (!there) noteRescued(d.note);
     }
   }
   /* DET SOM BLE REDDET INN I HISTORIKK, SKAL BRUKEREN FÅ VITE OM. Utkastet
@@ -22135,7 +22148,11 @@
          brukeren skrevet, avgjør serveren om det er lov — ikke det vi tror her. */
       if (!skrev && !noteEditable(findNoteById(s.id))) return;
       ferdig();
-      queueNoteOp(s.id, Y.encodeStateAsUpdate(s.ydoc), !skrev);
+      // Et utkast frøet bygger på, er med i det. Avvises frøet, er det et tap.
+      loadNoteDrafts();
+      const eldre = sameDraft(s.id, base);
+      queueNoteOp(s.id, Y.encodeStateAsUpdate(s.ydoc), !skrev && !noteDrafts.some(eldre));
+      if (!noteOpsUnsaved) dropNoteDrafts(eldre);
       releaseKeptDraft();
       refreshNoteSaveStatus();
       /* Her BEHOLDES det foreløpige dokumentet — og det inneholder alt brukeren
@@ -22168,6 +22185,8 @@
     }
     noteLiveBindDoc(s, ydoc);
     try { gammel.destroy(); } catch (e) { /* ignore */ }
+    // Et utkast serverens dokument er lik, er kommet fram.
+    if (trygt && !kø.length) dropNoteDrafts(sameDraft(s.id, base));
     ferdig();          // FØRST nå er dokumentet serverens, og skrivinger kan ut
     /* Dokumentet er serverens — det er det autoritative — men TITTELEN skal
        være den fra åpningen: rakk brukeren å endre den mens hentingen sto på,
@@ -31798,9 +31817,6 @@
        Å henge den på her gir den pollets kadens og reconnect-en gratis — en
        kø som ble stående etter et nettbrudd tømmes ved første runde etterpå. */
     pushNoteOps();
-    // …og det samme gjelder de strandede utkastene: en kø som ble stående etter
-    // et nettbrudd tømmes ved første runde etterpå (se noteKeepStrandedDraft).
-    pushNoteDrafts();
     if (cloudRunning) { cloudAgain = true; return; }
     cloudRunning = true;
     // Runden gjelder kontoen og tilstanden den startet med. Byttes en av dem
@@ -32018,6 +32034,9 @@
       // Én verdikt per runde: ti rader som ikke kom fram er én nettverksfeil.
       if (reached === true) syncStatus.noteReachable();
       else if (reached === false) syncStatus.noteNetworkFailure();
+      // De strandede utkastene tas etter pullen: om teksten alt står i notatet,
+      // kan bare avgjøres mot det serveren har nå (se noteKeepStrandedDraft).
+      if (reached === true && !elsewhere()) pushNoteDrafts();
       cloudRunning = false;
       if (cloudAgain) { cloudAgain = false; scheduleCloud(150); }
       else syncStatus.endRetry(); // ingen flere runder i kø → forsøket er avgjort

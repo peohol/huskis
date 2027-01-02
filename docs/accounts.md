@@ -620,8 +620,12 @@ skriving, og fanen legger bare til og fjerner enkeltrader (`mergeNoteQueue`).
 - Et utkast tilhører fanen som skrev det så lenge den lever: får den svar fra
   serveren, havner teksten i notatet og ikke i historikken. Er fanen borte
   eller gått ut av kontoen, sender en annen det.
-- Havner teksten i historikken, får brukeren beskjed neste gang notatet åpnes, med
-  en vei dit. Nekter serveren å ta imot en rad, sies det fra med en gang at
+- Utkastet sendes når det kan avgjøres om teksten alt står i notatet: ingen rader
+  for notatet venter i køen, og er loggen tom, er `body` lik serverens. Gjør den
+  det (loggen, eller `body` når loggen er tom), lagres bildet uten beskjed. Bygger et
+  nyere utkast eller selve loggen på et eldre utkast, slippes det eldre.
+- Mangler teksten i notatet, får brukeren beskjed neste gang det åpnes, med
+  en vei til historikken. Nekter serveren å ta imot en rad, sies det fra med en gang at
   teksten ikke ble lagret (`tellNoteTextLost`); klientens egen antakelse om
   rettigheter er aldri grunn nok til å kaste den. Beskjeden nevner
   alle notatene som mistet tekst, og at tilgangen er borte når den er det. Teksten tilbys ikke som
